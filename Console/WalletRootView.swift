@@ -4,7 +4,7 @@ import UIKit
 /// Independent feature roots: financial navigation never replaces a conversation.
 /// Only short, transactional workflows are presented modally.
 private enum SpyderWalletPage: Hashable {
-    case center, accounts, security, addressBook, settings, activity, asset(SpyderChain)
+    case center, accounts, security, addressBook, settings, activity, asset(SpyderChain), notification(String)
 }
 
 private enum SpyderNetworkPage: Hashable {
@@ -100,6 +100,7 @@ struct WalletRootView: View {
         }
         .task {
             openChatAfterNotificationIfNeeded()
+            openWalletNotificationIfNeeded()
             if chat.pendingInviteCode != nil {
                 selectedTab = .chats
                 showingLinkInvite = chat.hasIdentity
@@ -107,6 +108,9 @@ struct WalletRootView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .spyderChatOpenRequested)) { _ in
             openChatAfterNotificationIfNeeded()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .spyderWalletPushOpenRequested)) { _ in
+            openWalletNotificationIfNeeded()
         }
         .onChange(of: moneyMode) { _, mode in
             if mode == .crypto { requestedCards = false; fiat.lock() }
@@ -216,6 +220,8 @@ struct WalletRootView: View {
             WalletSettingsView()
         case .activity:
             WalletActivityView(onBack: { if !walletPath.isEmpty { walletPath.removeLast() } })
+        case .notification(let id):
+            SpyderWalletPushEventView(eventID: id)
         case .asset(let chain):
             WalletAssetDetailView(chain: chain, onSend: { target in
                 sendChain = target
@@ -255,6 +261,15 @@ struct WalletRootView: View {
                 networkPath.removeAll()
             })
         }
+    }
+
+    private func openWalletNotificationIfNeeded() {
+        guard let id = UserDefaults.standard.string(forKey: "spyder.wallet.push.open.pending"), UUID(uuidString: id) != nil else { return }
+        UserDefaults.standard.removeObject(forKey: "spyder.wallet.push.open.pending")
+        selectedTab = .wallet
+        presented = nil
+        showingLinkInvite = false
+        walletPath = [.notification(id)]
     }
 
     private func openChatAfterNotificationIfNeeded() {

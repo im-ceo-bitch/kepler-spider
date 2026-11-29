@@ -24,3 +24,7 @@ From `server/`: `npm run check` (Node 22+ for tests); from repository root: `nod
 See `../SPYDER_UNIFIED_CHAT_DEPLOY_RU.md`. Before deploying, verify GitHub Secrets `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `SPYDER_CHAT_SERVER_URL` and deployed Worker APNs settings (`APNS_TEAM_ID`, `APNS_KEY_ID`, `APNS_PRIVATE_KEY`, `APNS_BUNDLE_ID`, `APNS_ENVIRONMENT`). Do not paste credentials into git or iOS. Deploy using the existing `Console — Deploy Realtime Server` workflow only after confirming the correct account and `MESSAGE_ROOMS` binding.
 
 Mobile uses `GET /chat/health` before registration. The old `/health` intentionally does **not** identify Chat v2.
+
+## Wallet notification pilot (v3)
+
+The separate `WALLET_PUSH_HUB` binding and `v3-wallet-push-hub` migration add optional read-only financial subscriptions under `/wallet-push/v1/`. Existing chat routes, `MESSAGE_ROOMS` and `CHAT_HUB` remain unchanged. Disabled unless `WALLET_PUSH_ENABLED=true` and APNs credentials are configured. See `../SPYDER_NOTIFICATION_ENGINE_1_RU.md` for pilot limits, privacy, read-only Root gateway and manual deployment/acceptance. Do not enable publicly without abuse controls.

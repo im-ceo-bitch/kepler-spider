@@ -13,6 +13,10 @@
       {
         "name": "CHAT_HUB",
         "class_name": "ChatHub"
+      },
+      {
+        "name": "WALLET_PUSH_HUB",
+        "class_name": "WalletPushHub"
       }
     ]
   },
@@ -27,6 +31,12 @@
       "tag": "v2-add-chat-hub",
       "new_sqlite_classes": [
         "ChatHub"
+      ]
+    },
+    {
+      "tag": "v3-wallet-push-hub",
+      "new_sqlite_classes": [
+        "WalletPushHub"
       ]
     }
   ]

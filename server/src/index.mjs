@@ -9,11 +9,14 @@
 import messageChainWorker, { SpyderMessageRoom } from '../../MessageChain/relay/src/index.mjs';
 import chatWorker, { ChatHub } from './chat.mjs';
 
+import { WalletPushHub, walletPushFetch } from './wallet-push.mjs';
 export { SpyderMessageRoom, ChatHub };
+export { WalletPushHub };
 
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.pathname.startsWith('/wallet-push/v1/')) return walletPushFetch(request,env);
     // Preserve old health shape for all existing MessageChain consumers.
     if (url.pathname === '/health') {
       return messageChainWorker.fetch(request, env, ctx);

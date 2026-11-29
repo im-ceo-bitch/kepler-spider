@@ -21,6 +21,7 @@ struct ConsoleApp: App {
     @StateObject private var walletHistory = WalletActivityStore()
     @StateObject private var addressBook = WalletAddressBookStore()
     @StateObject private var spyderChat = SpyderChatStore()
+    @StateObject private var walletPush = SpyderWalletPushStore()
     @StateObject private var legacyChat = LegacyConsoleChatStore()
     @StateObject private var spiderDevnet = SpiderDevnetStore()
     @Environment(\.scenePhase) private var scenePhase
@@ -46,6 +47,7 @@ struct ConsoleApp: App {
                 .environmentObject(addressBook)
                 .environmentObject(transfers)
                 .environmentObject(spyderChat)
+                .environmentObject(walletPush)
                 .environmentObject(legacyChat)
                 .environmentObject(spiderDevnet)
                 .opacity(showingBrand ? 0 : 1)
@@ -94,15 +96,18 @@ struct ConsoleApp: App {
             .task {
                 // Resolve the public endpoint and refresh identity when the app starts.
                 await spyderChat.refresh()
-                if spyderChat.pushEnabled && spyderChat.hasIdentity {
+                if walletPush.revokePending { await walletPush.sync() }
+                if (spyderChat.pushEnabled && spyderChat.hasIdentity) || walletPush.needsToken {
                     UIApplication.shared.registerForRemoteNotifications()
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .spyderChatDeviceToken)) { notification in
                 if let token = notification.userInfo?["token"] as? Data {
                     Task { await spyderChat.registerPushToken(token) }
+                    Task { await walletPush.receiveToken(token) }
                 } else if let failure = notification.userInfo?["error"] as? String {
                     spyderChat.reportPushFailure(failure)
+                    walletPush.reportFailure(failure)
                 }
             }
             .onChange(of: walletAccess.activeWalletID) { _, id in
@@ -112,12 +117,14 @@ struct ConsoleApp: App {
             }
             .onChange(of: walletAccess.unlocked) { _, unlocked in
                 if !unlocked { spiderDevnet.clear() }
+                if !unlocked { walletPush.clearEvents() }
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
                     walletAccess.resumeAfterBackground()
                     Task { await spyderChat.refresh() }
-                    if spyderChat.pushEnabled && spyderChat.hasIdentity {
+                    if walletPush.revokePending { Task { await walletPush.sync() } }
+                    if (spyderChat.pushEnabled && spyderChat.hasIdentity) || walletPush.needsToken {
                         UIApplication.shared.registerForRemoteNotifications()
                     }
                 }

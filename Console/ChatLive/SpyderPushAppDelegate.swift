@@ -4,6 +4,7 @@ import UserNotifications
 
 extension Notification.Name {
     static let spyderChatDeviceToken = Notification.Name("spyder.chat.apns.registered")
+    static let spyderWalletPushOpenRequested = Notification.Name("spyder.wallet.push.open")
     static let spyderChatOpenRequested = Notification.Name("spyder.chat.push.open")
 }
 
@@ -31,6 +32,16 @@ final class SpyderPushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotifi
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
+        let payload = response.notification.request.content.userInfo
+        if payload["spyder_event"] as? String == "wallet_test" { completionHandler(); return }
+        if payload["spyder_event"] as? String == "wallet" {
+            if let event = payload["spyder_wallet_event"] as? String, UUID(uuidString: event) != nil {
+                UserDefaults.standard.set(event, forKey: "spyder.wallet.push.open.pending")
+                NotificationCenter.default.post(name: .spyderWalletPushOpenRequested, object: nil)
+            }
+            completionHandler()
+            return
+        }
         // A locked wallet must be unlocked before opening a chat.
         UserDefaults.standard.set(true, forKey: "spyder.chat.push.open.pending")
         NotificationCenter.default.post(name: .spyderChatOpenRequested, object: nil)

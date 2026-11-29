@@ -12,9 +12,10 @@ export const apnsConfigured = env => Boolean(
 );
 
 // Returns the APNs response status; 0 is a delivery transport or configuration failure.
-export async function sendAPNs(env, deviceToken, event, fetcher = fetch, tone = 'pulse') {
+export async function sendAPNs(env, deviceToken, event, fetcher = fetch, tone = 'pulse', walletEvent = null) {
   if (!apnsConfigured(env) || !/^(?:[a-f0-9]{2}){16,128}$/i.test(deviceToken)) return 0;
-  if (!['message','invite','test'].includes(event)) return 0;
+  if (!['message','invite','test','wallet','wallet_test'].includes(event)) return 0;
+  if(event==='wallet' && (!walletEvent || !/^[0-9a-f-]{36}$/.test(walletEvent.id) || !['incoming','outgoing'].includes(walletEvent.direction) || !['confirmed','failed'].includes(walletEvent.state)))return 0;
   try {
     const keyPEM = env.APNS_PRIVATE_KEY.replace(/\\n/g, '\n');
     const raw = keyPEM.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, '');
@@ -33,14 +34,14 @@ export async function sendAPNs(env, deviceToken, event, fetcher = fetch, tone = 
     const host = env.APNS_ENVIRONMENT === 'development'
       ? 'api.development.push.apple.com' : 'api.push.apple.com';
     const sound = tone === 'mute' ? undefined : tone === 'system' ? 'default'
-      : event === 'invite' ? 'spyder_connect.caf' : 'spyder_receive.caf';
-    const payload = {aps:{alert:{title:'Spyder Network',body:event === 'invite'
+      : event === 'invite' ? 'spyder_connect.caf' : event==='wallet'&&walletEvent.state==='confirmed'&&walletEvent.direction==='outgoing' ? 'spyder_sent.caf' : 'spyder_receive.caf';
+    const payload = event==='wallet_test' ? {aps:{alert:{title:'Spyder Wallet',body:'Проверка финансовых уведомлений. Это не транзакция.'},...(sound?{sound}:{}),'thread-id':'spyder.wallet'},spyder_event:'wallet_test'} : event==='wallet' ? {aps:{alert:{title:'Spyder Wallet',body:walletEvent.state==='failed'?'Операция не выполнена. Откройте кошелёк.':walletEvent.direction==='incoming'?'Новая входящая операция. Откройте кошелёк.':'Исходящая операция подтверждена. Откройте кошелёк.'},...(sound?{sound}:{}),'thread-id':'spyder.wallet'},spyder_event:'wallet',spyder_wallet_event:walletEvent.id} : {aps:{alert:{title:'Spyder Network',body:event === 'invite'
       ? 'Новый контакт. Можно начать переписку' : event === 'test' ? 'Проверка уведомлений Spyder'
       : 'Новое зашифрованное сообщение'},
       ...(sound ? {sound} : {}), 'thread-id':'spyder.chat'},spyder_event:event};
     const response = await fetcher(`https://${host}/3/device/${deviceToken}`, {
-      method:'POST', headers:{authorization:'bearer '+jwt,'apns-topic':env.APNS_BUNDLE_ID,
-        'apns-push-type':'alert','apns-priority':'10','content-type':'application/json'},
+      method:'POST', redirect:'error', signal:AbortSignal.timeout(12000), headers:{authorization:'bearer '+jwt,'apns-topic':env.APNS_BUNDLE_ID,
+        'apns-push-type':'alert','apns-priority':'10','content-type':'application/json',...(event==='wallet'?{'apns-collapse-id':walletEvent.id,'apns-expiration':String(now+3600)}:{})},
       body:JSON.stringify(payload)
     });
     return response.status;
