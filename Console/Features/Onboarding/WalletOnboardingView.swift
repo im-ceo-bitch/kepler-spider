@@ -17,6 +17,7 @@ struct WalletOnboardingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var step: SetupStep = .start
+    @State private var showingReviewDemo = false
     @State private var phrase = ""
     @State private var importText = ""
     @State private var answers = ["", "", ""]
@@ -84,6 +85,7 @@ struct WalletOnboardingView: View {
         }
         .background(WalletTheme.canvas.ignoresSafeArea())
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.27), value: step)
+        .fullScreenCover(isPresented: $showingReviewDemo) { SpyderReviewDemoView() }
         .alert("Безопасность кошелька", isPresented: Binding(
             get: { access.errorMessage != nil },
             set: { if !$0 { access.errorMessage = nil } }
@@ -135,6 +137,10 @@ struct WalletOnboardingView: View {
                         .font(.headline)
                         .foregroundStyle(WalletTheme.ink)
                         .frame(maxWidth: .infinity, minHeight: 50)
+                }
+                if !isAddingAccount {
+                    Button { showingReviewDemo = true } label: { Text(sidText("Открыть демо · Explore demo", "Explore demo")) }
+                        .buttonStyle(SpyderActionButtonStyle(.tertiary))
                 }
                 Label("Ключи хранятся в защищённом хранилище iPhone", systemImage: "lock")
                     .font(.footnote)
