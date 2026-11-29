@@ -72,12 +72,12 @@ struct SpyderIDVisualPreview: View {
     private var matches: [SpyderIDRecord] { SIDVaultCatalog.match(store.records, category: nil, query: query) }
     var body: some View {
         NavigationStack(path: $path) {
-            Group {
+            SIDPage {
                 if store.unlocked {
-                    vault.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Поиск в хранилище")
+                    vault
                 } else { locked }
             }
-                 .navigationTitle(tabRoot ? "" : "Private Vault").navigationBarTitleDisplayMode(.inline)
+                .navigationTitle(tabRoot ? "Vault" : "Private Vault").navigationBarTitleDisplayMode(.inline)
                 .navigationDestination(for: SIDVaultRoute.self) { route in
                     switch route {
                     case .catalog(let kind): SIDCatalogPage(category: kind).environmentObject(store)
@@ -88,10 +88,9 @@ struct SpyderIDVisualPreview: View {
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         if !tabRoot { Button(sidText("Закрыть", "Close")) { store.lock(); dismiss() } }
-                        else { SpyderRootTitle("Vault") }
                     }
-                    if store.unlocked {
-                        ToolbarItem(placement: .topBarTrailing) {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        if store.unlocked {
                             Menu {
                                 ForEach(SpyderIDKind.allCases) { kind in Button(kind.title) { editor = SpyderIDRecord(kind: kind) } }
                             } label: { Image(systemName: "plus").foregroundStyle(WalletTheme.accentText).frame(minWidth: 44, minHeight: 44) }
@@ -116,7 +115,7 @@ struct SpyderIDVisualPreview: View {
     }
     private func reset() { editor = nil; settings = false; path = []; query = ""; chatOpened = false; store.lock() }
     private var locked: some View {
-        SIDPage {
+        Group {
             VStack(spacing: 20) {
                 Image(systemName: "faceid").font(.system(size: 56)).accessibilityHidden(true)
                 Text(sidText("Личный сейф", "Your personal vault")).font(.largeTitle.weight(.semibold))
@@ -133,7 +132,15 @@ struct SpyderIDVisualPreview: View {
         }
     }
     private var vault: some View {
-        SIDPage {
+        Group {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").foregroundStyle(WalletTheme.secondary)
+                TextField("Поиск в хранилище", text: $query).autocorrectionDisabled()
+                if !query.isEmpty {
+                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(WalletTheme.secondary) }
+                        .buttonStyle(.plain).accessibilityLabel("Очистить поиск")
+                }
+            }.padding(12).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 16))
             Label(sidText("Локальное зашифрованное хранилище", "Local encrypted vault"), systemImage: "checkmark.shield")
                 .font(.subheadline).foregroundStyle(WalletTheme.secondary)
             if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

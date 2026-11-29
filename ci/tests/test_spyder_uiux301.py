@@ -1,0 +1,35 @@
+"""Targeted source guards for the 3.0.1 layout hotfix; no iOS runtime claim."""
+from pathlib import Path
+import unittest
+ROOT=Path(__file__).resolve().parents[2]
+def source(path): return (ROOT/path).read_text()
+class HotfixTests(unittest.TestCase):
+    def test_real_native_titles_not_toolbar_buttons(self):
+        for path, fragment in [('Console/WalletRootView.swift','.navigationTitle("Кошелёк")'),('Console/Features/Chats/ChatsHomeView.swift','archived ? "Архив" : "Чаты"'),('Console/Features/Settings/WalletSettingsView.swift','"Настройки кошелька" : "Spyder ID"'),('Console/Features/SpyderID/SpyderIDVisualPreview.swift','tabRoot ? "Vault" : "Private Vault"')]:
+            s=source(path); self.assertIn(fragment,s); self.assertNotIn('SpyderRootTitle(',s)
+    def test_identity_compact_buttons(self):
+        s=source('Console/Features/Settings/SpyderIdentityHubView.swift')
+        actions=s.split('private var shareActions:',1)[1].split('private var noIdentityHint:',1)[0]
+        for x in ('HStack(spacing: 8) { shareQR; shareInvite }','VStack(spacing: 8) { shareQR; shareInvite }','Text(title)','Image(systemName: symbol)','frame(height: dynamicTypeSize.isAccessibilitySize ? 64 : 48)','compactAction("Мой QR"','compactAction("Поделиться"','ShareLink(item: SpyderInviteLink.url(code: chat.inviteCode)'):
+            self.assertIn(x,actions)
+        self.assertNotIn('ViewThatFits',actions); self.assertNotIn('NavigationLink',actions)
+        self.assertIn('.navigationDestination(isPresented: $showingQR)',s)
+    def test_profile_single_save_and_identity_scope(self):
+        s=source('Console/Features/Settings/SpyderIdentityHubView.swift').split('private struct SpyderProfileEditView:',1)[1].split('struct SpyderIdentityQRView:',1)[0]
+        for x in ('ScrollView {','.toolbar(.hidden, for: .tabBar)','Сохранить профиль','await chat.updateDisplayName(name)','await chat.updateProfile(bio: newBio, status: newStatus','await chat.claimUsername(handle)','Остальные изменения могли сохраниться','loadedPersona == chat.activePersonaID','if loadedPersona != chat.activePersonaID { load() }'):
+            self.assertIn(x,s)
+        self.assertGreaterEqual(s.count('guard persona == chat.activePersonaID else { return }'),3)
+        self.assertNotIn('Form {',s)
+    def test_vault_stable_root_and_search(self):
+        s=source('Console/Features/SpyderID/SpyderIDVisualPreview.swift').split('private struct SIDVaultCatalog',1)[0]
+        self.assertIn('SIDPage {\n                if store.unlocked',s)
+        self.assertNotIn('vault.searchable',s)
+        self.assertIn('TextField("Поиск в хранилище", text: $query)',s)
+        self.assertIn('Task { await store.unlock() }',s)
+        self.assertIn('.privacySensitive().modifier(SIDPrivacyShield())',s)
+        self.assertIn('if phase == .background { reset() }',s)
+        self.assertIn('.onDisappear { store.lock() }',s)
+        store=source('Console/Features/SpyderID/SpyderIDStore.swift')
+        for x in ('try await SpyderIDRepository.authenticate()','try SpyderIDRepository.key(context: auth, allowCreate: true)','try SpyderIDRepository.initialize(context: auth, key: secret)','guard token == generation'):
+            self.assertIn(x,store)
+if __name__=='__main__': unittest.main()

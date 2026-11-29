@@ -110,6 +110,7 @@ struct WalletSettingsView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .contentMargins(.top, 6, for: .scrollContent)
         .environment(\.defaultMinListRowHeight, 50)
         .environment(\.defaultMinListHeaderHeight, 24)
         .foregroundStyle(WalletTheme.ink)
@@ -117,9 +118,8 @@ struct WalletSettingsView: View {
         .headerProminence(.increased)
         .scrollContentBackground(.hidden)
         .background(WalletTheme.canvas.ignoresSafeArea())
-        .navigationTitle(centerSecurityOnly ? "Восстановление" : identitySections == nil ? "Настройки кошелька" : "")
+        .navigationTitle(centerSecurityOnly ? "Восстановление" : identitySections == nil ? "Настройки кошелька" : "Spyder ID")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .topBarLeading) { if identitySections != nil { SpyderRootTitle("Spyder ID") } } }
         .onChange(of: scenePhase) { _, phase in if phase == .background { clearRecovery() } }
         .onChange(of: access.activeWalletID) { _, _ in clearRecovery(); backupCloudSuccess = false }
         .onChange(of: access.unlocked) { _, open in if !open { clearRecovery() } }

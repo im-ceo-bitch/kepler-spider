@@ -62,6 +62,7 @@ struct SpyderPersonaStyleView: View {
         }.background(WalletTheme.canvas).foregroundStyle(WalletTheme.ink)
         .navigationTitle("Аватар")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
         .onAppear { load() }
         .onChange(of: chat.activePersonaID) { _, _ in load() }
     }

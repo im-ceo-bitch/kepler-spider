@@ -13,13 +13,14 @@ class ArchitectureCorrectionTests(unittest.TestCase):
         self.assertEqual(root.count('.tabItem {'),4)
         self.assertNotIn('Image(systemName: "gearshape")',root)
         self.assertIn('WalletSettingsView(identitySections: AnyView(identitySections)',hub)
-        self.assertIn('HStack(alignment: .center, spacing: 18) { avatarButton; identityDetails }',hub)
-        self.assertIn('diameter: 108',hub)
+        self.assertIn('HStack(alignment: .center, spacing: 14) { avatarButton; identityDetails }',hub)
+        self.assertIn('diameter: 88',hub)
         self.assertIn('if let identitySections { identitySections }',settings)
         self.assertIn('WalletSecurityCenterView(showsRecoveryLink: false)',settings)
         self.assertIn('WalletAddressBookView()',settings)
         self.assertIn('.navigationBarTitleDisplayMode(.inline)',settings)
-        self.assertIn('SpyderRootTitle("Spyder ID")', settings)
+        self.assertIn('"Настройки кошелька" : "Spyder ID"', settings)
+        self.assertNotIn('SpyderRootTitle("Spyder ID")', settings)
     def test_wallet_structure_and_no_fabricated_balance(self):
         home=read('Console/Features/Wallet/WalletHomeView.swift')
         body=home.split('var body: some View {',1)[1].split('private func refreshWallet()',1)[0]

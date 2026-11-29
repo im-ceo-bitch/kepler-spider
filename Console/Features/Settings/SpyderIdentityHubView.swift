@@ -5,7 +5,10 @@ import CoreImage.CIFilterBuiltins
 struct SpyderIdentityHubView: View {
     @EnvironmentObject private var chat: SpyderChatStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var showingViewer = false
+    @State private var showingAvatarEditor = false
+    @State private var showingQR = false
     private let onOpenVault: (() -> Void)?
     private let onOpenCards: (() -> Void)?
     init(onOpenVault: (() -> Void)? = nil, onOpenCards: (() -> Void)? = nil) {
@@ -16,8 +19,10 @@ struct SpyderIdentityHubView: View {
 
     var body: some View {
         WalletSettingsView(identitySections: AnyView(identitySections), onOpenCards: onOpenCards)
+        .navigationDestination(isPresented: $showingAvatarEditor) { SpyderPersonaStyleView().toolbar(.hidden, for: .tabBar) }
+        .navigationDestination(isPresented: $showingQR) { SpyderIdentityQRView().toolbar(.hidden, for: .tabBar) }
         .fullScreenCover(isPresented: $showingViewer) { SpyderIdentityViewer() }
-        .onChange(of: chat.activePersonaID) { _, _ in showingViewer = false }
+        .onChange(of: chat.activePersonaID) { _, _ in showingViewer = false; showingAvatarEditor = false; showingQR = false }
         .task {
             if chat.hasIdentity {
                 await chat.refresh()
@@ -34,10 +39,13 @@ struct SpyderIdentityHubView: View {
         Group {
             Section {
                 identityHeader
+                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                 if chat.hasIdentity && !chat.inviteCode.isEmpty {
-                    shareActions.listRowBackground(Color.clear).listRowSeparator(.hidden)
+                    shareActions
+                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 6, trailing: 0))
+                        .listRowBackground(Color.clear).listRowSeparator(.hidden)
                 } else if !chat.hasIdentity { noIdentityHint }
             }.listRowBackground(Color.clear)
             Section {
@@ -51,72 +59,92 @@ struct SpyderIdentityHubView: View {
     }
 
     private var identityHeader: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Image("SpyderBrandText").resizable().renderingMode(.template).scaledToFit().frame(width: 88, height: 26).accessibilityLabel("Spyder")
-                Spacer()
-                Text("DIGITAL ID").font(.caption2.weight(.medium)).tracking(1.5).foregroundStyle(.white.opacity(0.75))
+                Image("SpyderBrandText").resizable().renderingMode(.template).scaledToFit()
+                    .frame(width: 88, height: 26).accessibilityLabel("Spyder")
+                Spacer(minLength: 8)
+                Text("DIGITAL ID").font(.caption2.weight(.medium)).tracking(1.5)
+                    .foregroundStyle(Color.white.opacity(0.75))
             }
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: 18) { avatarButton; identityDetails }
-                VStack(alignment: .leading, spacing: 14) { avatarButton; identityDetails }
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 12) { avatarButton; identityDetails }
+            } else {
+                HStack(alignment: .center, spacing: 14) { avatarButton; identityDetails }
+            }
+            if chat.hasIdentity {
+                if !chat.myBio.isEmpty { Text(chat.myBio).font(.subheadline).fixedSize(horizontal: false, vertical: true) }
+                if !chat.myStatus.isEmpty { Text(chat.myStatus).font(.caption).foregroundStyle(Color.white.opacity(0.78)) }
+                Divider().overlay(Color.white.opacity(0.16))
+                Label(chat.connected ? "Сеть доступна" : "Соединение восстанавливается",
+                      systemImage: chat.connected ? "checkmark.shield" : "wifi.slash")
+                    .font(.footnote).foregroundStyle(Color.white.opacity(0.78))
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
-        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .foregroundStyle(Color.white)
         .background(Color(white: 0.08), in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
     }
 
     private var avatarButton: some View {
-        NavigationLink { SpyderPersonaStyleView() } label: {
+        // A Button avoids List's automatic disclosure indicator and row-wide link style.
+        Button { showingAvatarEditor = true } label: {
             SpyderProfileAvatarView(motion: chat.myAvatar?.motion ?? .pulse,
-                accent: chat.myAvatar?.color ?? .blue, diameter: 108,
+                accent: chat.myAvatar?.color ?? .blue, diameter: 88,
                 animate: motionEnabled && !reduceMotion, seed: chat.myAvatar?.seed ?? "",
-                cornerRadius: 54, ringStyle: chat.personaStyle.ring)
+                cornerRadius: 44, ringStyle: chat.personaStyle.ring)
         }.buttonStyle(.plain).disabled(!chat.hasIdentity)
             .accessibilityLabel("Настроить аватар")
     }
 
     private var identityDetails: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 5) {
             Text(chat.hasIdentity ? (chat.myName.isEmpty ? "Spyder ID" : chat.myName) : "Твой Spyder ID")
-                .font(.largeTitle.bold())
+                .font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
             Text(chat.myUsername.isEmpty ? "Только по приглашению" : "@" + chat.myUsername)
-                .font(.headline).foregroundStyle(Color.white.opacity(0.78)).textSelection(.enabled)
+                .font(.subheadline).foregroundStyle(Color.white.opacity(0.78))
+                .fixedSize(horizontal: false, vertical: true)
             if chat.hasIdentity {
                 Label(chat.personaPrivacy.title, systemImage: chat.personaPrivacy.symbol)
                     .font(.caption.weight(.medium)).foregroundStyle(Color.white.opacity(0.78))
-                if !chat.myBio.isEmpty { Text(chat.myBio).font(.subheadline) }
-                if !chat.myStatus.isEmpty { Text(chat.myStatus).font(.caption).foregroundStyle(Color.white.opacity(0.78)) }
-                Label(chat.connected ? "Сеть доступна" : "Соединение восстанавливается",
-                      systemImage: chat.connected ? "checkmark.shield" : "wifi.slash")
-                    .font(.footnote).foregroundStyle(Color.white.opacity(0.78))
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var shareActions: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { shareQR; shareInvite }
-            VStack(spacing: 8) { shareQR; shareInvite }
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(spacing: 8) { shareQR; shareInvite }
+            } else {
+                HStack(spacing: 8) { shareQR; shareInvite }
+            }
         }
+        .labelStyle(.titleAndIcon)
+    }
+
+    private func compactAction(_ title: LocalizedStringKey, symbol: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol).font(.body.weight(.medium))
+            Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
+        }
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity)
+        .frame(height: dynamicTypeSize.isAccessibilitySize ? 64 : 48)
+        .background(WalletTheme.surface, in: Capsule())
+        .contentShape(Capsule())
+        .foregroundStyle(WalletTheme.ink)
     }
 
     private var shareQR: some View {
-            NavigationLink { SpyderIdentityQRView() } label: {
-                Label("Мой QR", systemImage: "qrcode")
-                    .fixedSize(horizontal: true, vertical: false).frame(maxWidth: .infinity).frame(minHeight: 48)
-            }
-            .buttonStyle(SpyderActionButtonStyle(.primary))
+        Button { showingQR = true } label: { compactAction("Мой QR", symbol: "qrcode") }
+            .buttonStyle(.plain)
     }
 
     private var shareInvite: some View {
-            ShareLink(item: SpyderInviteLink.url(code: chat.inviteCode)?.absoluteString ?? chat.inviteCode) {
-                Label("Поделиться", systemImage: "square.and.arrow.up")
-                    .fixedSize(horizontal: true, vertical: false).frame(maxWidth: .infinity).frame(minHeight: 48)
-            }
-            .buttonStyle(SpyderActionButtonStyle(.secondary))
+        ShareLink(item: SpyderInviteLink.url(code: chat.inviteCode)?.absoluteString ?? chat.inviteCode) {
+            compactAction("Поделиться", symbol: "square.and.arrow.up")
+        }.buttonStyle(.plain)
     }
 
     private var noIdentityHint: some View {
@@ -130,25 +158,25 @@ struct SpyderIdentityHubView: View {
         Group {
             NavigationLink { SpyderProfileEditView() } label: { Label("Личные данные", systemImage: "person.crop.circle") }.disabled(!chat.hasIdentity)
             NavigationLink { SpyderPersonaStyleView() } label: { Label("Аватар", systemImage: "paintpalette") }.disabled(!chat.hasIdentity)
-            NavigationLink { SpyderPersonasView() } label: { Label("Мои личности", systemImage: "person.2.crop.square.stack") }
+            NavigationLink { SpyderPersonasView().toolbar(.hidden, for: .tabBar) } label: { Label("Мои личности", systemImage: "person.2.crop.square.stack") }
             
             Button { showingViewer = true } label: { Label("Карточка личности", systemImage: "person.text.rectangle") }.disabled(!chat.hasIdentity)
-            NavigationLink { SpyderIdentityPrivacyView() } label: { Label("Приватность", systemImage: "eye.slash") }.disabled(!chat.hasIdentity)
+            NavigationLink { SpyderIdentityPrivacyView().toolbar(.hidden, for: .tabBar) } label: { Label("Приватность", systemImage: "eye.slash") }.disabled(!chat.hasIdentity)
         }
     }
 
     private var servicesGroup: some View {
         Group {
-            NavigationLink { SpyderAuthPreviewView(nickname: chat.myUsername) } label: { Label("Sign in with Spyder · Preview", systemImage: "fingerprint") }
-            NavigationLink { SpyderStorageStatusView(onOpenVault: onOpenVault) } label: { Label("Spyder Storage", systemImage: "externaldrive") }
-            NavigationLink { SpyderConnectedAccountsView() } label: { Label("Подключённые аккаунты", systemImage: "link") }
+            NavigationLink { SpyderAuthPreviewView(nickname: chat.myUsername).toolbar(.hidden, for: .tabBar) } label: { Label("Sign in with Spyder · Preview", systemImage: "fingerprint") }
+            NavigationLink { SpyderStorageStatusView(onOpenVault: onOpenVault).toolbar(.hidden, for: .tabBar) } label: { Label("Spyder Storage", systemImage: "externaldrive") }
+            NavigationLink { SpyderConnectedAccountsView().toolbar(.hidden, for: .tabBar) } label: { Label("Подключённые аккаунты", systemImage: "link") }
         }
     }
 
     private var preferencesGroup: some View {
         Group {
-            NavigationLink { SpyderNotificationSettingsView() } label: { Label("Уведомления и звуки", systemImage: "bell.badge") }
-            NavigationLink { SpyderChatConnectionSettingsView() } label: { Label("Сеть и диагностика", systemImage: "network") }
+            NavigationLink { SpyderNotificationSettingsView().toolbar(.hidden, for: .tabBar) } label: { Label("Уведомления и звуки", systemImage: "bell.badge") }
+            NavigationLink { SpyderChatConnectionSettingsView().toolbar(.hidden, for: .tabBar) } label: { Label("Сеть и диагностика", systemImage: "network") }
         }
     }
 
@@ -233,81 +261,112 @@ private struct SpyderProfileEditView: View {
     @State private var username = ""
     @State private var bio = ""
     @State private var status = ""
-    @AppStorage(SpyderMotionKeys.avatar) private var avatarValue = SpyderAvatarMotion.pulse.rawValue
-    @AppStorage(SpyderMotionKeys.accent) private var accentValue = SpyderSignalAccent.red.rawValue
+    @State private var loadedPersona: String?
     @State private var saving = false
     @State private var result: String?
 
     var body: some View {
-        Form {
-                Section {
-                    VStack(spacing: 10) {
-                        SpyderProfileAvatarView(motion: chat.myAvatar?.motion ?? .pulse, accent: chat.myAvatar?.color ?? .blue, diameter: 104, animate: false, seed: chat.myAvatar?.seed ?? "", ringStyle: chat.personaStyle.ring)
-                        Text(displayName.isEmpty ? "Spyder ID" : displayName).font(.title2.bold())
-                        if !username.isEmpty { Text("@" + username).font(.subheadline).foregroundStyle(WalletTheme.secondary) }
-                        NavigationLink("Настроить аватар") { SpyderPersonaStyleView() }
-                    }.frame(maxWidth: .infinity).padding(.vertical, 12)
-                }.listRowBackground(WalletTheme.surface)
-                Section("Имя") {
-                    TextField("Имя профиля", text: $displayName)
-                        .textContentType(.nickname)
-                        .autocorrectionDisabled()
-                    Button("Сохранить имя") {
-                        Task {
-                            saving = true
-                            let ok = await chat.updateDisplayName(displayName)
-                            saving = false
-                            result = ok ? "Имя обновлено" : "Не удалось обновить имя"
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                VStack(spacing: 8) {
+                    SpyderProfileAvatarView(motion: chat.myAvatar?.motion ?? .pulse,
+                        accent: chat.myAvatar?.color ?? .blue, diameter: 96, animate: false,
+                        seed: chat.myAvatar?.seed ?? "", ringStyle: chat.personaStyle.ring)
+                    Text(displayName.isEmpty ? "Spyder ID" : displayName).font(.title2.bold())
+                    if !username.isEmpty { Text("@" + username).font(.subheadline).foregroundStyle(WalletTheme.secondary) }
+                    NavigationLink { SpyderPersonaStyleView() } label: {
+                        Text("Настроить аватар").font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 16).frame(minHeight: 44)
+                            .background(WalletTheme.surface, in: Capsule())
+                    }.buttonStyle(.plain).disabled(saving)
+                }.frame(maxWidth: .infinity).padding(.vertical, 4)
+                Text("Личные данные").font(.headline)
+                WalletCard {
+                    VStack(alignment: .leading, spacing: 12) {
+                        fieldLabel("Имя профиля")
+                        TextField("Имя профиля", text: $displayName).textContentType(.nickname).autocorrectionDisabled()
+                        Divider()
+                        fieldLabel("Username")
+                        HStack(spacing: 4) {
+                            Text("@").foregroundStyle(WalletTheme.secondary)
+                            TextField("username", text: $username).textInputAutocapitalization(.never).autocorrectionDisabled()
                         }
                     }
-                    .disabled(saving || !chat.hasIdentity || displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }.listRowBackground(WalletTheme.surface)
-                Section("О себе") {
-                    TextField("Биография (до 160 символов)", text: $bio, axis: .vertical)
-                        .lineLimit(2...5)
-                    TextField("Статус (до 64 символов)", text: $status)
-                    Button("Сохранить профиль и аватар") {
-                        Task {
-                            saving = true
-                            let ok = await chat.updateProfile(bio: bio, status: status,
-                                motion: chat.myAvatar?.motion ?? .pulse,
-                                accent: chat.myAvatar?.color ?? .blue)
-                            saving = false
-                            result = ok ? "Профиль сохранён" : "Не удалось обновить профиль"
-                        }
+                }.disabled(saving)
+                Text("О себе").font(.headline)
+                WalletCard {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack { fieldLabel("Биография"); Spacer(); Text("\(bio.count)/160").font(.caption).foregroundStyle(WalletTheme.secondary) }
+                        TextField("О себе", text: $bio, axis: .vertical).lineLimit(2...5)
+                        Divider()
+                        HStack { fieldLabel("Статус"); Spacer(); Text("\(status.count)/64").font(.caption).foregroundStyle(WalletTheme.secondary) }
+                        TextField("Статус", text: $status)
                     }
-                    .disabled(saving || !chat.hasIdentity || bio.count > 160 || status.count > 64)
-                    Text("Параметры анимированного аватара передаются контактам; видео или фотография не загружаются.")
-                        .font(.footnote)
-                }.listRowBackground(WalletTheme.surface)
-                Section("Username") {
-                    TextField("username", text: $username)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Button("Сохранить @username") {
-                        Task {
-                            saving = true
-                            let ok = await chat.claimUsername(username)
-                            saving = false
-                            result = ok ? "Username сохранён" : "Не удалось сохранить username"
-                        }
-                    }
-                    .disabled(saving || !chat.hasIdentity || username.count < 3)
-                    Text("@username уникален во всей сети. Видимость определяется уровнем Public / Private / Hidden. Допустимы 3–20 символов: латинские буквы, цифры и _. Отдельный кошелёк не создаётся.")
-                        .font(.footnote)
-                }.listRowBackground(WalletTheme.surface)
-                if let result { Text(result).font(.footnote) }
+                }.disabled(saving)
+                Text("Username уникален в сети: 3–20 латинских букв, цифр и _. Видимость зависит от приватности.")
+                    .font(.footnote).foregroundStyle(WalletTheme.secondary)
+                Button(saving ? "Сохраняем…" : "Сохранить профиль") { saveProfile() }
+                    .buttonStyle(SpyderActionButtonStyle()).disabled(saving || !chat.hasIdentity)
+                if let result { Text(result).font(.footnote).foregroundStyle(WalletTheme.secondary).accessibilityLabel(result) }
             }
-            .scrollContentBackground(.hidden)
-            .background(WalletTheme.canvas)
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationTitle("Личные данные")
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Готово") { dismiss() } } }
-            .onAppear {
-                displayName = chat.myName
-                username = chat.myUsername
-                bio = chat.myBio
-                status = chat.myStatus
+            .padding(WalletTheme.pageInset)
+            .frame(maxWidth: 620).frame(maxWidth: .infinity)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(WalletTheme.canvas)
+        .foregroundStyle(WalletTheme.ink)
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Личные данные")
+        .toolbar(.hidden, for: .tabBar)
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Готово") { saveProfile(closeOnSuccess: true) }.disabled(saving) } }
+        .onAppear { if loadedPersona != chat.activePersonaID { load() } }
+        .onChange(of: chat.activePersonaID) { _, _ in dismiss() }
+    }
+
+    private func fieldLabel(_ title: LocalizedStringKey) -> some View {
+        Text(title).font(.caption.weight(.medium)).foregroundStyle(WalletTheme.secondary)
+    }
+
+    private func load() {
+        loadedPersona = chat.activePersonaID
+        displayName = chat.myName; username = chat.myUsername; bio = chat.myBio; status = chat.myStatus
+    }
+
+    // Use only the existing three profile endpoints. They are not a single atomic transaction.
+    private func saveProfile(closeOnSuccess: Bool = false) {
+        guard !saving, chat.hasIdentity, loadedPersona == chat.activePersonaID else { return }
+        let name = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let handle = username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().replacingOccurrences(of: "@", with: "")
+        let newBio = bio, newStatus = status
+        guard !name.isEmpty, name.count <= 36, newBio.count <= 160, newStatus.count <= 64 else {
+            result = "Проверь имя (1–36), биографию (до 160) и статус (до 64 символов)."; return
+        }
+        guard handle == chat.myUsername || handle.range(of: "^[a-z0-9_]{3,20}$", options: .regularExpression) != nil else {
+            result = "Проверь username: 3–20 латинских букв, цифр и _."; return
+        }
+        saving = true; result = nil
+        let persona = chat.activePersonaID
+        Task { @MainActor in
+            defer { saving = false }
+            var failures: [String] = []
+            if name != chat.myName {
+                if !(await chat.updateDisplayName(name)) { failures.append("имя") }
             }
+            guard persona == chat.activePersonaID else { return }
+            if newBio != chat.myBio || newStatus != chat.myStatus {
+                if !(await chat.updateProfile(bio: newBio, status: newStatus,
+                    motion: chat.myAvatar?.motion ?? .pulse, accent: chat.myAvatar?.color ?? .blue)) { failures.append("о себе") }
+            }
+            guard persona == chat.activePersonaID else { return }
+            if handle != chat.myUsername {
+                if !(await chat.claimUsername(handle)) { failures.append("username") }
+            }
+            guard persona == chat.activePersonaID else { return }
+            if failures.isEmpty {
+                load(); result = "Профиль сохранён"
+                if closeOnSuccess { dismiss() }
+            } else { result = "Не сохранены: " + failures.joined(separator: ", ") + ". Остальные изменения могли сохраниться. Повтори попытку." }
+        }
     }
 }
 

@@ -28,7 +28,7 @@ class VaultV2Tests(unittest.TestCase):
     def test_identity_routes_and_truthful_network_states(self):
         root=read('Console/WalletRootView.swift'); hub=read('Console/Features/Settings/SpyderIdentityHubView.swift'); identity=read('Console/Features/SpyderID/SpyderUnifiedIdentityView.swift')
         self.assertIn('SpyderIdentityHubView(onOpenVault: { selectedTab = .vault }, onOpenCards:',root)
-        self.assertIn('NavigationLink { SpyderIdentityPrivacyView() }',hub)
+        self.assertIn('NavigationLink { SpyderIdentityPrivacyView().toolbar(.hidden, for: .tabBar) }',hub)
         self.assertIn('independent keys',hub)
         self.assertIn('The authorization server and SDK are not deployed',identity)
         self.assertIn('Storage network is not live yet',identity)
