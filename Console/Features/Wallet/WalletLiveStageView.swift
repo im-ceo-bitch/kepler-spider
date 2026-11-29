@@ -43,12 +43,10 @@ struct WalletLiveStageView: View {
     @State private var inspecting: Date?
 
     private var supportsLive: Bool { ["BTC", "ETH", "SOL"].contains(ticker.uppercased()) }
-    private var background: Color {
-        colorScheme == .dark ? Color.black : Color(red: 0.984, green: 0.985, blue: 0.99)
-    }
-    private var primaryText: Color { colorScheme == .dark ? .white : Color(red: 0.07, green: 0.075, blue: 0.085) }
-    private var secondaryText: Color { colorScheme == .dark ? Color(white: 0.63) : Color(white: 0.46) }
-    private var controlFill: Color { colorScheme == .dark ? Color(white: 0.105) : .white }
+    private var background: Color { WalletTheme.canvas }
+    private var primaryText: Color { WalletTheme.ink }
+    private var secondaryText: Color { WalletTheme.secondary }
+    private var controlFill: Color { WalletTheme.surface }
 
     private func chartPoints(now: Date) -> [WalletMarketPoint] {
         let cutoff = now.addingTimeInterval(-window.seconds)
@@ -197,7 +195,7 @@ struct WalletLiveStageView: View {
                             } label: {
                                 Text(option.label)
                                     .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(window == option ? (colorScheme == .dark ? Color.black : .white) : secondaryText)
+                                    .foregroundStyle(window == option ? WalletTheme.onInk : secondaryText)
                                     .frame(maxWidth: .infinity)
                                     .frame(minHeight: 44)
                                     .background(window == option ? primaryText : controlFill, in: Capsule())

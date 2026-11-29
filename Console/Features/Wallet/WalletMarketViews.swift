@@ -8,13 +8,13 @@ struct WalletMarketChangeView: View {
     var body: some View {
         if let quote = market.quote(ticker), !quote.isStale(), let delta = quote.change24h {
             Text(String(format: "%+.2f%%", delta))
-                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .font(.caption.weight(.semibold))
                 .monospacedDigit()
                 .foregroundStyle(delta >= 0 ? Color.green : Color.red)
                 .accessibilityLabel(String(format: NSLocalizedString("Изменение за 24 часа: %+.2f%%", comment: ""), delta))
         } else {
             Text("— 24ч")
-                .font(.system(size: 11))
+                .font(.caption2)
                 .foregroundStyle(WalletTheme.secondary)
         }
     }
@@ -116,7 +116,7 @@ struct WalletMarketPanel: View {
                             .foregroundStyle(cursorPoint == nil && tick?.rising != nil ? (tick!.rising! ? Color.green : Color.red) : WalletTheme.ink)
                         if let cursorPoint {
                             Text(cursorPoint.timestamp.formatted(date: .abbreviated, time: .shortened))
-                                .font(.system(size: 11))
+                                .font(.caption2)
                                 .foregroundStyle(WalletTheme.secondary)
                         }
                     }
@@ -212,7 +212,7 @@ struct WalletMarketPanel: View {
                         } label: {
                             Text(period.label)
                                 .font(.system(size: 13, weight: .semibold))
-                                .frame(maxWidth: .infinity).frame(height: 34)
+                                .frame(maxWidth: .infinity).frame(minHeight: 44)
                                 .foregroundStyle(selectedPeriod == period ? WalletTheme.contrast : WalletTheme.secondary)
                                 .background(selectedPeriod == period ? WalletTheme.accent : WalletTheme.canvas, in: Capsule())
                         }
@@ -236,15 +236,15 @@ struct WalletMarketPanel: View {
                 .foregroundStyle(WalletTheme.secondary)
                 if tick == nil && (ticker == "BTC" || ticker == "ETH" || ticker == "SOL") {
                     Text("Live-поток недоступен · показана последняя доступная котировка")
-                        .font(.system(size: 11)).foregroundStyle(WalletTheme.secondary)
+                        .font(.caption2).foregroundStyle(WalletTheme.secondary)
                 }
                 if let error = market.chartError(ticker, period: selectedPeriod), snapshot != nil {
                     Text(NSLocalizedString("Показан сохранённый график:", comment: "") + " " + error)
-                        .font(.system(size: 11)).foregroundStyle(WalletTheme.secondary)
+                        .font(.caption2).foregroundStyle(WalletTheme.secondary)
                 }
                 if let error = market.quoteError {
                     Text(NSLocalizedString("Котировки:", comment: "") + " " + error)
-                        .font(.system(size: 11)).foregroundStyle(WalletTheme.secondary)
+                        .font(.caption2).foregroundStyle(WalletTheme.secondary)
                 }
             }
         }

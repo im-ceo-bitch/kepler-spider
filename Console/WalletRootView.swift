@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Two independent histories: financial navigation never replaces a conversation.
+/// Independent feature roots: financial navigation never replaces a conversation.
 /// Only short, transactional workflows are presented modally.
 private enum SpyderWalletPage: Hashable {
     case center, accounts, security, addressBook, settings, activity, asset(SpyderChain)
@@ -19,7 +19,7 @@ struct WalletRootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var chat: SpyderChatStore
     @State private var showingLinkInvite = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var inviteAfterTouch = false
     @State private var selectedTab: WalletTab = .wallet
     @State private var walletPath: [SpyderWalletPage] = []
     @State private var networkPath: [SpyderNetworkPage] = []
@@ -27,47 +27,61 @@ struct WalletRootView: View {
     @State private var sendChain: SpyderChain?
     @State private var selectedContact = WalletContact(id: "", name: "Не выбран", handle: "", letter: "", preview: "", time: "")
 
-    private var atRoot: Bool {
-        switch selectedTab {
-        case .wallet: return walletPath.isEmpty
-        case .chats: return networkPath.isEmpty
-        }
-    }
-
     var body: some View {
-        ZStack {
+        // System tab bar (Liquid Glass on iOS 26, standard native bar on iOS 17–18).
+        // Do not override UITabBarAppearance or add a custom glass/material background.
+        TabView(selection: $selectedTab) {
             walletNavigation
-                .opacity(selectedTab == .wallet ? 1 : 0)
-                .allowsHitTesting(selectedTab == .wallet)
-                .accessibilityHidden(selectedTab != .wallet)
-                .zIndex(selectedTab == .wallet ? 1 : 0)
+                .tabItem { Label("Кошелёк", systemImage: "wallet.pass") }
+                .tag(WalletTab.wallet)
             networkNavigation
                 .environment(\.spyderChatSectionActive, selectedTab == .chats && presented == nil && !showingLinkInvite)
-                .opacity(selectedTab == .chats ? 1 : 0)
-                .allowsHitTesting(selectedTab == .chats)
-                .accessibilityHidden(selectedTab != .chats)
-                .zIndex(selectedTab == .chats ? 1 : 0)
-
+                .tabItem { Label("Чаты", systemImage: "message") }
+                .tag(WalletTab.chats)
+            // Unmount the sensitive vault when another tab is selected, even if TabView caches it.
+            ZStack {
+                if selectedTab == .vault { SpyderIDVisualPreview(tabRoot: true) }
+                else { Color.clear }
+            }
+            .tabItem { Label("Vault", systemImage: "lock.shield") }
+            .tag(WalletTab.vault)
+            ZStack {
+                if selectedTab == .identity {
+                    NavigationStack {
+                        SpyderIdentityHubView(onOpenVault: { selectedTab = .vault })
+                            .toolbar {
+                                ToolbarItem(placement: .topBarTrailing) {
+                                    NavigationLink { WalletSettingsView() } label: {
+                                        Image(systemName: "gearshape").accessibilityLabel("Настройки")
+                                    }
+                                }
+                            }
+                    }
+                } else { Color.clear }
+            }
+            .tabItem { Label("Spyder ID", systemImage: "person.crop.circle") }
+            .tag(WalletTab.identity)
         }
-        .tint(WalletTheme.ink)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if atRoot { bottomBar }
-        }
+        .tint(WalletTheme.accentText)
         .sheet(item: Binding(get: { presented == .touch ? nil : presented }, set: { value in
             if presented != .touch { presented = value }
         })) { modal in
             modalView(modal)
                 .presentationDragIndicator(.visible)
-                .presentationCornerRadius(30)
         }
         .fullScreenCover(isPresented: Binding(get: { presented == .touch }, set: { value in
             if !value && presented == .touch { presented = nil }
-        })) {
-            WalletTouchView { contact in
+        }), onDismiss: {
+            if inviteAfterTouch { inviteAfterTouch = false; showingLinkInvite = true }
+        }) {
+            WalletTouchView(onConnect: { contact in
                 presented = nil
                 selectedTab = .chats
                 networkPath.append(.chat(contact))
-            }
+            }, onAlternative: {
+                inviteAfterTouch = true
+                presented = nil
+            })
         }
         .sheet(isPresented: $showingLinkInvite) {
             SpyderInvitePage(onOpen: { person in
@@ -106,8 +120,8 @@ struct WalletRootView: View {
         NavigationStack(path: $walletPath) {
             VStack(spacing: 0) {
                 Picker("Финансовый режим", selection: $moneyMode) {
-                    Text("Фиат · UZS").tag(MoneyMode.fiat)
                     Text("Криптовалюта").tag(MoneyMode.crypto)
+                    Text("Фиат · UZS").tag(MoneyMode.fiat)
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal, WalletTheme.pageInset)
@@ -126,13 +140,14 @@ struct WalletRootView: View {
                         walletPath.append(.asset(chain))
                     }, onControlCenter: {
                         walletPath.append(.center)
-                    })
+                    }, isActive: selectedTab == .wallet && walletPath.isEmpty)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: SpyderWalletPage.self) { destination in
                 walletDestination(destination)
                     .toolbar(.visible, for: .navigationBar)
+                    .toolbar(.hidden, for: .tabBar)
                     .navigationBarTitleDisplayMode(.inline)
             }
         }
@@ -144,13 +159,14 @@ struct WalletRootView: View {
                 networkPath.append(.chat(person))
             }, onAdd: {
                 showingLinkInvite = true
-            }, onProfile: {
-                networkPath.append(.identity)
-            }, isActive: selectedTab == .chats)
+            }, onTouch: {
+                presented = .touch
+            }, isActive: selectedTab == .chats && networkPath.isEmpty && presented == nil && !showingLinkInvite)
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: SpyderNetworkPage.self) { destination in
                 networkDestination(destination)
                     .toolbar(.visible, for: .navigationBar)
+                    .toolbar(.hidden, for: .tabBar)
                     .navigationBarTitleDisplayMode(.inline)
             }
         }
@@ -169,7 +185,7 @@ struct WalletRootView: View {
                 onReceive: { sendChain = nil; presented = .receive }
             )
         case .accounts:
-            WalletAccountsView()
+            WalletAccountsView(embedded: true)
         case .security:
             WalletSecurityCenterView()
         case .addressBook:
@@ -200,7 +216,7 @@ struct WalletRootView: View {
             }, onAction: { action in
                 selectedContact = contact
                 if action == .profile {
-                    networkPath.append(.identity)
+                    selectedTab = .identity
                 } else {
                     presented = action
                 }
@@ -255,40 +271,4 @@ struct WalletRootView: View {
         }
     }
 
-    private var bottomBar: some View {
-        HStack(spacing: 0) {
-            tabButton(.wallet, title: "Кошелёк", symbol: "wallet.pass")
-            tabButton(.chats, title: "Чаты", symbol: "message")
-        }
-        .padding(.horizontal, WalletTheme.pageInset)
-        .padding(.vertical, 3)
-        .background(WalletTheme.canvas)
-        .overlay(alignment: .top) { Divider() }
-    }
-
-    private func tabButton(_ tab: WalletTab, title: String, symbol: String) -> some View {
-        let isSelected = selectedTab == tab
-        return Button {
-            guard selectedTab != tab else { return }
-            UISelectionFeedbackGenerator().selectionChanged()
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.24)) {
-                selectedTab = tab
-            }
-        } label: {
-            VStack(spacing: 3) {
-                Image(systemName: symbol)
-                    .symbolVariant(isSelected ? .fill : .none)
-                    .font(.system(size: 20, weight: isSelected ? .semibold : .regular))
-                    .accessibilityHidden(true)
-                Text(LocalizedStringKey(title))
-                    .font(.caption.weight(isSelected ? .semibold : .regular))
-            }
-            .frame(maxWidth: .infinity)
-            .frame(minHeight: 48)
-            .foregroundStyle(isSelected ? WalletTheme.ink : WalletTheme.secondary)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
 }

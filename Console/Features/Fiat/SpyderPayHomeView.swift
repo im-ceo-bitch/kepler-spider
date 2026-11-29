@@ -94,7 +94,7 @@ struct SpyderPayHomeView: View {
     private var header:some View {
         HStack(alignment:.top) {
             VStack(alignment:.leading,spacing:5) {
-                Text("SpyderPay").font(.largeTitle.bold()).foregroundStyle(WalletTheme.ink)
+                Text("SpyderPay").font(.title2.weight(.semibold)).foregroundStyle(WalletTheme.ink)
                 Label("Тестовая среда · UZS",systemImage:"shield.lefthalf.filled").font(.subheadline).foregroundStyle(WalletTheme.secondary)
             }
             Spacer()
@@ -111,13 +111,15 @@ struct SpyderPayHomeView: View {
             Text("Платёжный контур не подключён").font(.title2.bold())
             Text("В этой сборке не настроены защищённый адрес API и провайдер идентификации SpyderPay. Балансы и операции не имитируются. Криптокошелёк продолжает работать независимо.").font(.body).foregroundStyle(WalletTheme.secondary)
             Divider()
-            Label("Никаких реальных сумовых платежей",systemImage:"checkmark.shield").font(.subheadline)
-            Label("Ключи криптокошелька не передаются",systemImage:"key").font(.subheadline)
-            Divider()
-            Text("Возможности после подключения тестового контура").font(.headline)
-            Label("Сумовый счёт и история проводок",systemImage:"wallet.pass")
-            Label("QR-счёт, MFA и восстановление чека",systemImage:"qrcode.viewfinder")
-            Label("Регистрация и отзыв тестовой Spider Card",systemImage:"creditcard")
+            DisclosureGroup("Возможности после подключения тестового контура") {
+                VStack(alignment:.leading,spacing:10) {
+                    Label("Никаких реальных сумовых платежей",systemImage:"checkmark.shield")
+                    Label("Ключи криптокошелька не передаются",systemImage:"key")
+                    Label("Сумовый счёт и история проводок",systemImage:"wallet.pass")
+                    Label("QR-счёт, MFA и восстановление чека",systemImage:"qrcode.viewfinder")
+                    Label("Регистрация и отзыв тестовой Spider Card",systemImage:"creditcard")
+                }.font(.subheadline).padding(.top,8)
+            }
         }.padding(20).background(WalletTheme.surface,in:RoundedRectangle(cornerRadius:corner))
     }
     private var login:some View {
@@ -319,7 +321,7 @@ struct SpyderPayHomeView: View {
                 Spacer(minLength:14)
                 Image(systemName:"cpu").font(.title)
                 Text("NFC · TEST ONLY").font(.caption.weight(.medium))
-            }.foregroundStyle(WalletTheme.contrast).padding(20).frame(maxWidth:.infinity,minHeight:155,alignment:.leading).background(WalletTheme.ink,in:RoundedRectangle(cornerRadius:corner))
+            }.foregroundStyle(WalletTheme.onInk).padding(20).frame(maxWidth:.infinity,minHeight:155,alignment:.leading).background(WalletTheme.ink,in:RoundedRectangle(cornerRadius:corner))
             Text("Тестовая регистрация и отзыв карты. Даже подтверждённое владение картой не разрешает списание и не подтверждает аппаратную аттестацию.").font(.subheadline).foregroundStyle(WalletTheme.secondary)
             if model.cardsLoaded {
                 if model.cards.isEmpty {Text("Нет зарегистрированных карт.").foregroundStyle(WalletTheme.secondary)}

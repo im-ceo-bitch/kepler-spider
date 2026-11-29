@@ -15,7 +15,7 @@ class ControlCenterTests(unittest.TestCase):
     def test_wallet_profile_has_discoverable_button_and_chat_has_no_edge_gesture(self):
         # Stage 2 replaces the undiscoverable edge swipe with an explicit button.
         home=src('Console/Features/Wallet/WalletHomeView.swift')
-        self.assertIn('headerButton("person.crop.circle", label: "Профиль", action: onControlCenter)', home)
+        self.assertIn('headerButton("ellipsis.circle", label: "Управление кошельком", action: onControlCenter)', home)
         self.assertIn('.frame(width: 44, height: 44)', home)
         self.assertIn('WalletCatalogSection(catalog: catalog)', home)
         self.assertNotIn('DragGesture', home)

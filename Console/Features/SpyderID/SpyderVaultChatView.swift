@@ -1,133 +1,78 @@
 import SwiftUI
-import UIKit
 
 // Local-only composer. No SpyderChatStore, HTTP, relay, or external AI.
+// All results use the same authenticated record page and same encrypted store as the catalog.
 struct SpyderVaultChatView: View {
     @EnvironmentObject private var store: SpyderIDStore
     @Environment(\.scenePhase) private var phase
+    @State private var draft = ""
     @State private var query = ""
-    @State private var title = ""
-    @State private var username = ""
-    @State private var website = ""
-    @State private var password = ""
-    @State private var composing = false
-    @State private var message: String?
-    @State private var selected: UUID?
+    @State private var editor: SpyderIDRecord?
     private var results: [SpyderIDRecord] {
+        guard !query.isEmpty else { return [] }
         let term = Self.searchTerm(query)
-        return store.records.filter { $0.kind == .passwords && $0.passkey == nil && (term.isEmpty || ($0.title + " " + $0.username + " " + $0.website).localizedCaseInsensitiveContains(term)) }
+        return store.records.filter { $0.kind == .passwords && $0.passkey == nil && SpyderVaultSearch.matches(term, fields: [$0.title, $0.username, $0.website]) }
             .sorted { $0.modified > $1.modified }
     }
     static func searchTerm(_ input: String) -> String {
-        let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        for prefix in ["найди мой пароль от ", "найди пароль от ", "покажи пароль от ", "find my password for ", "find password for "] {
-            if value.lowercased().hasPrefix(prefix) { return String(value.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines) }
-        }
-        return value
+        SpyderVaultSearch.accountTerm(input)
     }
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                HStack(spacing: 12) {
-                    Image(systemName: "lock.fill").font(.title2).foregroundStyle(.white)
-                        .frame(width: 48, height: 48).background(WalletTheme.ink, in: Circle())
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Spyder Vault").font(.headline)
-                        Label(sidText("Локальное зашифрованное хранилище", "Local encrypted storage"), systemImage: "checkmark.shield")
-                            .font(.caption).foregroundStyle(WalletTheme.secondary)
+            VStack(alignment: .leading, spacing: 18) {
+                Label(sidText("Локальное зашифрованное хранилище", "Local encrypted storage"), systemImage: "checkmark.shield")
+                    .font(.footnote).foregroundStyle(WalletTheme.secondary).frame(maxWidth: .infinity)
+                Text(sidText("Найдите аккаунт по названию или нажмите + для сохранения нового. Не вводите пароли в поле поиска.", "Find an account by name or tap + to save a new one. Do not enter passwords in search."))
+                    .font(.subheadline).padding(14).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
+                if !query.isEmpty {
+                    // Search input is not echoed into a transcript; it could accidentally contain a secret.
+                    if results.isEmpty {
+                        Text(sidText("Нет подходящих аккаунтов", "No matching accounts")).font(.subheadline).foregroundStyle(WalletTheme.secondary)
                     }
-                    Spacer()
+                    ForEach(results) { item in
+                        NavigationLink(value: SIDVaultRoute.record(item.id)) {
+                            VStack(alignment: .leading, spacing: 12) {
+                                HStack {
+                                    Image(systemName: "person.crop.circle").font(.title2).foregroundStyle(WalletTheme.accentText)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(item.title).font(.headline)
+                                        Text(item.username).font(.subheadline).foregroundStyle(WalletTheme.secondary)
+                                    }
+                                    Spacer(); Image(systemName: "lock").foregroundStyle(WalletTheme.secondary)
+                                }
+                                Divider()
+                                HStack {
+                                    Text(sidText("Пароль", "Password")).font(.caption).foregroundStyle(WalletTheme.secondary)
+                                    Spacer(); Text("••••••••••••"); Image(systemName: "chevron.right").font(.caption)
+                                }
+                            }.padding(16).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
+                        }.buttonStyle(.plain).accessibilityHint(sidText("Открыть защищённую запись", "Open protected record"))
+                    }
                 }
-                Text(sidText("Сохрани аккаунт или найди его по названию. Пароль не отправляется в обычные чаты.", "Save an account or find it by name. Passwords are never sent to ordinary chats."))
-                    .font(.subheadline).padding(14).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 16))
-                HStack {
-                    Image(systemName: "magnifyingglass").foregroundStyle(WalletTheme.secondary)
-                    TextField(sidText("Найди пароль от Google…", "Find password for Google…"), text: $query).autocorrectionDisabled()
-                }.padding(14).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 16))
-                if results.isEmpty {
-                    Text(sidText("Нет подходящих записей", "No matching accounts")).foregroundStyle(WalletTheme.secondary)
-                }
-                ForEach(results) { item in
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack {
-                            Image(systemName: "person.crop.circle").font(.title2)
-                            VStack(alignment: .leading) {
-                                Text(item.title).font(.headline)
-                                Text(sidText("Личный аккаунт", "Personal account")).font(.caption).foregroundStyle(WalletTheme.secondary)
-                            }
-                            Spacer(); Image(systemName: "lock").foregroundStyle(WalletTheme.secondary)
-                        }
-                        Divider()
-                        HStack {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(sidText("Логин", "Username")).font(.caption).foregroundStyle(WalletTheme.secondary)
-                                Text(item.username)
-                            }
-                            Spacer()
-                            Button { copy(item.username) } label: { Image(systemName: "doc.on.doc").frame(width: 44, height: 44) }
-                                .accessibilityLabel(sidText("Копировать логин", "Copy username"))
-                        }
-                        HStack {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(sidText("Пароль", "Password")).font(.caption).foregroundStyle(WalletTheme.secondary)
-                                Text(selected == item.id ? item.password : "••••••••••••")
-                            }
-                            Spacer()
-                            Button { selected = selected == item.id ? nil : item.id } label: {
-                                Image(systemName: selected == item.id ? "eye.slash" : "eye").frame(width: 44, height: 44)
-                            }.accessibilityLabel(sidText("Показать или скрыть пароль", "Show or hide password"))
-                            Button { copy(item.password) } label: { Image(systemName: "doc.on.doc").frame(width: 44, height: 44) }
-                                .accessibilityLabel(sidText("Копировать пароль", "Copy password"))
-                        }
-                        Divider()
-                        Label(sidText("Зашифровано на устройстве", "Encrypted on device"), systemImage: "checkmark.shield")
-                            .font(.caption).foregroundStyle(.green)
-                    }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-                        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(WalletTheme.divider))
-                }
-                if let message { Text(message).font(.footnote).foregroundStyle(WalletTheme.secondary) }
-            }.padding(20).frame(maxWidth: 620).frame(maxWidth: .infinity)
+            }.padding(WalletTheme.pageInset).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }
         .background(WalletTheme.canvas)
         .safeAreaInset(edge: .bottom) {
-            Button { message = nil; composing = true } label: {
-                Label(sidText("Сохранить аккаунт", "Save an account"), systemImage: "plus.circle")
-            }.buttonStyle(SpyderActionButtonStyle()).padding(16).background(WalletTheme.canvas)
+            HStack(spacing: 10) {
+                Button { editor = SpyderIDRecord(kind: .passwords) } label: {
+                    Image(systemName: "plus.circle").font(.title2).foregroundStyle(WalletTheme.accentText).frame(width: 44, height: 44)
+                }.accessibilityLabel(sidText("Сохранить аккаунт", "Save an account"))
+                TextField(sidText("Найти аккаунт…", "Find account…"), text: $draft)
+                    .autocorrectionDisabled().submitLabel(.search).onSubmit(search)
+                    .padding(12).background(WalletTheme.surface, in: Capsule())
+                Button(action: search) {
+                    Image(systemName: "arrow.up").font(.headline).foregroundStyle(WalletTheme.contrast)
+                        .frame(width: 44, height: 44).background(WalletTheme.accent, in: Circle())
+                }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel(sidText("Найти", "Search"))
+            }.padding(.horizontal, WalletTheme.pageInset).padding(.vertical, 8).background(WalletTheme.canvas)
         }
         .navigationTitle("Spyder Vault").navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $composing, onDismiss: clearDraft) {
-            NavigationStack {
-                Form {
-                    Section(sidText("Новый аккаунт", "New account")) {
-                        TextField(sidText("Сервис (например Google)", "Service (e.g. Google)"), text: $title)
-                        TextField(sidText("Сайт (необязательно)", "Website (optional)"), text: $website).autocorrectionDisabled().textInputAutocapitalization(.never)
-                        TextField(sidText("Почта или логин", "Email or username"), text: $username).autocorrectionDisabled().textInputAutocapitalization(.never)
-                        SecureField(sidText("Пароль", "Password"), text: $password).autocorrectionDisabled().textInputAutocapitalization(.never)
-                    }
-                    if let message { Text(message).font(.footnote) }
-                    Button(sidText("Зашифровать и сохранить", "Encrypt and save"), action: save)
-                        .disabled(!store.unlocked || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || username.isEmpty || password.isEmpty)
-                }.navigationTitle("Spyder Vault").toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button(sidText("Отмена", "Cancel")) { composing = false; clearDraft() } }
-                }
-            }.privacySensitive().modifier(SIDPrivacyShield())
-        }
+        .sheet(item: $editor) { SIDEditView(initial: $0).environmentObject(store) }
         .privacySensitive().modifier(SIDPrivacyShield())
-        .onChange(of: phase) { _, value in if value == .background { selected = nil; composing = false; clearDraft(); query = ""; message = nil } }
-        .onChange(of: store.unlocked) { _, open in if !open { selected = nil; composing = false; clearDraft(); query = ""; message = nil } }
-        .onDisappear { selected = nil; clearDraft() }
+        .onChange(of: phase) { _, value in if value == .background { clear() } }
+        .onChange(of: store.unlocked) { _, open in if !open { clear() } }
     }
-    private func clearDraft() { title = ""; username = ""; password = ""; website = "" }
-    private func save() {
-        guard store.unlocked else { return }
-        var record = SpyderIDRecord(kind: .passwords)
-        record.title = title; record.username = username; record.password = password; record.website = website
-        do { try store.save(record); clearDraft(); composing = false; query = ""; message = sidText("Аккаунт сохранён", "Account saved") }
-        catch { message = error.localizedDescription }
-    }
-    private func copy(_ value: String) {
-        guard store.unlocked else { return }
-        UIPasteboard.general.setItems([[UIPasteboard.typeAutomatic: value]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(30)])
-        message = sidText("Скопировано на 30 секунд", "Copied for 30 seconds")
-    }
+    private func search() { query = draft.trimmingCharacters(in: .whitespacesAndNewlines); draft = "" }
+    private func clear() { draft = ""; query = ""; editor = nil }
 }

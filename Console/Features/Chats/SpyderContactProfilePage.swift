@@ -25,10 +25,10 @@ struct SpyderContactProfilePage: View {
                         accent: peer?.avatar?.color ?? .blue, diameter: 116,
                         seed: peer?.avatar?.seed ?? "")
                     Text(contact.name)
-                        .font(.system(size: 30, weight: .bold))
+                        .font(.title.weight(.semibold))
                         .multilineTextAlignment(.center)
                     Text(contact.handle.isEmpty ? "Username не опубликован" : contact.handle)
-                        .font(.system(size: 15))
+                        .font(.subheadline)
                         .foregroundStyle(WalletTheme.secondary)
                         .textSelection(.enabled)
                 }
@@ -49,7 +49,7 @@ struct SpyderContactProfilePage: View {
                     infoRow("Username", text: contact.handle.isEmpty ? "Не указан" : contact.handle)
                 }
                 .padding(19)
-                .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 25))
+                .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
 
                 if let bio = peer?.bio, !bio.isEmpty {
                     VStack(alignment: .leading, spacing: 9) {
@@ -58,7 +58,7 @@ struct SpyderContactProfilePage: View {
                     }
                     .padding(19)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 25))
+                    .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
                 }
                 if let status = peer?.status, !status.isEmpty {
                     Text(status).font(.subheadline).foregroundStyle(WalletTheme.secondary)
@@ -80,7 +80,7 @@ struct SpyderContactProfilePage: View {
                         .font(.footnote).foregroundStyle(WalletTheme.secondary)
                 }
                 .padding(19)
-                .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 25))
+                .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
 
                 Button(role: .destructive) { confirmBlock = true } label: {
                     Label("Заблокировать контакт", systemImage: "hand.raised")

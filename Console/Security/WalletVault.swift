@@ -88,7 +88,10 @@ enum WalletVault {
         try writeAccountIDs(try readAccountIDs().filter { $0 != id })
     }
 
-    static func makeNewPhrase() throws -> String { try BIP39.generate(strength: .bits128).phrase }
+    static func makeNewPhrase(wordCount: Int = 12) throws -> String {
+        guard wordCount == 12 || wordCount == 24 else { throw VaultError.invalidPhrase }
+        return try BIP39.generate(strength: wordCount == 24 ? .bits256 : .bits128).phrase
+    }
 
     static func canonicalPhrase(_ input: String) throws -> String {
         let words = input.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
@@ -253,10 +256,12 @@ final class WalletAccess: ObservableObject {
     @Published private(set) var hasWallet: Bool
     @Published private(set) var unlocked = false
     @Published private(set) var finishingSetup = false
+    @Published private(set) var appLockEnabled = UserDefaults.standard.bool(forKey: WalletAppLockPreference.key)
     @Published private(set) var accounts: [SpyderWalletAccount] = []
     @Published private(set) var activeWalletID = WalletVault.legacyID
     @Published var errorMessage: String?
 
+    private var resumeWithoutPrompt = false
     private var unlockGate = WalletUnlockGate()
     private var unlockContext: LAContext?
 
@@ -278,7 +283,15 @@ final class WalletAccess: ObservableObject {
         hasWallet = !resolved.isEmpty
         let wanted = UserDefaults.standard.string(forKey: Self.selectionKey)
         activeWalletID = resolved.first(where: { $0.id == wanted })?.id ?? resolved.first?.id ?? WalletVault.legacyID
+        unlocked = WalletAppLockPreference.initiallyUnlocked(hasWallet: hasWallet, enabled: appLockEnabled)
         persistAccounts()
+    }
+
+    func setAppLockEnabled(_ enabled: Bool) {
+        guard appLockEnabled != enabled else { return }
+        appLockEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: WalletAppLockPreference.key)
+        if !enabled && hasWallet { unlocked = true }
     }
 
     private func persistAccounts() {
@@ -295,7 +308,7 @@ final class WalletAccess: ObservableObject {
             accounts.append(.init(id: id, name: hasWallet ? "Кошелёк \(accounts.count + 1)" : "Основной кошелёк"))
             activeWalletID = id
             persistAccounts()
-            finishingSetup = true
+            finishingSetup = !hasWallet
             unlocked = true
             hasWallet = true
             return true
@@ -322,7 +335,22 @@ final class WalletAccess: ObservableObject {
     }
 
     func finishSetup() { finishingSetup = false }
+    /// Tear down sensitive UI on background even when the presentation lock is off.
+    /// Only resume a session that was open before backgrounding; a manual lock stays locked.
+    func suspendForBackground() {
+        let resume = resumeWithoutPrompt || WalletAppLockPreference.canResumeWithoutPrompt(wasUnlocked: unlocked, enabled: appLockEnabled)
+        lock()
+        resumeWithoutPrompt = resume
+    }
+
+    func resumeAfterBackground() {
+        guard resumeWithoutPrompt else { return }
+        resumeWithoutPrompt = false
+        if hasWallet && !appLockEnabled { unlocked = true }
+    }
+
     func lock() {
+        resumeWithoutPrompt = false
         // A system-auth callback may arrive after the app has been backgrounded.
         unlockGate.cancel()
         unlockContext?.invalidate()

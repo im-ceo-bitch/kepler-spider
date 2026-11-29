@@ -38,7 +38,7 @@ struct WalletAddressBookView: View {
                         .foregroundStyle(WalletTheme.secondary)
                 }
                 .padding(20)
-                .frame(maxWidth: 700)
+                .frame(maxWidth: 700).frame(maxWidth: .infinity)
             }
             .foregroundStyle(WalletTheme.ink)
             .background(WalletTheme.canvas.ignoresSafeArea())
@@ -46,9 +46,14 @@ struct WalletAddressBookView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { showAdd = true } label: { Image(systemName: "plus") }
+                    Button { showAdd = true } label: { Image(systemName: "plus").foregroundStyle(WalletTheme.accentText) }
                         .disabled(addressBook.errorMessage != nil)
                         .accessibilityLabel("Добавить получателя")
+                }
+            }
+            .toolbar {
+                if onSelect != nil {
+                    ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } }
                 }
             }
             .sheet(isPresented: $showAdd) { WalletAddressBookAddView() }
@@ -113,7 +118,7 @@ struct WalletAddressBookView: View {
             .accessibilityLabel("Удалить получателя \(entry.name)")
         }
         .padding(14)
-        .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 21))
+        .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
     }
 
     private func recipientLabel(_ entry: WalletAddressEntry) -> some View {
@@ -127,7 +132,7 @@ struct WalletAddressBookView: View {
                 .foregroundStyle(WalletTheme.secondary)
                 .lineLimit(1)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
     }
 

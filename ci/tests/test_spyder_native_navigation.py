@@ -1,0 +1,47 @@
+"""Static integration gates for native tabs and real Touch discovery. Runtime on iPhone remains required."""
+from pathlib import Path
+import plistlib
+import unittest
+ROOT = Path(__file__).resolve().parents[2]
+def read(p): return (ROOT / p).read_text()
+class NativeNavigationTests(unittest.TestCase):
+    def test_native_tabs_and_demo_use_system_controls(self):
+        root = read('Console/WalletRootView.swift')
+        demo = read('Console/Features/Onboarding/SpyderReviewDemoView.swift')
+        self.assertIn('TabView(selection: $selectedTab)', root)
+        self.assertIn('TabView(selection: $tab)', demo)
+        self.assertEqual(root.count('.tabItem { Label('), 4)
+        self.assertEqual(demo.count('.tabItem { Label('), 4)
+        self.assertNotIn('private var bottomBar', root)
+        self.assertNotIn('private func demoTab', demo)
+        self.assertNotIn('.toolbarBackground(', root)
+        self.assertNotIn('UIDesignRequiresCompatibility', plistlib.loads((ROOT/'Config/Console-Info.plist').read_bytes()))
+        self.assertIn('if selectedTab == .vault { SpyderIDVisualPreview(tabRoot: true) }', root)
+        self.assertIn('.onDisappear { store.lock() }', read('Console/Features/SpyderID/SpyderIDVisualPreview.swift'))
+        self.assertIn('.pickerStyle(.segmented)', root)
+        self.assertIn('.pickerStyle(.segmented)', read('Console/Features/Chats/ChatsHomeView.swift'))
+        self.assertIn('Toggle(isOn:', read('Console/Features/Settings/WalletSettingsView.swift'))
+    def test_waiting_is_recoverable_without_removing_proximity_gates(self):
+        s=read('Console/Features/Touch/SpyderTouchService.swift')
+        for handler, end, name in [('listener.stateUpdateHandler','self.listener = listener','listener'),('browser.stateUpdateHandler','self.browser = browser','browser')]:
+            body=s.split(handler,1)[1].split(end,1)[0]
+            waiting=body.split('case .waiting:',1)[1].split('case .ready:',1)[0]
+            self.assertIn(f'{name}Waiting = true', waiting)
+            self.assertNotIn('self.fail(', waiting)
+            self.assertIn(f'{name}Waiting = false', body)
+            self.assertIn('case .failed:', body)
+        self.assertIn('listenerWaiting || browserWaiting',s)
+        self.assertIn('guard appActive, phase == .request',s)
+        self.assertIn('SpyderTouchProximitySelection.decide',s)
+        self.assertIn('self.phase == .waiting, self.selected == candidate.id',s)
+        self.assertIn('now - self.began > 120',s)
+        v=read('Console/Features/Touch/WalletTouchView.swift')
+        self.assertIn('await chat.invite(code)',v)
+        self.assertIn('if let onAlternative { onAlternative() }',v)
+        self.assertIn('touch.networkWaiting',v)
+    def test_search_and_poll_cancellation_not_false_errors(self):
+        s=read('Console/ChatLive/SpyderChatService.swift')
+        self.assertIn('guard !Task.isCancelled, searchGeneration == run, expectedID == identity?.id',s)
+        self.assertIn('guard !Task.isCancelled, expectedIdentity == identity?.id else',s)
+        self.assertIn('guard !Task.isCancelled, own.id == identity?.id, cacheEpoch == epoch',s)
+if __name__=='__main__': unittest.main()

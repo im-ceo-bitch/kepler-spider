@@ -26,7 +26,7 @@ struct ConsoleApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     private var preferredScheme: ColorScheme? {
-        .light
+        (WalletAppearance(rawValue: appearance) ?? .system).colorScheme
     }
 
     var body: some Scene {
@@ -90,7 +90,7 @@ struct ConsoleApp: App {
             }
             .preferredColorScheme(preferredScheme)
             .environment(\.locale, Locale(identifier: language))
-            .tint(WalletTheme.ink)
+            .tint(WalletTheme.accent)
             .task {
                 // Resolve the public endpoint and refresh identity when the app starts.
                 await spyderChat.refresh()
@@ -115,6 +115,7 @@ struct ConsoleApp: App {
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
+                    walletAccess.resumeAfterBackground()
                     Task { await spyderChat.refresh() }
                     if spyderChat.pushEnabled && spyderChat.hasIdentity {
                         UIApplication.shared.registerForRemoteNotifications()
@@ -123,7 +124,7 @@ struct ConsoleApp: App {
                 if phase == .background {
                     liveMarket.stop()
                     transfers.cancelAuthorization()
-                    walletAccess.lock()
+                    walletAccess.suspendForBackground()
                     walletChains.clear()
                     walletHistory.clear()
                     spyderChat.clearDecryptedCache()

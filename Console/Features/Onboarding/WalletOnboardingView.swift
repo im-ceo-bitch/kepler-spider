@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+import WalletCore
 
 private enum SetupStep { case start, backup, verify, importWallet, complete }
 
@@ -19,31 +20,43 @@ struct WalletOnboardingView: View {
     @State private var step: SetupStep = .start
     @State private var showingReviewDemo = false
     @State private var phrase = ""
-    @State private var importText = ""
+    @State private var recovery = RecoveryInputModel()
+    @State private var importIssue: String?
+    @State private var wordCount = 12
+    @State private var pendingWordCount: Int?
+    @State private var confirmRegenerate = false
+    @State private var showImportedWords = false
+    @State private var challenge: RecoveryChallenge?
+    @State private var walletName = ""
+    @State private var cloudAttempt = UUID()
     @State private var answers = ["", "", ""]
     @State private var confirmOffline = false
     @State private var reveal = false
+    @State private var hasShownPhrase = false
     @State private var testPhraseOnly = false
     @State private var showCopyWarning = false
-    @State private var cloudSaved = false
     @State private var cloudBusy = false
-    @State private var cloudInfo: String?
     @State private var cloudFailure: String?
 
-    @FocusState private var focusedImport: Bool
-    private let positions = [1, 5, 10] // 1-based; never the whole secret in an alert or log
+    @FocusState private var focusedImport: Int?
 
     private var words: [String] { phrase.split(separator: " ").map(String.init) }
-    private var isVerified: Bool {
-        words.count == 12 && positions.enumerated().allSatisfy { index, position in
-            answers[index].trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == words[position - 1]
-        }
+    private var isVerified: Bool { challenge?.verifies(answers, words: words) == true }
+    private var isValidImport: Bool {
+        guard let phrase = recovery.completePhrase else { return false }
+        return (try? WalletVault.canonicalPhrase(phrase)) != nil
+    }
+    private var suggestions: [String] {
+        guard let index = focusedImport, recovery.fields.indices.contains(index) else { return [] }
+        let prefix = recovery.fields[index]
+        guard !prefix.isEmpty else { return [] }
+        return Array(Mnemonic.suggest(prefix: prefix).split(separator: " ").map(String.init).prefix(5))
     }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                if step != .start && step != .complete {
+                if step != .start && step != .complete && !cloudBusy {
                     SpyderNavigationButton(symbol: "chevron.left", label: "Назад") { goBack() }
                 } else if step == .start && isAddingAccount {
                     SpyderNavigationButton(symbol: "xmark", label: "Закрыть") { dismiss() }
@@ -86,12 +99,27 @@ struct WalletOnboardingView: View {
         .background(WalletTheme.canvas.ignoresSafeArea())
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.27), value: step)
         .fullScreenCover(isPresented: $showingReviewDemo) { SpyderReviewDemoView() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background {
+                reveal = false; focusedImport = nil; showCopyWarning = false; showImportedWords = false; confirmRegenerate = false
+                if step == .backup || step == .verify { answers = ["", "", ""]; step = .backup }
+                if step == .importWallet { recovery.reset(count: recovery.count); importIssue = nil; testPhraseOnly = false }
+                if cloudBusy { cloudAttempt = UUID(); cloudBusy = false }
+            }
+        }
         .alert("Безопасность кошелька", isPresented: Binding(
             get: { access.errorMessage != nil },
             set: { if !$0 { access.errorMessage = nil } }
         )) {
             Button("Понятно", role: .cancel) { access.errorMessage = nil }
         } message: { Text(access.errorMessage ?? "") }
+        .confirmationDialog("Создать новую фразу?", isPresented: $confirmRegenerate, titleVisibility: .visible) {
+            Button("Создать новую фразу", role: .destructive) {
+                if let pendingWordCount { wordCount = pendingWordCount; create() }
+                pendingWordCount = nil
+            }
+            Button("Отмена", role: .cancel) { pendingWordCount = nil }
+        } message: { Text("Текущая ещё не сохранённая фраза будет заменена. Запиши новую фразу.") }
         .confirmationDialog("Копирование секретной фразы", isPresented: $showCopyWarning, titleVisibility: .visible) {
             Button("Скопировать на 45 секунд") {
                 UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: phrase]], options: [
@@ -113,47 +141,41 @@ struct WalletOnboardingView: View {
     }
 
     private var welcome: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Spacer(minLength: 16)
+        VStack(spacing: 16) {
+            Spacer(minLength: 20)
             Image("SpyderLaunchLogo")
-                .resizable().scaledToFit()
-                .frame(width: 72, height: 72)
+                .renderingMode(.template).resizable().scaledToFit().frame(width: 82, height: 82)
+                .foregroundStyle(WalletTheme.contrast)
+                .frame(width: 112, height: 112)
+                .background(WalletTheme.accent, in: RoundedRectangle(cornerRadius: 30))
                 .accessibilityHidden(true)
-            Text("Ваш кошелёк.\nВаши ключи.")
-                .font(.largeTitle.bold())
-                .foregroundStyle(WalletTheme.ink)
-                .padding(.top, 24)
-                .accessibilityAddTraits(.isHeader)
-            Text("Все криптоактивы и контакты — в одном пространстве. Только ты контролируешь доступ к своему кошельку.")
-                .font(.body)
-                .foregroundStyle(WalletTheme.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 12)
-            Spacer(minLength: 44)
-            VStack(spacing: 8) {
-                Button { create() } label: { Text("Создать кошелёк").spyderPrimaryButton() }
-                Button { step = .importWallet } label: {
-                    Text("У меня уже есть кошелёк")
-                        .font(.headline)
-                        .foregroundStyle(WalletTheme.ink)
-                        .frame(maxWidth: .infinity, minHeight: 50)
-                }
-                if !isAddingAccount {
-                    Button { showingReviewDemo = true } label: { Text(sidText("Открыть демо · Explore demo", "Explore demo")) }
-                        .buttonStyle(SpyderActionButtonStyle(.tertiary))
-                }
-                Label("Ключи хранятся в защищённом хранилище iPhone", systemImage: "lock")
-                    .font(.footnote)
-                    .foregroundStyle(WalletTheme.secondary)
-                    .padding(.top, 8)
+            Text(verbatim: "spyder.").font(.largeTitle.weight(.semibold))
+            Text("Всё твоё. Только твоё.").font(.title2.weight(.semibold))
+                .multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
+            Text("Твои активы, цифровая личность и личные данные в одном месте.")
+                .font(.body).foregroundStyle(WalletTheme.secondary).multilineTextAlignment(.center)
+            Spacer(minLength: 32)
+            Button("Создать кошелёк") { create() }.buttonStyle(SpyderActionButtonStyle())
+            Button("У меня уже есть кошелёк") { recovery.reset(); step = .importWallet }
+                .buttonStyle(SpyderActionButtonStyle(.secondary))
+            if !isAddingAccount {
+                Button(sidText("Попробовать демо", "Explore demo")) { showingReviewDemo = true }
+                    .buttonStyle(SpyderActionButtonStyle(.tertiary))
             }
-            .buttonStyle(.plain)
-        }
+            Label("Ключи хранятся на устройстве", systemImage: "lock")
+                .font(.footnote).foregroundStyle(WalletTheme.secondary)
+        }.foregroundStyle(WalletTheme.ink).frame(maxWidth: .infinity)
     }
 
     private var backup: some View {
         VStack(alignment: .leading, spacing: 19) {
-            heading("Сохрани 12 слов", subtitle: "Это единственный способ восстановить кошелёк при потере устройства. Запиши их на бумаге в правильном порядке.")
+            heading("Фраза восстановления", subtitle: "Запиши слова на бумаге в правильном порядке. Они нужны для восстановления кошелька.")
+            Picker("Длина фразы", selection: Binding(get: { wordCount }, set: { value in
+                if value != wordCount { pendingWordCount = value; confirmRegenerate = true }
+            })) {
+                Text("12 слов").tag(12); Text("24 слова").tag(24)
+            }.pickerStyle(.segmented)
+            ProgressView(value: 0.5).tint(WalletTheme.accent)
             WalletCard {
                 VStack(spacing: 14) {
                     HStack {
@@ -180,7 +202,7 @@ struct WalletOnboardingView: View {
                         .frame(height: 180)
                     }
                     Button(reveal ? "Скрыть слова" : "Показать слова") {
-                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { reveal.toggle() }
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { reveal.toggle(); if reveal { hasShownPhrase = true } }
                     }
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(WalletTheme.ink)
@@ -203,7 +225,7 @@ struct WalletOnboardingView: View {
                 HStack(spacing: 12) {
                     Image(systemName: confirmOffline ? "checkmark.square.fill" : "square")
                         .font(.title3)
-                    Text("Подтверждаю: 12 слов записаны офлайн")
+                    Text("Я сохранил фразу восстановления")
                         .font(.subheadline.weight(.medium))
                         .multilineTextAlignment(.leading)
                     Spacer(minLength: 0)
@@ -213,10 +235,11 @@ struct WalletOnboardingView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Подтверждаю, что записал 12 слов офлайн")
+            .disabled(!hasShownPhrase)
+            .accessibilityLabel("Я сохранил фразу восстановления")
             .accessibilityValue(confirmOffline ? "Подтверждено" : "Не подтверждено")
             .accessibilityHint("Нужно подтвердить, чтобы перейти к проверке трёх слов")
-            Button { reveal = false; step = .verify } label: {
+            Button { reveal = false; answers = ["", "", ""]; step = .verify } label: {
                 Text("Продолжить").spyderPrimaryButton()
             }
             .disabled(!confirmOffline)
@@ -226,173 +249,187 @@ struct WalletOnboardingView: View {
     }
 
     private var verification: some View {
-        VStack(alignment: .leading, spacing: 19) {
-            heading("Проверим запись", subtitle: "Введи три слова по их номерам. Так мы убедимся, что фраза сохранена правильно.")
-            ForEach(0..<positions.count, id: \.self) { index in
-                WalletCard {
+        VStack(alignment: .leading, spacing: 22) {
+            ProgressView(value: 1.0).tint(WalletTheme.accent)
+            heading("Проверим твою фразу", subtitle: "Выбери три правильных слова. Вводить всю фразу заново не нужно.")
+            if let challenge {
+                ForEach(challenge.positions.indices, id: \.self) { index in
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Слово №\(positions[index])")
-                            .font(.footnote)
-                            .foregroundStyle(WalletTheme.secondary)
-                        SecureField("Введите слово", text: $answers[index])
-                            .font(.body.weight(.medium))
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled(true)
-                            .textContentType(.password)
-                            .privacySensitive()
+                        Text("Слово №\(challenge.positions[index] + 1)").font(.headline)
+                        HStack(spacing: 8) {
+                            ForEach(challenge.choices[index], id: \.self) { choice in
+                                Button { answers[index] = choice } label: {
+                                    Text(choice).font(.subheadline.weight(.medium))
+                                        .foregroundStyle(answers[index] == choice ? WalletTheme.contrast : WalletTheme.ink)
+                                        .frame(maxWidth: .infinity, minHeight: 48)
+                                        .background(answers[index] == choice ? WalletTheme.accent : WalletTheme.surface,
+                                                    in: RoundedRectangle(cornerRadius: 12))
+                                }.buttonStyle(.plain)
+                                    .accessibilityAddTraits(answers[index] == choice ? .isSelected : [])
+                            }
+                        }
                     }
                 }
             }
-            Text("Проверь написание слов на английском. Spyder не получает и не сохраняет их на сервере.")
-                .font(.footnote)
-                .foregroundStyle(WalletTheme.secondary)
+            if answers.allSatisfy({ !$0.isEmpty }) {
+                Label(isVerified ? "Фраза подтверждена" : "Проверь выбранные слова",
+                      systemImage: isVerified ? "checkmark.circle" : "exclamationmark.circle")
+                    .foregroundStyle(isVerified ? Color.green : WalletTheme.secondary).font(.subheadline)
+            }
             Button {
                 guard isVerified else { return }
-                if access.savePhrase(phrase) {
-                    phrase = ""
-                    answers = ["", "", ""]
-                    step = .complete
-                    UINotificationFeedbackGenerator().notificationOccurred(.success)
-                }
-            } label: { Text("Создать защищённый кошелёк").spyderPrimaryButton() }
-            .buttonStyle(.plain)
-            .disabled(!isVerified)
-            .opacity(isVerified ? 1 : 0.45)
-        }
+                if access.savePhrase(phrase) { finishLocalSetup() }
+            } label: { Text("Создать кошелёк") }
+                .buttonStyle(SpyderActionButtonStyle()).disabled(!isVerified)
+        }.foregroundStyle(WalletTheme.ink).privacySensitive()
     }
 
     private var importFlow: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            heading("Восстановить кошелёк", subtitle: "Вставь 12 или 24 слова восстановления в исходном порядке.")
-            Button { restoreFromICloud() } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "icloud.and.arrow.down")
-                        .symbolEffect(.pulse, isActive: cloudBusy)
-                    Text(LocalizedStringKey(cloudBusy ? "Проверяем iCloud Keychain…" : "Восстановить из iCloud Keychain"))
+        VStack(alignment: .leading, spacing: 16) {
+            heading("Восстановить кошелёк", subtitle: "Вставь всю фразу или введи слова вручную. Вставленный текст автоматически распределится по полям.")
+            Picker("Длина фразы", selection: Binding(get: { recovery.count }, set: { value in
+                recovery.reset(count: value); importIssue = nil; focusedImport = nil; showImportedWords = false
+            })) {
+                Text("12 слов").tag(12); Text("24 слова").tag(24)
+            }.pickerStyle(.segmented)
+            Button {
+                // Explicit user action: never read the pasteboard on view appearance.
+                if let text = UIPasteboard.general.string { pastePhrase(text) }
+            } label: { Label("Вставить из буфера обмена", systemImage: "doc.on.clipboard") }
+                .buttonStyle(SpyderActionButtonStyle(.secondary))
+            if showImportedWords {
+                wordGrid(recovery.fields.map { $0.isEmpty ? "—" : $0 }).privacySensitive()
+            } else {
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                ForEach(recovery.fields.indices, id: \.self) { index in
+                    HStack(spacing: 6) {
+                        Text("\(index + 1).").font(.caption.monospacedDigit()).foregroundStyle(WalletTheme.secondary)
+                        SecureField("", text: Binding(get: {
+                            recovery.fields.indices.contains(index) ? recovery.fields[index] : ""
+                        }, set: { value in updateWord(value, at: index) }))
+                            .font(.subheadline.weight(.medium))
+                            .textInputAutocapitalization(.never).autocorrectionDisabled(true)
+                            .keyboardType(.asciiCapable).textContentType(nil)
+                            .submitLabel(index == recovery.count - 1 ? .done : .next)
+                            .focused($focusedImport, equals: index)
+                            .onSubmit { advance(after: index) }
+                            .accessibilityLabel("Слово №\(index + 1)")
+                            .privacySensitive()
+                    }.padding(.horizontal, 10).frame(minHeight: 46)
+                        .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 12))
                 }
-                .spyderPrimaryButton()
             }
-            .buttonStyle(.plain)
-            .disabled(cloudBusy)
-            Text("Требуется тот же Apple Account и включённый iCloud Keychain. Если резервной копии нет, используй свои 12/24 слова.")
-                .font(.footnote).foregroundStyle(WalletTheme.secondary)
-            WalletCard {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Фраза восстановления")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(WalletTheme.secondary)
-                    SecureField("12 или 24 слова, через пробел", text: $importText)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled(true)
-                        .textContentType(.password)
-                        .focused($focusedImport)
-                        .font(.body)
-                        .foregroundStyle(WalletTheme.ink)
-                        .privacySensitive()
-                }
             }
             Button {
-                // Explicit user action: Apple controls whether pasteboard access is allowed.
-                if let text = UIPasteboard.general.string { importText = text }
-            } label: {
-                Label("Вставить из буфера обмена", systemImage: "doc.on.clipboard")
-                    .font(.system(size: 14, weight: .semibold))
+                focusedImport = nil; showImportedWords.toggle()
+            } label: { Label(showImportedWords ? "Скрыть слова и редактировать" : "Показать введённые слова", systemImage: showImportedWords ? "eye.slash" : "eye") }
+                .buttonStyle(SpyderActionButtonStyle(.tertiary))
+            if !showImportedWords, !suggestions.isEmpty, let index = focusedImport {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(suggestions, id: \.self) { word in
+                            Button(word) { _ = recovery.edit(word, at: index); importIssue = nil; advance(after: index) }
+                                .font(.subheadline.weight(.medium)).padding(.horizontal, 12).frame(minHeight: 44)
+                                .background(WalletTheme.surface, in: Capsule())
+                        }
+                    }
+                }.privacySensitive()
             }
-            .buttonStyle(.plain)
-            Label("Если у старого кошелька был дополнительный пароль к фразе восстановления, этот способ импорта пока не поддерживается.", systemImage: "info.circle")
-                .font(.footnote)
-                .foregroundStyle(WalletTheme.secondary)
+            HStack {
+                Text("Заполнено \(recovery.filled) из \(recovery.count)").font(.caption).foregroundStyle(WalletTheme.secondary)
+                Spacer()
+                Button("Очистить") { recovery.reset(count: recovery.count); importIssue = nil; focusedImport = nil; showImportedWords = false }
+                    .font(.subheadline).foregroundStyle(WalletTheme.accentText).frame(minHeight: 44)
+            }
+            if let importIssue { Label(importIssue, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(.red) }
+            else if recovery.completePhrase != nil {
+                Label(isValidImport ? "Фраза действительна" : "Проверь слова и их порядок",
+                      systemImage: isValidImport ? "checkmark.circle" : "exclamationmark.circle")
+                    .font(.footnote).foregroundStyle(isValidImport ? Color.green : Color.red)
+            }
+            Label("Дополнительная парольная фраза BIP-39 пока не поддерживается.", systemImage: "info.circle")
+                .font(.footnote).foregroundStyle(WalletTheme.secondary)
             Text("Тестовая версия не прошла аудит. Не вводите фразу от кошелька с реальными средствами.")
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(WalletTheme.ink)
             Button { testPhraseOnly.toggle() } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: testPhraseOnly ? "checkmark.square.fill" : "square")
-                        .font(.title3)
-                    Text("Подтверждаю: это тестовый кошелёк без реальных средств")
-                        .font(.subheadline.weight(.medium))
-                        .multilineTextAlignment(.leading)
+                    Image(systemName: testPhraseOnly ? "checkmark.square.fill" : "square").font(.title3)
+                    Text("Подтверждаю: это тестовый кошелёк без реальных средств").font(.subheadline)
                     Spacer(minLength: 0)
-                }
-                .foregroundStyle(WalletTheme.ink)
-                .frame(minHeight: 48)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Подтверждаю, что фраза от тестового кошелька")
-            .accessibilityValue(testPhraseOnly ? "Подтверждено" : "Не подтверждено")
-            .accessibilityHint("Импорт кошелька с реальными средствами в этой тестовой версии запрещён")
+                }.frame(minHeight: 48).contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(cloudBusy).accessibilityValue(testPhraseOnly ? "Подтверждено" : "Не подтверждено")
             Button {
-                focusedImport = false
-                do {
-                    let normalized = try WalletVault.canonicalPhrase(importText)
-                    if access.savePhrase(normalized) {
-                        importText = ""
-                        step = .complete
-                        UINotificationFeedbackGenerator().notificationOccurred(.success)
-                    }
-                } catch { access.errorMessage = error.localizedDescription }
-            } label: { Text("Импортировать кошелёк").spyderPrimaryButton() }
-            .buttonStyle(.plain)
-            .disabled(!testPhraseOnly || importText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                guard testPhraseOnly, let phrase = recovery.completePhrase, isValidImport else { return }
+                focusedImport = nil
+                if access.savePhrase(phrase) { finishLocalSetup() }
+            } label: { Text("Восстановить") }
+                .buttonStyle(SpyderActionButtonStyle()).disabled(!testPhraseOnly || !isValidImport || cloudBusy)
+            Button { restoreFromICloud() } label: {
+                Label(cloudBusy ? "Проверяем iCloud Keychain…" : "Восстановить из iCloud Keychain", systemImage: "icloud.and.arrow.down")
+            }.buttonStyle(SpyderActionButtonStyle(.tertiary)).disabled(cloudBusy || !testPhraseOnly)
+            Text("Для iCloud требуется тот же Apple Account и включённый iCloud Keychain.")
+                .font(.footnote).foregroundStyle(WalletTheme.secondary)
+        }.foregroundStyle(WalletTheme.ink).privacySensitive()
+    }
+
+    private func pastePhrase(_ text: String) {
+        guard recovery.paste(text) else {
+            importIssue = sidText("Нужно ровно 12 или 24 английских слова без номеров.", "Enter exactly 12 or 24 English words without numbering.")
+            return
         }
+        focusedImport = nil; importIssue = nil
+    }
+
+    private func updateWord(_ value: String, at index: Int) {
+        if RecoveryInputModel.tokens(value).count > 1 { pastePhrase(value); return }
+        guard recovery.edit(value, at: index) else {
+            importIssue = sidText("Используй английские буквы.", "Use English letters."); return
+        }
+        importIssue = nil
+        if value.last?.isWhitespace == true && !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { advance(after: index) }
+    }
+
+    private func advance(after index: Int) {
+        focusedImport = index + 1 < recovery.count ? index + 1 : nil
+    }
+
+    private func finishLocalSetup() {
+        phrase = ""; challenge = nil; answers = ["", "", ""]
+        recovery.reset(); focusedImport = nil; showImportedWords = false; walletName = access.activeAccountName
+        step = .complete
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
     }
 
     private var completion: some View {
-        VStack(alignment: .center, spacing: 17) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 44, weight: .regular))
-                .foregroundStyle(WalletTheme.ink)
-                .symbolEffect(.bounce, value: step == .complete)
-            Text("Кошелёк защищён")
-                .font(.title.bold())
-                .foregroundStyle(WalletTheme.ink)
-            Text("Фраза сохранена локально в защищённом Keychain iPhone. Face ID или код устройства защищает доступ. Для восстановления после потери телефона сохрани резервную копию отдельно.")
-                .font(.body)
-                .foregroundStyle(WalletTheme.secondary)
-                .multilineTextAlignment(.center)
-            WalletCard {
-                VStack(alignment: .leading, spacing: 11) {
-                    Label("Резервная копия в iCloud Keychain", systemImage: "icloud.and.arrow.up")
-                        .font(.system(size: 15, weight: .semibold))
-                    Text("Необязательно. Фраза синхронизируется только через iCloud Keychain Apple, если он включён. Это отличается от локальной защиты и позволяет восстановить кошелёк на другом iPhone. Никогда не заменяй этим офлайн-копию.")
-                        .font(.footnote)
-                        .foregroundStyle(WalletTheme.secondary)
-                    if cloudSaved {
-                        Label("Копия добавлена в iCloud Keychain", systemImage: "checkmark.shield.fill")
-                            .foregroundStyle(.green)
-                    } else {
-                        Button {
-                            cloudBusy = true
-                            let selectedID = access.activeWalletID
-                            Task.detached(priority: .userInitiated) {
-                                do {
-                                    let words = try WalletVault.revealForBackup(id: selectedID)
-                                    try WalletICloudRecovery.saveWithConsent(words.joined(separator: " "))
-                                    await MainActor.run { cloudSaved = true; cloudBusy = false }
-                                } catch {
-                                    await MainActor.run { cloudFailure = error.localizedDescription; cloudBusy = false }
-                                }
-                            }
-                        } label: {
-                            Label(LocalizedStringKey(cloudBusy ? "Сохраняем…" : "Сохранить по моему согласию"), systemImage: "icloud")
-                                .font(.system(size: 14, weight: .semibold))
-                        }
-                        .disabled(cloudBusy)
-                    }
-                }
+        VStack(alignment: .center, spacing: 20) {
+            Image(systemName: "checkmark").font(.largeTitle.weight(.semibold))
+                .foregroundStyle(WalletTheme.contrast).frame(width: 84, height: 84)
+                .background(WalletTheme.accent, in: Circle())
+            Text("Всё готово").font(.largeTitle.weight(.semibold)).foregroundStyle(WalletTheme.ink)
+            Text("Твой Spyder Wallet готов к использованию.")
+                .font(.body).foregroundStyle(WalletTheme.secondary).multilineTextAlignment(.center)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Название кошелька").font(.subheadline.weight(.medium))
+                TextField("Основной кошелёк", text: $walletName)
+                    .padding(14).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 12))
             }
-            Button {
+            if !isAddingAccount {
+                WalletCard {
+                    Toggle(isOn: Binding(get: { access.appLockEnabled }, set: { access.setAppLockEnabled($0) })) {
+                        Label("Блокировка приложения", systemImage: "faceid").font(.headline)
+                    }.tint(WalletTheme.accent)
+                }
+                Text("Необязательно. Настройку можно изменить позже. Секретные ключи остаются защищены.")
+                    .font(.footnote).foregroundStyle(WalletTheme.secondary)
+            }
+            Text("Резервное копирование в iCloud Keychain доступно в настройках безопасности.")
+                .font(.footnote).foregroundStyle(WalletTheme.secondary)
+            Button("Открыть Spyder Wallet") {
+                access.renameActive(walletName)
                 access.finishSetup()
                 onComplete?()
-            } label: {
-                Text("Открыть Spyder Wallet").spyderPrimaryButton()
-            }
-            .buttonStyle(.plain)
-            .padding(.top, 18)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 16)
+            }.buttonStyle(SpyderActionButtonStyle())
+        }.frame(maxWidth: .infinity).padding(.vertical, 24).foregroundStyle(WalletTheme.ink)
     }
 
     @ViewBuilder private func heading(_ title: String, subtitle: String) -> some View {
@@ -410,14 +447,15 @@ struct WalletOnboardingView: View {
     }
 
     private func wordGrid(_ words: [String]) -> some View {
-        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 9) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 100))], spacing: 9) {
             ForEach(Array(words.enumerated()), id: \.offset) { index, word in
                 HStack(spacing: 8) {
                     Text(String(format: "%02d", index + 1))
                         .font(.system(.footnote, design: .monospaced, weight: .medium))
                         .foregroundStyle(WalletTheme.secondary)
                     Text(word)
-                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        .font(.subheadline.weight(.medium))
+                        .minimumScaleFactor(0.8)
                         .foregroundStyle(WalletTheme.ink)
                     Spacer(minLength: 0)
                 }
@@ -428,39 +466,47 @@ struct WalletOnboardingView: View {
     }
 
     private func restoreFromICloud() {
-        guard !cloudBusy else { return }
+        guard !cloudBusy, testPhraseOnly else { return }
         cloudBusy = true
+        let attempt = UUID(); cloudAttempt = attempt
         Task.detached(priority: .userInitiated) {
             do {
                 let recovered = try WalletICloudRecovery.restore()
                 await MainActor.run {
+                    guard cloudAttempt == attempt else { return }
                     cloudBusy = false
-                    if access.savePhrase(recovered) {
-                        importText = ""
-                        step = .complete
-                        UINotificationFeedbackGenerator().notificationOccurred(.success)
-                    }
+                    guard step == .importWallet, testPhraseOnly else { return }
+                    if access.savePhrase(recovered) { finishLocalSetup() }
                 }
             } catch {
-                await MainActor.run { cloudBusy = false; cloudFailure = error.localizedDescription }
+                await MainActor.run { guard cloudAttempt == attempt else { return }; cloudBusy = false; cloudFailure = error.localizedDescription }
             }
         }
     }
 
     private func create() {
         do {
-            phrase = try WalletVault.makeNewPhrase()
+            let generated = try WalletVault.makeNewPhrase(wordCount: wordCount)
+            let decoys = try WalletVault.makeNewPhrase(wordCount: 24)
+            guard let next = RecoveryChallenge(words: RecoveryInputModel.tokens(generated), decoys: RecoveryInputModel.tokens(decoys)) else {
+                access.errorMessage = "Не удалось подготовить проверку. Попробуйте ещё раз."; return
+            }
+            phrase = generated; challenge = next
             answers = ["", "", ""]
             confirmOffline = false
+            hasShownPhrase = false
             reveal = false
             step = .backup
-        } catch { access.errorMessage = error.localizedDescription }
+        } catch {
+            if !words.isEmpty { wordCount = words.count }
+            access.errorMessage = error.localizedDescription
+        }
     }
 
     private func goBack() {
         switch step {
         case .backup:
-            phrase = ""
+            phrase = ""; challenge = nil
             reveal = false
             confirmOffline = false
             step = .start
@@ -468,7 +514,7 @@ struct WalletOnboardingView: View {
             answers = ["", "", ""]
             step = .backup
         case .importWallet:
-            importText = ""
+            recovery.reset(); importIssue = nil; focusedImport = nil; showImportedWords = false
             testPhraseOnly = false
             step = .start
         case .start, .complete: break

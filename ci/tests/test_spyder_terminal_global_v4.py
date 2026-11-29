@@ -8,14 +8,16 @@ ROOT = Path(__file__).resolve().parents[2]
 def read(path): return (ROOT / path).read_text()
 
 class GlobalTerminalChecks(unittest.TestCase):
-    def test_root_has_two_tabs_and_terminal_is_conversation_scoped(self):
+    def test_root_has_four_tabs_and_terminal_is_conversation_scoped(self):
         root = read("Console/WalletRootView.swift")
         model = read("Console/Models/WalletModels.swift")
-        self.assertIn("case wallet, chats }", model)
+        self.assertIn("case wallet, chats, vault, identity }", model)
         self.assertNotIn("case wallet, chats, terminal", model)
         self.assertNotIn("SpyderGlobalTerminalView(onAction:", root)
-        self.assertNotIn('tabButton(.terminal', root)
-        self.assertIn('tabButton(.chats, title: "Чаты"', root)
+        self.assertNotIn('.tag(WalletTab.terminal)', root)
+        self.assertIn('.tag(WalletTab.chats)', root)
+        self.assertIn('.tag(WalletTab.vault)', root)
+        self.assertIn('.tag(WalletTab.identity)', root)
         self.assertIn("SpyderConversationSession(contact: contact", root)
         session = read("Console/Features/Chats/SpyderConversationSession.swift")
         self.assertIn("ChatDetailView(contact: contact", session)

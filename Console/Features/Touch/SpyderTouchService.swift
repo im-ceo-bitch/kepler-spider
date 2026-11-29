@@ -13,6 +13,15 @@ final class SpyderTouchService: ObservableObject {
     @Published private(set) var receivedCode: String?
     @Published private(set) var nearestDistance: Float?
     @Published private(set) var ambiguous = false
+    @Published private(set) var networkWaiting = false
+    @Published private(set) var discoveredCount = 0
+    @Published private(set) var lastPeerError: String?
+    private var listenerWaiting = false
+    private var browserWaiting = false
+
+    private func updateNetworkWaiting() {
+        networkWaiting = listenerWaiting || browserWaiting
+    }
     private var browser: NWBrowser?
     private var listener: NWListener?
     private var peers: [UUID: SpyderTouchPeer] = [:]
@@ -57,13 +66,18 @@ final class SpyderTouchService: ObservableObject {
                 }
             }
             listener.stateUpdateHandler = { [weak self] state in
-                switch state {
-                case .failed, .waiting:
-                    Task { @MainActor in
-                        guard let self, self.epoch == run, self.canDiscover else { return }
-                        self.fail("Поиск недоступен. Разреши локальную сеть в настройках Spyder и включи Wi-Fi.")
+                Task { @MainActor in
+                    guard let self, self.epoch == run, self.canDiscover else { return }
+                    switch state {
+                    case .waiting:
+                        // A permission prompt or transient network issue can recover.
+                        self.listenerWaiting = true; self.updateNetworkWaiting()
+                    case .ready:
+                        self.listenerWaiting = false; self.updateNetworkWaiting()
+                    case .failed:
+                        self.fail("Не удалось запустить локальный поиск. Проверь Wi-Fi и разрешение локальной сети.")
+                    default: break
                     }
-                default: break
                 }
             }
             self.listener = listener; listener.start(queue: .main)
@@ -77,17 +91,21 @@ final class SpyderTouchService: ObservableObject {
                               name.range(of: "^Spyder-[a-f0-9]{32}$", options: .regularExpression) != nil else { continue }
                         if found.count < 24 { found[name] = result.endpoint }
                     }
-                    self.endpoints = found; self.connectCandidates()
+                    self.endpoints = found; self.discoveredCount = found.count; self.connectCandidates()
                 }
             }
             browser.stateUpdateHandler = { [weak self] state in
-                switch state {
-                case .failed, .waiting:
-                    Task { @MainActor in
-                        guard let self, self.epoch == run, self.canDiscover else { return }
-                        self.fail("Нет доступа к локальной сети. Проверь разрешение в настройках Spyder.")
+                Task { @MainActor in
+                    guard let self, self.epoch == run, self.canDiscover else { return }
+                    switch state {
+                    case .waiting:
+                        self.browserWaiting = true; self.updateNetworkWaiting()
+                    case .ready:
+                        self.browserWaiting = false; self.updateNetworkWaiting()
+                    case .failed:
+                        self.fail("Не удалось продолжить поиск. Проверь Wi-Fi и разрешение локальной сети.")
+                    default: break
                     }
-                default: break
                 }
             }
             self.browser = browser; browser.start(queue: .main)
@@ -109,7 +127,7 @@ final class SpyderTouchService: ObservableObject {
     }
     private var canDiscover: Bool { [.searching, .ranging, .request].contains(phase) }
     private func connectCandidates() {
-        guard canDiscover else { return }
+        guard canDiscover, appActive else { return }
         let now = ProcessInfo.processInfo.systemUptime
         for name in endpoints.keys.sorted() {
             guard peers.count < Self.maximumPeers else { break }
@@ -123,6 +141,7 @@ final class SpyderTouchService: ObservableObject {
     private func attach(_ connection: NWConnection, expected: String?) {
         let peer = SpyderTouchPeer(connection: connection, localLabel: label, expectedLabel: expected, server: server)
         peers[peer.id] = peer
+        lastPeerError = nil
         let run = epoch
         peer.onIdentify = { [weak self] candidate, name in
             guard let self, self.epoch == run, self.peers[candidate.id] === candidate else { return false }
@@ -137,12 +156,14 @@ final class SpyderTouchService: ObservableObject {
                 self.cooldown[name] = ProcessInfo.processInfo.systemUptime + 5
             }
             self.peers.removeValue(forKey: candidate.id)
+            self.lastPeerError = message
             if fatal || self.selected == candidate.id { self.fail(message) }
             else { self.evaluate() }
         }
         peer.onExchange = { [weak self] candidate, code in
             guard let self, self.epoch == run, self.phase == .waiting, self.selected == candidate.id else { return }
             self.phase = .exchanged; self.receivedCode = code
+            self.networkWaiting = false; self.lastPeerError = nil
             self.watchdog?.cancel(); self.watchdog = nil
             self.browser?.cancel(); self.browser = nil
             self.listener?.cancel(); self.listener = nil
@@ -205,6 +226,8 @@ final class SpyderTouchService: ObservableObject {
         for peer in peers.values { peer.stop() }
         peers = [:]; endpoints = [:]; cooldown = [:]; rejected = []
         selected = nil; comparison = nil; receivedCode = nil; nearestDistance = nil
+        networkWaiting = false; listenerWaiting = false; browserWaiting = false
+        discoveredCount = 0; lastPeerError = nil
         ambiguous = false; code = ""; server = ""; approvalBegan = nil; error = nil; phase = .idle
     }
 }

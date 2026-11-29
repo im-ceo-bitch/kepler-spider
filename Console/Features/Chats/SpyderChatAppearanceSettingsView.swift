@@ -34,7 +34,7 @@ struct SpyderChatAppearanceSettingsView: View {
                             .font(.body)
                             .padding(12)
                             .foregroundStyle(.white)
-                            .background(WalletTheme.ink, in: RoundedRectangle(cornerRadius: 18))
+                            .background(WalletTheme.accent, in: RoundedRectangle(cornerRadius: 18))
                     }
                 }
                 .padding(16)

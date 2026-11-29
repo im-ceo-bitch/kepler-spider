@@ -7,6 +7,7 @@ struct WalletNetworkPortfolioView: View {
     let walletID: String
     let solanaAddress: String?
     let bitcoinAddress: String?
+    var initialRoutePreview = false
     @Environment(\.dismiss) private var dismiss
     @State private var snapshots: [String: WalletTokenSnapshot] = [:]
     @State private var prices: [String: WalletNetworkPrice] = [:]
@@ -32,6 +33,7 @@ struct WalletNetworkPortfolioView: View {
     var body: some View {
         NavigationStack {
             List {
+                if !initialRoutePreview {
                 Section {
                     NavigationLink("Sepolia testnet") { WalletSepoliaTransferView(address: address, walletID: walletID) }
                     NavigationLink("Asset inventory") { WalletPublicInventoryView(address: address, walletID: walletID, solana: solanaAddress, bitcoin: bitcoinAddress) }
@@ -88,6 +90,7 @@ struct WalletNetworkPortfolioView: View {
                         }
                     }
                 } header: { Text("Transfer simulation") }
+                }
                 Section {
                     Text("Preview only. LI.FI receives your public address and requested amount. No transaction is signed or sent.")
                         .font(.footnote).foregroundStyle(.secondary)
@@ -113,10 +116,12 @@ struct WalletNetworkPortfolioView: View {
                     }
                 } header: { Text("Swap & Bridge · Preview") }
             }
-            .navigationTitle("Networks & Routes")
+            .scrollContentBackground(.hidden)
+            .background(WalletTheme.canvas)
+            .navigationTitle(Text(LocalizedStringKey(initialRoutePreview ? "Swap & Bridge · Preview" : "Networks & Routes")))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .task(id: address) { await refresh() }
+            .task(id: address) { if !initialRoutePreview { await refresh() } }
             .onChange(of: source) { _, _ in invalidateQuote() }
             .onChange(of: destination) { _, _ in invalidateQuote() }
             .onChange(of: amount) { _, _ in invalidateQuote() }
@@ -125,7 +130,7 @@ struct WalletNetworkPortfolioView: View {
             .onChange(of: transferAmount) { _, _ in invalidateTransfer() }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { invalidateQuote(); invalidateTransfer(); balanceGeneration = UUID(); loading = false; snapshots = [:]; prices = [:] }
-                else { Task { await refresh() } }
+                else if !initialRoutePreview { Task { await refresh() } }
             }
             .onDisappear { invalidateQuote(); invalidateTransfer(); balanceGeneration = UUID(); loading = false; snapshots = [:]; prices = [:] }
         }

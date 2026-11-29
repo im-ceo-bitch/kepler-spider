@@ -1,16 +1,29 @@
 import SwiftUI
+import UIKit
 
-// Shared palette and layout for the light wallet interface.
+// Spyder 2.0 adaptive palette; QR codes and fixed brand artwork keep their own contrast.
 enum WalletTheme {
     static let pageInset: CGFloat = 20
     static let cornerRadius: CGFloat = 16
-    static let ink = Color(white: 0.08)
-    static let secondary = Color(white: 0.38)
-    static let canvas = Color.white
-    static let surface = Color(white: 0.965)
-    static let divider = Color.black.opacity(0.10)
-    static let accent = Color.black
+    static let ink = adaptive(0x111111, 0xF5F5F5)
+    static let secondary = adaptive(0x616161, 0xAAAAAA)
+    static let canvas = adaptive(0xFFFFFF, 0x101010)
+    static let surface = adaptive(0xF4F4F4, 0x232323)
+    static let divider = adaptive(0x000000, 0xFFFFFF).opacity(0.10)
+    static let accent = Color(red: 215.0 / 255, green: 25.0 / 255, blue: 32.0 / 255)
+    // White text on red; onInk is reserved for a dynamic ink background.
     static let contrast = Color.white
+    static let onInk = canvas
+    static let accentText = adaptive(0xD71920, 0xFF686D)
+
+    private static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
+        Color(uiColor: UIColor { traits in
+            let hex = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: CGFloat((hex >> 16) & 255) / 255,
+                           green: CGFloat((hex >> 8) & 255) / 255,
+                           blue: CGFloat(hex & 255) / 255, alpha: 1)
+        })
+    }
 }
 
 enum WalletAppearance: String, CaseIterable, Identifiable {

@@ -1,8 +1,7 @@
 import SwiftUI
 import CoreImage.CIFilterBuiltins
 
-/// Public messaging identity only. This page is pushed by the Network stack,
-/// so the wallet's account and recovery settings never appear here.
+/// Canonical identity navigation. Messaging credentials remain independent of wallet keys.
 struct SpyderIdentityHubView: View {
     @EnvironmentObject private var chat: SpyderChatStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -10,15 +9,14 @@ struct SpyderIdentityHubView: View {
     @State private var peakPull: CGFloat = 0
     @State private var dragging = false
     @State private var showingViewer = false
-    @State private var savingPrivacy = false
-    @State private var savingInvites = false
-    @State private var showingTechnicalSettings = false
+    private let onOpenVault: (() -> Void)?
+    init(onOpenVault: (() -> Void)? = nil) { self.onOpenVault = onOpenVault }
     @AppStorage(SpyderMotionKeys.avatar) private var avatarValue = SpyderAvatarMotion.pulse.rawValue
     @AppStorage(SpyderMotionKeys.accent) private var accentValue = SpyderSignalAccent.red.rawValue
     @AppStorage(SpyderMotionKeys.enabled) private var motionEnabled = true
 
 
-    private var accent: Color { (chat.myAvatar?.color ?? .blue).color }
+    private var accent: Color { WalletTheme.accentText }
 
     var body: some View {
         GeometryReader { geometry in
@@ -29,22 +27,12 @@ struct SpyderIdentityHubView: View {
                             value: proxy.frame(in: .named("spyder.identity.scroll")).minY - 20)
                     })
                     identityHeader(width: max(1, geometry.size.width - 40))
-                    if chat.hasIdentity { shareActions }
-                    else { noIdentityHint }
-                    NavigationLink { SpyderUnifiedIdentityView().toolbar(.visible, for: .navigationBar) } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "fingerprint").font(.title2)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Spyder ID · Wallet").font(.headline)
-                                Text("Личность, Vault и сервисы").font(.caption).foregroundStyle(WalletTheme.secondary)
-                            }
-                            Spacer(); Image(systemName: "chevron.right").font(.caption)
-                        }.padding(16).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 16))
-                    }.buttonStyle(.plain)
+                    if chat.hasIdentity && !chat.inviteCode.isEmpty { shareActions }
+                    else if !chat.hasIdentity { noIdentityHint }
                     profileGroup
+                    servicesGroup
                     preferencesGroup
-                    discoverabilityGroup
-                    Text("Текущий профиль переписки и его ключи независимы от нового Spyder ID кошелька.")
+                    Text(sidText("Профиль переписки и криптографический ID кошелька пока имеют независимые ключи.", "Messaging profile and cryptographic wallet ID currently use independent keys."))
                         .font(.footnote).foregroundStyle(WalletTheme.secondary)
                 }
                 .foregroundStyle(WalletTheme.ink).padding(20)
@@ -95,9 +83,10 @@ struct SpyderIdentityHubView: View {
             .buttonStyle(.plain).disabled(!chat.hasIdentity)
             .accessibilityLabel("Открыть личность на весь экран")
             Text(chat.hasIdentity ? (chat.myName.isEmpty ? "Spyder ID" : chat.myName) : "Твой Spyder ID")
-                .font(.system(size: 29, weight: .bold)).multilineTextAlignment(.center)
+                .font(.largeTitle.weight(.semibold)).multilineTextAlignment(.center)
             Text(chat.myUsername.isEmpty ? "Только по приглашению" : "@" + chat.myUsername)
-                .font(.system(size: 16)).foregroundStyle(WalletTheme.secondary).textSelection(.enabled)
+                .font(.subheadline).foregroundStyle(WalletTheme.secondary).textSelection(.enabled)
+            if chat.hasIdentity {
             Label(chat.personaPrivacy.title, systemImage: chat.personaPrivacy.symbol)
                 .font(.caption.weight(.medium)).foregroundStyle(accent)
             if !chat.myBio.isEmpty { Text(chat.myBio).font(.subheadline).multilineTextAlignment(.center) }
@@ -105,6 +94,7 @@ struct SpyderIdentityHubView: View {
             Label(chat.connected ? "Сеть доступна" : "Соединение восстанавливается",
                   systemImage: chat.connected ? "checkmark.shield" : "wifi.slash")
                 .font(.footnote).foregroundStyle(WalletTheme.secondary)
+            }
         }
         .frame(maxWidth: .infinity).padding(.vertical, 18)
     }
@@ -126,7 +116,7 @@ struct SpyderIdentityHubView: View {
 
     private var noIdentityHint: some View {
         WalletCard {
-            Text("Создай Spyder ID во вкладке «Чаты». Это отдельная идентичность для сообщений, не кошелёк.")
+            Text(sidText("Создайте профиль во вкладке «Чаты», чтобы получать приглашения и выбрать публичное имя.", "Create a profile in Chats to receive invitations and choose a public name."))
                 .font(.subheadline).foregroundStyle(WalletTheme.secondary)
         }
     }
@@ -134,48 +124,90 @@ struct SpyderIdentityHubView: View {
     private var profileGroup: some View {
         VStack(spacing: 0) {
             NavigationLink { SpyderProfileEditView() } label: {
-                identityRow("Личные данные", detail: "Имя и @username", symbol: "person.crop.circle")
-            }
-            Divider()
-            NavigationLink { SpyderIdentityQRView() } label: {
-                identityRow("QR и код приглашения", detail: "Поделиться Spyder ID", symbol: "qrcode")
-            }
+                identityRow(sidText("Личные данные", "Personal information"), detail: sidText("Имя и @username", "Name and @username"), symbol: "person.crop.circle")
+            }.disabled(!chat.hasIdentity)
             Divider()
             NavigationLink { SpyderPersonasView() } label: {
-                identityRow("Мои личности", detail: "Публичные и приватные Spyder ID", symbol: "person.2.crop.square.stack")
+                identityRow(sidText("Мои личности", "My identities"), detail: sidText("Профили переписки", "Messaging profiles"), symbol: "person.2.crop.square.stack")
             }
-        }
-        .padding(.horizontal, 16)
-        .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 26))
+            Divider()
+            NavigationLink { SpyderUnifiedIdentityView() } label: {
+                identityRow(sidText("ID кошелька", "Wallet identity"), detail: sidText("Криптографический идентификатор", "Cryptographic identifier"), symbol: "fingerprint")
+            }
+        }.padding(.horizontal, 16).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
+    }
+
+    private var servicesGroup: some View {
+        VStack(spacing: 0) {
+            NavigationLink { WalletSecurityCenterView() } label: {
+                identityRow(sidText("Вход и безопасность", "Sign-in and security"), detail: sidText("Ключи и восстановление", "Keys and recovery"), symbol: "checkmark.shield")
+            }
+            Divider()
+            NavigationLink { SpyderAuthPreviewView(nickname: "") } label: {
+                identityRow("Sign in with Spyder", detail: sidText("Предпросмотр", "Preview"), symbol: "fingerprint")
+            }
+            Divider()
+            NavigationLink { SpyderStorageStatusView(onOpenVault: onOpenVault) } label: {
+                identityRow("Spyder Storage", detail: sidText("Локальное хранение", "Local storage"), symbol: "externaldrive")
+            }
+            Divider()
+            NavigationLink { SpyderConnectedAccountsView() } label: {
+                identityRow(sidText("Подключённые аккаунты", "Connected accounts"), detail: sidText("Необязательно · пока недоступно", "Optional · not available yet"), symbol: "link")
+            }
+        }.padding(.horizontal, 16).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
     }
 
     private var preferencesGroup: some View {
         VStack(spacing: 0) {
+            NavigationLink { SpyderIdentityPrivacyView() } label: {
+                identityRow(sidText("Приватность", "Privacy"), detail: chat.personaPrivacy.title, symbol: "eye.slash")
+            }.disabled(!chat.hasIdentity)
+            Divider()
             NavigationLink { SpyderNotificationSettingsView() } label: {
-                identityRow("Уведомления и звуки", detail: "Spyder Pulse · APNs", symbol: "bell.badge")
+                identityRow(sidText("Уведомления и звуки", "Notifications and sounds"), detail: "Spyder Pulse", symbol: "bell.badge")
             }
             Divider()
             NavigationLink { SpyderPersonaStyleView() } label: {
-                identityRow("Аватар", detail: "Нативный аватар профиля", symbol: "paintpalette")
+                identityRow(sidText("Аватар", "Avatar"), detail: sidText("Оформление профиля", "Profile appearance"), symbol: "paintpalette")
             }
             Divider()
-            DisclosureGroup(isExpanded: $showingTechnicalSettings) {
-                NavigationLink { SpyderChatConnectionSettingsView() } label: {
-                    identityRow("Сеть и диагностика", detail: "Подключение к сервису сообщений", symbol: "network")
-                }
-            } label: {
-                Label("Дополнительно", systemImage: "gearshape.2")
-                    .font(.subheadline.weight(.medium))
-                    .frame(minHeight: 56)
+            NavigationLink { SpyderChatConnectionSettingsView() } label: {
+                identityRow(sidText("Сеть и диагностика", "Network and diagnostics"), detail: sidText("Сервис сообщений", "Messaging service"), symbol: "network")
             }
-        }
-        .padding(.horizontal, 16)
-        .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 26))
+        }.padding(.horizontal, 16).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
     }
 
-    private var discoverabilityGroup: some View {
-        WalletCard {
-            VStack(alignment: .leading, spacing: 12) {
+    private func identityRow(_ title: String, detail: String, symbol: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.body)
+                .foregroundStyle(WalletTheme.ink)
+                .frame(width: 31)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.subheadline.weight(.medium))
+                Text(detail)
+                    .font(.footnote)
+                    .foregroundStyle(WalletTheme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 5)
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(WalletTheme.secondary)
+        }
+        .frame(minHeight: 63)
+        .contentShape(Rectangle())
+    }
+}
+
+private struct SpyderIdentityPrivacyView: View {
+    @EnvironmentObject private var chat: SpyderChatStore
+    @State private var savingPrivacy = false
+    @State private var savingInvites = false
+    private var accent: Color { WalletTheme.accentText }
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
                 Text("Приватность и приглашения").font(.headline)
                 Toggle(isOn: Binding(
                     get: { chat.limitUnknownContacts },
@@ -195,7 +227,7 @@ struct SpyderIdentityHubView: View {
                     }
                 }
                 .tint(WalletTheme.ink)
-                .disabled(!chat.hasIdentity || savingInvites)
+                .disabled(!chat.hasIdentity || savingInvites || savingPrivacy)
                 if savingInvites { ProgressView("Сохраняем настройку…") }
                 Divider()
                 Text("Видимость профиля")
@@ -217,36 +249,21 @@ struct SpyderIdentityHubView: View {
                             .frame(minHeight: 60)
                     }
                     .buttonStyle(SpyderChoiceButtonStyle(selected: chat.personaPrivacy == mode))
-                    .disabled(!chat.hasIdentity || savingPrivacy)
+                    .disabled(!chat.hasIdentity || savingPrivacy || savingInvites)
                     .accessibilityAddTraits(chat.personaPrivacy == mode ? .isSelected : [])
                 }
                 if savingPrivacy { ProgressView() }
                 Text("Для Public нужен @username. Hidden не удаляет старые чаты и не делает личность анонимной перед сервером. Личности, созданные приватными, по-прежнему не передают APNs-токен.")
                     .font(.footnote).foregroundStyle(WalletTheme.secondary)
             }
+            .padding(WalletTheme.pageInset)
         }
-    }
-
-    private func identityRow(_ title: String, detail: String, symbol: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol)
-                .font(.system(size: 18))
-                .foregroundStyle(accent)
-                .frame(width: 31)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 15, weight: .semibold))
-                Text(detail)
-                    .font(.footnote)
-                    .foregroundStyle(WalletTheme.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 5)
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(WalletTheme.secondary)
-        }
-        .frame(minHeight: 63)
-        .contentShape(Rectangle())
+            .background(WalletTheme.canvas)
+            .navigationTitle(sidText("Приватность", "Privacy"))
+            .task { if chat.hasIdentity { await chat.loadInviteSettings() } }
+            .alert("Spyder ID", isPresented: Binding(get: { chat.errorMessage != nil }, set: { if !$0 { chat.errorMessage = nil } })) {
+                Button(sidText("Закрыть", "Close")) { chat.errorMessage = nil }
+            } message: { Text(chat.errorMessage ?? "") }
     }
 }
 

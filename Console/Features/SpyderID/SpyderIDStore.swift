@@ -36,12 +36,20 @@ final class SpyderIDStore: ObservableObject {
         generation = UUID(); context?.invalidate(); context = nil
         key = nil; records = []; unlocked = false; busy = false; error = nil
     }
+    // Require fresh user presence for password disclosure; do not reuse the vault-open context.
+    func authorizeSensitiveAccess() async throws {
+        guard unlocked else { throw SpyderIDFailure.locked }
+        let token = generation
+        let auth = try await SpyderIDRepository.authenticate()
+        defer { auth.invalidate() }
+        guard unlocked, token == generation, !Task.isCancelled else { throw SpyderIDFailure.locked }
+    }
     func reload() {
         guard let key, unlocked else { return }
         do { records = try SpyderIDRepository.load(key: key) }
         catch { self.error = error.localizedDescription }
     }
-    func save(_ value: SpyderIDRecord) throws {
+    func save(_ value: SpyderIDRecord, replacingExisting: Bool = false) throws {
         guard let key, unlocked else { throw SpyderIDFailure.locked }
         var value = value
         value.title = value.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -50,11 +58,11 @@ final class SpyderIDStore: ObservableObject {
         value.modified = Date()
         records = try SpyderIDRepository.mutate(key: key) { current in
             if let index = current.firstIndex(where: { $0.id == value.id }) {
-                guard current[index].modified == previousDate, current[index].passkey == value.passkey else { throw SpyderIDFailure.conflict }
+                guard SpyderVaultEditPolicy.permits(replacing: replacingExisting, exists: true, unchanged: current[index].modified == previousDate && current[index].passkey == value.passkey, knownLocally: true) else { throw SpyderIDFailure.conflict }
                 current[index] = value
             } else {
                 // An item deleted in another process must not silently reappear.
-                guard !self.records.contains(where: { $0.id == value.id }) else { throw SpyderIDFailure.conflict }
+                guard SpyderVaultEditPolicy.permits(replacing: replacingExisting, exists: false, unchanged: false, knownLocally: self.records.contains(where: { $0.id == value.id })) else { throw SpyderIDFailure.conflict }
                 current.append(value)
             }
         }

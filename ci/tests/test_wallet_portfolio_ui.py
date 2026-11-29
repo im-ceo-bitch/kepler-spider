@@ -40,8 +40,9 @@ class WalletPortfolioUIRegressions(unittest.TestCase):
         self.assertIn('selected == .spdDevnet && !spider.hasConfiguration', RECEIVE)
 
     def test_devnet_visible_before_configuration_and_explicitly_test_only(self):
-        self.assertRegex(HOME, r'portfolioCard\s+quickActions\s+spdAssetEntry')
-        self.assertIn('Button("Подключить SPD")', HOME)
+        self.assertRegex(HOME, r'portfolioCard\s+quickActions\s+assetsSection')
+        self.assertIn('"Подключить SPD"', HOME)
+        self.assertIn('spdAssetEntry', HOME.split('private var assetsSection:', 1)[1].split('private var assetDivider:', 1)[0])
         self.assertIn('SPD · тестовая сеть', HOME)
         self.assertIn('spider.hasConfiguration ? .details : .settings', HOME)
         self.assertIn('WalletReceiveView(spd: true)', HOME)

@@ -9,6 +9,7 @@ struct SpyderTouchConnectionVisual: View {
     let ownSeed: String
     let peerAvatar: SpyderPersonaAvatar?
     let peerSeed: String?
+    let activeDiscovery: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var converged = false
@@ -21,12 +22,11 @@ struct SpyderTouchConnectionVisual: View {
             let travel = min(width * 0.27, 112)
             let separation: CGFloat = converged ? 47 : travel
             ZStack {
-                // A silver light field joins the circles without adding a wallpaper.
-                Capsule()
-                    .fill(LinearGradient(colors: [.clear, Color.black.opacity(0.07), .clear], startPoint: .leading, endPoint: .trailing))
-                    .frame(width: converged ? 196 : 40, height: 82)
-                    .blur(radius: 16).opacity(converged ? 1 : 0)
-                Circle().stroke(Color.black.opacity(0.04), lineWidth: 1)
+                if stage == .searching {
+                    radar
+                } else {
+                // Encounter is shown only after a real UWB proximity request.
+                Circle().stroke(WalletTheme.accent.opacity(0.12), lineWidth: 1)
                     .frame(width: 216, height: 216).scaleEffect(converged ? 1 : 0.8)
                     .opacity(converged ? 1 : 0)
                 ownIdentity.offset(x: -separation, y: converged ? 3 : 30)
@@ -41,24 +41,25 @@ struct SpyderTouchConnectionVisual: View {
                     Image(systemName: "checkmark")
                         .font(.system(size: 18, weight: .semibold))
                         .foregroundStyle(.white).frame(width: 38, height: 38)
-                        .background(Color.black, in: Circle())
+                        .background(WalletTheme.accent, in: Circle())
                         .overlay(Circle().stroke(.white, lineWidth: 4))
                         .scaleEffect(check ? 1 : 0.5).opacity(check ? 1 : 0)
                         .offset(y: 57).zIndex(3)
                 }
                 if !reduceMotion && scenePhase == .active {
                     Circle()
-                        .stroke(Color.black.opacity(0.13), lineWidth: 1)
+                        .stroke(WalletTheme.accent.opacity(0.20), lineWidth: 1)
                         .frame(width: 144, height: 144)
                         .scaleEffect(0.75 + wave * 1.3)
                         .opacity(stage == .searching ? 0 : Double(1 - wave))
+                }
                 }
             }
             .frame(width: width, height: geometry.size.height)
         }
         .frame(height: 212)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(stage == .connected ? "Соединение установлено" : stage == .encounter ? "Два устройства сближаются" : "Ожидание второго iPhone")
+        .accessibilityLabel(stage == .connected ? "Соединение установлено" : stage == .encounter ? "Два устройства сближаются" : (activeDiscovery ? "Поиск iPhone поблизости" : "Поиск остановлен"))
         .task(id: stage) {
             guard scenePhase == .active else { return }
             if reduceMotion {
@@ -80,11 +81,28 @@ struct SpyderTouchConnectionVisual: View {
             if enabled { converged = stage != .searching; check = stage == .connected; wave = 1 }
         }
     }
+    private var radar: some View {
+        ZStack {
+            ForEach([66.0, 112.0, 158.0, 204.0], id: \.self) { diameter in
+                Circle()
+                    .stroke((activeDiscovery ? WalletTheme.accent : WalletTheme.secondary).opacity(activeDiscovery ? 0.19 : 0.10), lineWidth: 1)
+                    .frame(width: CGFloat(diameter), height: CGFloat(diameter))
+            }
+            Circle().fill(activeDiscovery ? WalletTheme.accent : WalletTheme.surface)
+                .frame(width: 62, height: 62)
+                .overlay {
+                    Image("SpyderLaunchLogo")
+                        .resizable().renderingMode(.template).scaledToFit()
+                        .foregroundStyle(activeDiscovery ? WalletTheme.contrast : WalletTheme.secondary)
+                        .frame(width: 36, height: 36)
+                }
+        }
+    }
     private var ownIdentity: some View {
         SpyderProfileAvatarView(motion: ownAvatar?.motion ?? .quiet,
             accent: ownAvatar?.color ?? .silver, diameter: 108, animate: false,
             seed: ownSeed, ringStyle: .none)
-            .overlay(Circle().stroke(Color.white, lineWidth: 5))
+            .overlay(Circle().stroke(WalletTheme.canvas, lineWidth: 5))
             .shadow(color: .black.opacity(0.12), radius: 18, y: 10)
     }
     @ViewBuilder private var peerIdentity: some View {
@@ -92,12 +110,12 @@ struct SpyderTouchConnectionVisual: View {
             SpyderProfileAvatarView(motion: peerAvatar?.motion ?? .quiet,
                 accent: peerAvatar?.color ?? .silver, diameter: 108, animate: false,
                 seed: peerSeed, ringStyle: .none)
-                .overlay(Circle().stroke(Color.white, lineWidth: 5))
+                .overlay(Circle().stroke(WalletTheme.canvas, lineWidth: 5))
                 .shadow(color: .black.opacity(0.10), radius: 18, y: 10)
         } else {
-            Circle().fill(Color(white: 0.95)).frame(width: 108, height: 108)
-                .overlay(Image(systemName: "iphone").font(.system(size: 39, weight: .light)).foregroundStyle(Color.black.opacity(0.66)))
-                .overlay(Circle().stroke(Color.white, lineWidth: 5))
+            Circle().fill(WalletTheme.surface).frame(width: 108, height: 108)
+                .overlay(Image(systemName: "iphone").font(.system(size: 39, weight: .light)).foregroundStyle(WalletTheme.secondary))
+                .overlay(Circle().stroke(WalletTheme.canvas, lineWidth: 5))
                 .shadow(color: .black.opacity(0.08), radius: 18, y: 10)
         }
     }

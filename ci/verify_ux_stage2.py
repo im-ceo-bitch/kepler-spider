@@ -16,10 +16,10 @@ detail = read('Console/Features/Chats/ChatDetailView.swift')
 root = read('Console/WalletRootView.swift')
 
 checks = {
-    'bottom navigation remains Wallet/Chats only': 'tabButton(.wallet' in root and 'tabButton(.chats' in root,
+    'bottom navigation has four approved roots': 'TabView(selection: $selectedTab)' in root and all('.tag(WalletTab.' + name + ')' in root for name in ('wallet', 'chats', 'vault', 'identity')),
     'two navigation stacks retain independent histories': '@State private var walletPath:' in root and '@State private var networkPath:' in root,
-    'inbox explicitly exposes profile': 'Button(action: onProfile)' in chats and 'accessibilityLabel("Мой Spyder ID и настройки")' in chats,
-    'inbox explicitly exposes compose': 'Button(action: onAdd)' in chats and 'accessibilityLabel("Новый чат")' in chats,
+    'identity settings accessible in identity tab; inbox exposes Touch': 'SpyderIdentityHubView(onOpenVault: { selectedTab = .vault })' in root and 'label: "Spyder Touch", action: onTouch' in chats,
+    'inbox explicitly exposes compose': 'label: "Новый чат", action: onAdd' in chats,
     'inbox does not prompt for username': 'TextField("Создать @username"' not in chats,
     'inbox does not show persona carousel': 'identityCarousel' not in chats and 'showPersonas' not in chats,
     'inbox search and contacts retained': 'Поиск переписок' in chats and 'Контакты' in chats and 'contactsSection' in chats,
@@ -33,12 +33,12 @@ checks = {
     'privacy no longer configured from new chat': 'Toggle("Приглашения только' not in invite and 'setLimitUnknownContacts' not in invite,
     'privacy is editable in Spyder ID': 'Text("Приватность и приглашения")' in identity and 'chat.setLimitUnknownContacts(enabled)' in identity,
     'privacy state loaded for profile': 'await chat.loadInviteSettings()' in identity,
-    'technical networking settings collapsed': 'DisclosureGroup(isExpanded: $showingTechnicalSettings)' in identity,
+    'technical networking settings on dedicated page': 'NavigationLink { SpyderChatConnectionSettingsView() }' in identity,
     'wallet always starts as portfolio': '@State private var selectedSection = WalletHomeSection.assets.rawValue' in wallet,
     'market has dedicated entry and back': 'private var marketEntry:' in wallet and 'private var marketNavigationHeader:' in wallet,
     'market never merged into balances view': wallet.index('if selectedSection == WalletHomeSection.cryptocurrencies.rawValue') < wallet.index('portfolioCard\n                        quickActions'),
     'market and wallet restore scroll top': '.id(selectedSection)' in wallet,
-    'wallet account selection retained': 'onAction(.accounts)' in wallet and 'label: "Профиль", action: onControlCenter' in wallet,
+    'wallet account selection retained': 'onAction(.accounts)' in wallet and 'label: "Управление кошельком", action: onControlCenter' in wallet,
     'wallet addresses opt-in details': 'DisclosureGroup(isExpanded: $showAddresses)' in profile and 'addressesContent' in profile,
     'privacy toggle moved to persistent wallet settings': 'Toggle(isOn: $privacyHidden)' in settings and 'Toggle(isOn: $privacyHidden)' not in profile,
     'chat plus menu no longer duplicates transfer': 'Menu {\n                Button { openPayment()' not in detail,

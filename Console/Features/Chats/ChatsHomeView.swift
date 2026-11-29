@@ -6,7 +6,7 @@ struct SpyderDevnetChatsHomeView: View {
     @Environment(\.scenePhase) private var scenePhase
     let onOpen: (WalletContact) -> Void
     let onAdd: () -> Void
-    let onProfile: () -> Void
+    let onTouch: () -> Void
     let isActive: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingVault = false
@@ -47,18 +47,20 @@ struct SpyderDevnetChatsHomeView: View {
     var body: some View {
         List {
             inboxHeader
+            if !showingContacts && !archived && (search.isEmpty || "Spyder Vault".localizedCaseInsensitiveContains(search)) {
             Section {
                 Button { showingVault = true } label: {
                     HStack(spacing: 12) {
                         Image(systemName: "lock.fill").foregroundStyle(WalletTheme.contrast)
-                            .frame(width: 48, height: 48).background(WalletTheme.ink, in: Circle())
+                            .frame(width: 48, height: 48).background(WalletTheme.accent, in: Circle())
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Spyder Vault").font(.headline)
-                            Text("Private encrypted storage").font(.caption).foregroundStyle(WalletTheme.secondary)
+                            Text("Личное хранилище").font(.caption).foregroundStyle(WalletTheme.secondary)
                         }
                         Spacer(); Image(systemName: "pin.fill").foregroundStyle(WalletTheme.secondary)
                     }.frame(minHeight: 56).contentShape(Rectangle())
                 }.buttonStyle(.plain)
+            }
             }
             if chat.hasIdentity {
                 if showingContacts { contactsSection } else { conversationsSection }
@@ -117,30 +119,26 @@ struct SpyderDevnetChatsHomeView: View {
     private var inboxHeader: some View {
         Section {
             VStack(alignment: .leading, spacing: 14) {
+                ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
                     Text("Чаты")
                         .font(.largeTitle.bold())
                     Spacer(minLength: 4)
                     if chat.refreshing { ProgressView().controlSize(.small) }
                     if chat.hasIdentity {
-                        Button(action: onProfile) {
-                            SpyderProfileAvatarView(motion: chat.myAvatar?.motion ?? .quiet,
-                                accent: chat.myAvatar?.color ?? .blue, diameter: 40,
-                                animate: false, seed: chat.myAvatar?.seed ?? "")
-                                .frame(width: 44, height: 44)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Мой Spyder ID и настройки")
-                        Button(action: onAdd) {
-                            Image(systemName: "square.and.pencil")
-                                .font(.body.weight(.semibold))
-                                .frame(width: 44, height: 44)
-                                .foregroundStyle(WalletTheme.canvas)
-                                .background(WalletTheme.ink, in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Новый чат")
+                        SpyderNavigationButton(symbol: "iphone.radiowaves.left.and.right", label: "Spyder Touch", action: onTouch)
+                        SpyderNavigationButton(symbol: "square.and.pencil", label: "Новый чат", action: onAdd)
                     }
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Чаты").font(.largeTitle.bold())
+                    if chat.hasIdentity {
+                        HStack {
+                            SpyderNavigationButton(symbol: "iphone.radiowaves.left.and.right", label: "Spyder Touch", action: onTouch)
+                            SpyderNavigationButton(symbol: "square.and.pencil", label: "Новый чат", action: onAdd)
+                        }
+                    }
+                }
                 }
                 if !chat.hasIdentity {
                     setup
@@ -349,7 +347,7 @@ struct SpyderDevnetChatsHomeView: View {
                             Text(item.unread_count > 99 ? "99+" : String(item.unread_count))
                                 .font(.footnote.weight(.bold)).foregroundStyle(.white)
                                 .padding(.horizontal, 7).padding(.vertical, 5)
-                                .background(WalletTheme.ink, in: Capsule())
+                                .background(WalletTheme.accent, in: Capsule())
                                 .accessibilityLabel("Непрочитанных сообщений: " + String(item.unread_count))
                         }
                     }

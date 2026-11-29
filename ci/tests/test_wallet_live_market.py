@@ -15,7 +15,11 @@ class LiveMarketGates(unittest.TestCase):
         self.assertIn('socket.cancel', source)
         self.assertIn('Task.isCancelled', source)
         self.assertIn('incoming.timestamp <= old.timestamp', source)
-        self.assertIn('walletAccess.lock()', app)
+        self.assertIn('walletAccess.suspendForBackground()', app)
+        self.assertIn('walletAccess.resumeAfterBackground()', app)
+        vault = (ROOT / 'Console/Security/WalletVault.swift').read_text()
+        suspend = vault.split('func suspendForBackground()', 1)[1].split('func resumeAfterBackground()', 1)[0]
+        self.assertIn('lock()', suspend)
         self.assertIn('await liveMarket.run()', app)
         self.assertIn('liveMarket.stop()', app)
         for secret in ('WalletVault', 'mnemonic', 'seedPhrase', 'privateKey'):

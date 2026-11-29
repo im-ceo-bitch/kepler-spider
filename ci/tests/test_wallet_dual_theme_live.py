@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 class DualThemeLiveGates(unittest.TestCase):
-    def test_live_market_ui_and_honest_light_mode(self):
+    def test_live_market_ui_and_applied_appearance(self):
         ui = (ROOT / 'Console/Features/Wallet/WalletLiveStageView.swift').read_text()
         home = (ROOT / 'Console/Features/Wallet/WalletHomeView.swift').read_text()
         preview = (ROOT / 'Console/Features/Wallet/WalletMarketViews.swift').read_text()
@@ -19,9 +19,11 @@ class DualThemeLiveGates(unittest.TestCase):
             if token == 'walletMarket':
                 continue
             self.assertIn(token, ui)
-        # The root app is currently light-only; the live chart must not advertise
-        # a theme setting that cannot affect its presentation.
-        self.assertRegex(app, r'private var preferredScheme: ColorScheme\?\s*\{\s*\.light\s*\}')
+        # Approved 2.0 change: root appearance is no longer hard-coded light.
+        self.assertIn('(WalletAppearance(rawValue: appearance) ?? .system).colorScheme', app)
+        theme = (ROOT / 'Console/Design/WalletTheme.swift').read_text()
+        self.assertIn('traits.userInterfaceStyle == .dark', theme)
+        self.assertIn('case .system: nil', theme)
         self.assertIn('.preferredColorScheme(preferredScheme)', app)
         self.assertNotIn('WalletAppearance.allCases', ui)
         self.assertNotIn('spyder.wallet.appearance', ui)

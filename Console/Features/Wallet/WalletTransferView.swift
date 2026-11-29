@@ -82,7 +82,7 @@ struct WalletTransferView: View {
                             Text("Сумма · SPD")
                                 .font(.footnote.weight(.semibold))
                             TextField("0.000000000", text: $amount)
-                                .font(.system(size: 31, weight: .semibold, design: .rounded))
+                                .font(.largeTitle.weight(.semibold)).monospacedDigit()
                                 .keyboardType(.decimalPad)
                                 .onChange(of: amount) { _, _ in isReview = false }
                             Text(isRequest ? "Только просмотр запроса без публикации" :
@@ -320,7 +320,7 @@ struct WalletReceiveView: View {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 5) {
                         Text("Получить криптовалюту")
-                            .font(.system(size: 26, weight: .bold, design: .rounded))
+                            .font(.title2.weight(.semibold))
                         Text(access.activeAccountName)
                             .font(.footnote).foregroundStyle(WalletTheme.secondary)
                     }

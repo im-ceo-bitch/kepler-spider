@@ -1,8 +1,12 @@
 import SwiftUI
 
 struct WalletSettingsView: View {
+    @AppStorage("spyder.wallet.appearance") private var appearance = WalletAppearance.system.rawValue
     @AppStorage("spyder.wallet.language") private var language = "ru"
     @AppStorage("spyder.wallet.privacyHidden") private var privacyHidden = false
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var recoveryRequest = WalletUnlockGate()
+    @State private var recoveryBusy = false
     @State private var backupWords: [String] = []
     @State private var showBackup = false
     @State private var backupCloudSuccess = false
@@ -16,11 +20,15 @@ struct WalletSettingsView: View {
         List {
             Section {
                 NavigationLink {
-                    WalletAccountsView()
+                    WalletAccountsView(embedded: true)
                 } label: {
                     Label("Управление кошельками", systemImage: "wallet.bifold")
                 }
-                Label("Защита Face ID / код-пароль устройства", systemImage: "faceid")
+                Toggle(isOn: Binding(get: { access.appLockEnabled }, set: { access.setAppLockEnabled($0) })) {
+                    Label("Блокировка приложения", systemImage: "faceid")
+                }.tint(WalletTheme.accent)
+                Text("По умолчанию выключена. Доступ к секретной фразе и подпись операций остаются защищены.")
+                    .font(.footnote).foregroundStyle(WalletTheme.secondary)
             } header: {
                 Text("Кошелёк и безопасность")
             }
@@ -31,6 +39,7 @@ struct WalletSettingsView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                 }
+                .disabled(recoveryBusy || backupCloudBusy)
                 Button { confirmingCloudBackup = true } label: {
                     HStack(spacing: 10) {
                         Label(
@@ -45,7 +54,7 @@ struct WalletSettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                 }
-                .disabled(backupCloudBusy || backupCloudSuccess)
+                .disabled(backupCloudBusy || backupCloudSuccess || recoveryBusy)
             } header: {
                 Text("Фраза восстановления")
             } footer: {
@@ -57,6 +66,11 @@ struct WalletSettingsView: View {
                     Label("Скрывать суммы на экранах кошелька", systemImage: "eye.slash")
                 }
                 .tint(WalletTheme.ink)
+                Picker("Оформление", selection: $appearance) {
+                    ForEach(WalletAppearance.allCases) { option in
+                        Text(LocalizedStringKey(option.title)).tag(option.rawValue)
+                    }
+                }
                 Picker(selection: $language) {
                     Text("Русский").tag("ru")
                     Text("English").tag("en")
@@ -67,7 +81,7 @@ struct WalletSettingsView: View {
             } header: {
                 Text("Настройки приложения")
             } footer: {
-                Text("Светлый интерфейс. Нативный аватар настраивается в профиле Spyder ID.")
+                Text("Оформление применяется ко всему приложению. Нативный аватар настраивается в профиле Spyder ID.")
             }
 
             Section {
@@ -91,6 +105,10 @@ struct WalletSettingsView: View {
         .scrollContentBackground(.hidden)
         .background(WalletTheme.surface.ignoresSafeArea())
         .navigationTitle("Настройки кошелька")
+        .onChange(of: scenePhase) { _, phase in if phase == .background { clearRecovery() } }
+        .onChange(of: access.activeWalletID) { _, _ in clearRecovery(); backupCloudSuccess = false }
+        .onChange(of: access.unlocked) { _, open in if !open { clearRecovery() } }
+        .onDisappear { clearRecovery() }
         .sheet(isPresented: $showDevnetSettings) {
             SpiderDevnetSettingsView()
                 .presentationDragIndicator(.visible)
@@ -116,30 +134,64 @@ struct WalletSettingsView: View {
     }
 
     private func saveCloudBackup() {
+        guard scenePhase == .active, access.unlocked, !backupCloudBusy,
+              let attempt = recoveryRequest.begin() else { return }
         backupCloudBusy = true
         let selectedID = access.activeWalletID
         Task.detached(priority: .userInitiated) {
             do {
                 let words = try WalletVault.revealForBackup(id: selectedID)
-                try WalletICloudRecovery.saveWithConsent(words.joined(separator: " "))
-                await MainActor.run { backupCloudBusy = false; backupCloudSuccess = true }
+                await MainActor.run {
+                    guard recoveryRequest.finish(attempt) else { return }
+                    backupCloudBusy = false
+                    guard scenePhase == .active, access.unlocked, access.activeWalletID == selectedID else { return }
+                    do {
+                        try WalletICloudRecovery.saveWithConsent(words.joined(separator: " "))
+                        backupCloudSuccess = true
+                    } catch { vaultError = error.localizedDescription }
+                }
             } catch {
-                await MainActor.run { backupCloudBusy = false; vaultError = error.localizedDescription }
+                await MainActor.run {
+                    guard recoveryRequest.finish(attempt) else { return }
+                    backupCloudBusy = false
+                    guard scenePhase == .active, access.unlocked, access.activeWalletID == selectedID else { return }
+                    vaultError = error.localizedDescription
+                }
             }
         }
     }
 
+    private func clearRecovery() {
+        recoveryRequest.cancel()
+        recoveryBusy = false
+        backupCloudBusy = false
+        backupWords.removeAll()
+        showBackup = false
+        confirmingCloudBackup = false
+    }
+
     private func revealRecovery() {
+        guard scenePhase == .active, access.unlocked, !backupCloudBusy,
+              let attempt = recoveryRequest.begin() else { return }
+        recoveryBusy = true
         let selectedID = access.activeWalletID
-        DispatchQueue.global(qos: .userInitiated).async {
+        Task.detached(priority: .userInitiated) {
             do {
                 let words = try WalletVault.revealForBackup(id: selectedID)
-                DispatchQueue.main.async {
+                await MainActor.run {
+                    guard recoveryRequest.finish(attempt) else { return }
+                    recoveryBusy = false
+                    guard scenePhase == .active, access.unlocked, access.activeWalletID == selectedID else { return }
                     backupWords = words
                     showBackup = true
                 }
             } catch {
-                DispatchQueue.main.async { vaultError = error.localizedDescription }
+                await MainActor.run {
+                    guard recoveryRequest.finish(attempt) else { return }
+                    recoveryBusy = false
+                    guard scenePhase == .active, access.unlocked, access.activeWalletID == selectedID else { return }
+                    vaultError = error.localizedDescription
+                }
             }
         }
     }
@@ -192,6 +244,10 @@ private struct WalletRecoverySheet: View {
             .padding(.top, 12)
         }
         .background(WalletTheme.canvas.ignoresSafeArea())
-        .onChange(of: scenePhase) { _, phase in if phase != .active { revealed = false } }
+        .privacySensitive().modifier(SIDPrivacyShield())
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { revealed = false }
+            if phase == .background { dismiss() }
+        }
     }
 }

@@ -17,10 +17,10 @@ class WalletCatalogBlock56Tests(unittest.TestCase):
         # stays the default; the market has an explicit entry and return action.
         self.assertIn('@State private var selectedSection = WalletHomeSection.assets.rawValue', HOME)
         self.assertRegex(HOME, r'if selectedSection == WalletHomeSection\.cryptocurrencies\.rawValue\s*\{\s*marketNavigationHeader\s+marketStrip\s+WalletCatalogSection\(catalog: catalog\)')
-        # Spyder ID is now an intentional wallet entry between actions and assets.
-        # Still require every financial section in its original relative order.
-        self.assertRegex(HOME, r'else\s*\{\s*portfolioCard\s+quickActions\s+spdAssetEntry\s+networkPortfolioEntry\s+SpyderIDPreviewEntry\s*\{\s*showIDPreview = true\s*\}\s+assetsSection\s+recentSection\s+marketEntry')
-        self.assertRegex(HOME, r'\.sheet\(isPresented: \$showIDPreview\)\s*\{\s*SpyderIDVisualPreview\(\)\s*\}')
+        # Spyder 2.0: Vault has a dedicated root; financial section order stays intact.
+        self.assertRegex(HOME, r'else\s*\{\s*portfolioCard\s+quickActions\s+assetsSection\s+recentSection\s+marketEntry')
+        self.assertIn('SpyderIDVisualPreview(tabRoot: true)', (ROOT / 'Console/WalletRootView.swift').read_text())
+        self.assertNotIn('SpyderIDPreviewEntry', HOME)
         self.assertIn('selectedSection = WalletHomeSection.cryptocurrencies.rawValue', HOME)
         self.assertIn('selectedSection = WalletHomeSection.assets.rawValue', HOME)
         self.assertIn('Label("Вернуться в кошелёк", systemImage: "chevron.left")', HOME)

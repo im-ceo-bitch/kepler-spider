@@ -789,3 +789,67 @@
 "Нет свежего подтверждения SPD" = "No recent SPD confirmation";
 "Нет загруженных подтверждённых операций SPD." = "No confirmed SPD transactions loaded.";
 "Изменить сеть: Профиль → Настройки кошелька → Spyder Network · SPD. Тестовые SPD не имеют денежной стоимости." = "Change network: Profile → Wallet settings → Spyder Network · SPD. Test SPD has no monetary value.";
+
+// Spyder Wallet 2.0 — Block 01
+"Всё твоё. Только твоё." = "Everything yours. Only yours.";
+"Твои активы, цифровая личность и личные данные в одном месте." = "Your assets, digital identity and personal data in one place.";
+"Ключи хранятся на устройстве" = "Your keys stay on your device";
+"Запиши слова на бумаге в правильном порядке. Они нужны для восстановления кошелька." = "Write the words down in order. You need them to recover your wallet.";
+"Длина фразы" = "Phrase length";
+"12 слов" = "12 words";
+"24 слова" = "24 words";
+"Я сохранил фразу восстановления" = "I have saved my recovery phrase";
+"Создать новую фразу?" = "Create a new phrase?";
+"Создать новую фразу" = "Create a new phrase";
+"Текущая ещё не сохранённая фраза будет заменена. Запиши новую фразу." = "Your current unsaved phrase will be replaced. Write down the new phrase.";
+"Проверим твою фразу" = "Verify your phrase";
+"Выбери три правильных слова. Вводить всю фразу заново не нужно." = "Choose three correct words. You do not need to re-enter the full phrase.";
+"Фраза подтверждена" = "Phrase verified";
+"Проверь выбранные слова" = "Check the selected words";
+"Восстановить" = "Restore";
+"Вставь всю фразу или введи слова вручную. Вставленный текст автоматически распределится по полям." = "Paste the entire phrase or enter words manually. Pasted words fill the fields automatically.";
+"Скрыть слова и редактировать" = "Hide words and edit";
+"Показать введённые слова" = "Show entered words";
+"Фраза действительна" = "Valid recovery phrase";
+"Проверь слова и их порядок" = "Check the words and their order";
+"Дополнительная парольная фраза BIP-39 пока не поддерживается." = "Additional BIP-39 passphrases are not supported yet.";
+"Для iCloud требуется тот же Apple Account и включённый iCloud Keychain." = "iCloud requires the same Apple Account and iCloud Keychain enabled.";
+"Всё готово" = "All set";
+"Твой Spyder Wallet готов к использованию." = "Your Spyder Wallet is ready.";
+"Блокировка приложения" = "App lock";
+"Необязательно. Настройку можно изменить позже. Секретные ключи остаются защищены." = "Optional. You can change this later. Secret keys remain protected.";
+"Резервное копирование в iCloud Keychain доступно в настройках безопасности." = "iCloud Keychain backup is available in security settings.";
+"По умолчанию выключена. Доступ к секретной фразе и подпись операций остаются защищены." = "Off by default. Recovery phrase access and transaction signing remain protected.";
+"Оформление" = "Appearance";
+"Оформление применяется ко всему приложению. Нативный аватар настраивается в профиле Spyder ID." = "Appearance applies to the whole app. Configure your avatar in Spyder ID.";
+"Слово №%lld" = "Word #%lld";
+"Заполнено %lld из %lld" = "%lld of %lld filled";
+"Подтверждаю: это тестовый кошелёк без реальных средств" = "I confirm this is a test wallet without real funds";
+
+// Spyder 2.0 — Wallet & Finance
+"Обновляем балансы…" = "Refreshing balances…";
+"Баланс скрыт" = "Balance hidden";
+"Общий баланс в USD" = "Total balance in USD";
+"Управление кошельком" = "Manage wallet";
+"Обмен · расчёт" = "Swap · quote";
+"Только расчёт маршрута, без отправки средств" = "Route quote only, no transfer";
+"Открыть тестовый актив Spyder Network" = "Open Spyder Network test asset";
+"Источники и полнота истории" = "History sources and coverage";
+"Часть истории может быть устаревшей" = "Some history may be outdated";
+"Тестовые SPD не имеют денежной стоимости." = "Test SPD has no monetary value.";
+"Основные сети" = "Main networks";
+
+// Spyder 2.0 — native navigation and Touch
+"Личное хранилище" = "Private vault";
+"Мои личности" = "My identities";
+"Ожидаем доступ к локальной сети…" = "Waiting for local network access…";
+"Измеряем расстояние до устройства…" = "Measuring distance to device…";
+"Устройство найдено. Проверяем соединение…" = "Device found. Verifying connection…";
+"Ищем устройства поблизости…" = "Searching for nearby devices…";
+"Ожидание доступа" = "Waiting for access";
+"Устройства поблизости" = "Nearby devices";
+"Разрешите локальную сеть и дождитесь начала поиска." = "Allow local network access to start searching.";
+"Откройте Spyder Touch на другом iPhone." = "Open Spyder Touch on the other iPhone.";
+"Вернитесь в приложение и повторите поиск." = "Return to the app and retry discovery.";
+"Не удалось запустить локальный поиск. Проверь Wi-Fi и разрешение локальной сети." = "Could not start discovery. Check Wi-Fi and local network permission.";
+"Не удалось продолжить поиск. Проверь Wi-Fi и разрешение локальной сети." = "Could not continue discovery. Check Wi-Fi and local network permission.";

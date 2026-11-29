@@ -18,29 +18,16 @@ struct SpyderReviewDemoView: View {
     @State private var showConnected = false
     private func t(_ ru: String, _ en: String) -> String { sidText(ru, en) }
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                Label(t("ДЕМО · Без реальных средств и данных", "DEMO · No real funds or data"), systemImage: "testtube.2")
-                    .font(.footnote.weight(.semibold)).foregroundStyle(WalletTheme.secondary)
-                    .frame(maxWidth: .infinity).padding(12).background(WalletTheme.surface)
-                Picker(t("Раздел", "Section"), selection: $tab) {
-                    Text("Wallet").tag(0); Text("ID").tag(1); Text("Vault").tag(2); Text("Chat").tag(3)
-                }.pickerStyle(.segmented).padding(20)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 20) {
-                        switch tab {
-                        case 0: wallet
-                        case 1: identity
-                        case 2: vault
-                        default: chat
-                        }
-                        if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(WalletTheme.secondary) }
-                    }.padding(.horizontal, 20).padding(.bottom, 24).frame(maxWidth: 600).frame(maxWidth: .infinity)
-                }.scrollDismissesKeyboard(.interactively)
-            }
-            .background(WalletTheme.canvas)
-            .navigationTitle("Spyder Demo").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(t("Выйти", "Exit")) { dismiss() } } }
+        TabView(selection: $tab) {
+            demoPage { wallet }
+                .tabItem { Label(t("Кошелёк", "Wallet"), systemImage: "wallet.pass") }.tag(0)
+            demoPage { chat }
+                .tabItem { Label(t("Чаты", "Chats"), systemImage: "message") }.tag(1)
+            demoPage { vault }
+                .tabItem { Label("Vault", systemImage: "lock.shield") }.tag(2)
+            demoPage { identity }
+                .tabItem { Label("Spyder ID", systemImage: "person.crop.circle") }.tag(3)
+        }
             .onChange(of: tab) { _, _ in notice = ""; revealed = nil }
             .sheet(item: $editing) { entry in
                 SpyderReviewEntryEditor(entry: entry) { value in
@@ -50,10 +37,27 @@ struct SpyderReviewDemoView: View {
             .sheet(isPresented: $showTransfer) { transferSheet }
             .sheet(isPresented: $showAuth) { authSheet }
             .sheet(isPresented: $showConnected) { connectedSheet }
-        }
-        .tint(WalletTheme.ink)
+        .tint(WalletTheme.accentText)
         .onChange(of: phase) { _, next in if next == .background { revealed = nil; editing = nil; draft = ""; amount = ""; showTransfer = false; showAuth = false; showConnected = false } }
         .privacySensitive()
+    }
+    private func demoPage<Content: View>(@ViewBuilder content: @escaping () -> Content) -> some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                Label(t("ДЕМО · Без реальных средств и данных", "DEMO · No real funds or data"), systemImage: "testtube.2")
+                    .font(.footnote.weight(.semibold)).foregroundStyle(WalletTheme.secondary)
+                    .frame(maxWidth: .infinity).padding(12).background(WalletTheme.surface)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        content()
+                        if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(WalletTheme.secondary) }
+                    }.padding(.horizontal, 20).padding(.bottom, 24).frame(maxWidth: 600).frame(maxWidth: .infinity)
+                }.scrollDismissesKeyboard(.interactively)
+            }
+            .background(WalletTheme.canvas)
+            .navigationTitle("Spyder Demo").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(t("Выйти", "Exit")) { dismiss() } } }
+        }
     }
     private var wallet: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -123,7 +127,7 @@ struct SpyderReviewDemoView: View {
             Button { tab = 2 } label: { Label("Spyder Vault", systemImage: "lock.fill") }.buttonStyle(SpyderActionButtonStyle(.secondary))
             Text(t("Локальный тестовый диалог", "Local sample conversation")).font(.headline)
             ForEach(model.messages) { message in
-                HStack { if message.outgoing { Spacer(minLength: 32) }; Text(message.text).padding(12).foregroundStyle(message.outgoing ? WalletTheme.contrast : WalletTheme.ink).background(message.outgoing ? WalletTheme.ink : WalletTheme.surface, in: RoundedRectangle(cornerRadius: 16)); if !message.outgoing { Spacer(minLength: 32) } }
+                HStack { if message.outgoing { Spacer(minLength: 32) }; Text(message.text).padding(12).foregroundStyle(message.outgoing ? WalletTheme.contrast : WalletTheme.ink).background(message.outgoing ? WalletTheme.accent : WalletTheme.surface, in: RoundedRectangle(cornerRadius: 16)); if !message.outgoing { Spacer(minLength: 32) } }
             }
             HStack { TextField(t("Тестовое сообщение", "Sample message"), text: $draft).textFieldStyle(.roundedBorder); Button { if model.send(draft) { draft = "" } } label: { Image(systemName: "arrow.up.circle.fill").font(.title2).frame(width: 44, height: 44) }.accessibilityLabel(t("Добавить локально", "Add locally")) }
             Text(t("Сообщения не отправляются в сеть. Не вводите личные данные.", "Messages are not sent to the network. Do not enter personal data.")).font(.footnote).foregroundStyle(WalletTheme.secondary)

@@ -170,6 +170,7 @@ final class SpyderChatStore: ObservableObject {
     @Published private(set) var myUsername = ""
     @Published private(set) var searchResults: [SpyderChatPerson] = []
     @Published private(set) var searching = false
+    private var searchGeneration = UUID()
     @Published private(set) var inviteCode = ""
     @Published private(set) var contacts: [SpyderChatPerson] = []
     @Published private(set) var requests: [SpyderChatPerson] = []
@@ -359,6 +360,7 @@ final class SpyderChatStore: ObservableObject {
             try await verifyExpectedServer()
             serverStatus = "Сервер Spyder Chat доступен"
         } catch {
+            guard !Task.isCancelled else { return }
             serverStatus = "Не удалось подключиться к серверу: " + error.localizedDescription
         }
     }
@@ -681,14 +683,14 @@ final class SpyderChatStore: ObservableObject {
             // Recheck the server when a request fails; avoid reactivating keys on every poll.
             if !encryptionReady { try await activateEncryption() }
             let result: SpyderChatList = try await perform("/v1/contacts")
-            guard expectedIdentity == identity?.id else { return }
+            guard !Task.isCancelled, expectedIdentity == identity?.id else { return }
             contacts = result.contacts.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
             contactPreferences = result.preferences ?? [:]
             requests = result.requests
             inviteCode = result.invite_code
             struct Privacy: Decodable { let mode: SpyderPersonaPrivacy; let discoverable: Bool }
             let privacy: Privacy = try await perform("/v4/profile/privacy")
-            guard expectedIdentity == identity?.id else { return }
+            guard !Task.isCancelled, expectedIdentity == identity?.id else { return }
             discoverable = privacy.discoverable
             personaPrivacy = privacy.mode
             if var current = identity, current.privacyMode != privacy.mode {
@@ -705,7 +707,7 @@ final class SpyderChatStore: ObservableObject {
                 await registerPushToken(token)
             }
         } catch {
-            guard expectedIdentity == identity?.id else { return }
+            guard !Task.isCancelled, expectedIdentity == identity?.id else { return }
             connected = false
             encryptionReady = false
             serverStatus = "Не удалось подключиться: " + error.localizedDescription
@@ -789,15 +791,24 @@ final class SpyderChatStore: ObservableObject {
 
     func searchUsers(_ term: String) async {
         let q = term.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().replacingOccurrences(of: "@", with: "")
-        guard q.count >= 2, q.range(of: "^[a-z][a-z0-9_]{1,19}$", options: .regularExpression) != nil else { searchResults = []; return }
+        let run = UUID(); searchGeneration = run
+        let expectedID = identity?.id
+        searchResults = []
+        guard q.count >= 2, q.range(of: "^[a-z][a-z0-9_]{1,19}$", options: .regularExpression) != nil else {
+            searching = false; return
+        }
         searching = true
-        defer { searching = false }
+        defer { if searchGeneration == run { searching = false } }
         do {
             guard let escaped = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else { return }
             let response: SpyderChatSearchResult = try await perform("/v1/users/search?q=\(escaped)")
+            guard !Task.isCancelled, searchGeneration == run, expectedID == identity?.id else { return }
             searchResults = response.users
             connected = true
-        } catch { searchResults = []; errorMessage = error.localizedDescription }
+        } catch {
+            guard !Task.isCancelled, searchGeneration == run, expectedID == identity?.id else { return }
+            searchResults = []; errorMessage = error.localizedDescription
+        }
     }
 
     func inviteUsername(_ username: String) async -> Bool {
@@ -888,11 +899,11 @@ final class SpyderChatStore: ObservableObject {
         guard decryptionAllowed, hasIdentity, let own = identity else { return }
         do {
             try await activateEncryption()
-            guard own.id == identity?.id, cacheEpoch == epoch, decryptionAllowed else { return }
+            guard !Task.isCancelled, own.id == identity?.id, cacheEpoch == epoch, decryptionAllowed else { return }
             let keys = try await fetchPeerKeys(peer)
-            guard own.id == identity?.id, cacheEpoch == epoch, decryptionAllowed else { return }
+            guard !Task.isCancelled, own.id == identity?.id, cacheEpoch == epoch, decryptionAllowed else { return }
             let result: SpyderChatHistory = try await perform("/v3/messages?peer=\(peer)")
-            guard own.id == identity?.id, cacheEpoch == epoch, decryptionAllowed else { return }
+            guard !Task.isCancelled, own.id == identity?.id, cacheEpoch == epoch, decryptionAllowed else { return }
             var seen: Set<String> = []
             let encrypted = result.messages.filter { seen.insert($0.id).inserted }
             let previous = Dictionary((messageByPeer[peer] ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
@@ -917,18 +928,18 @@ final class SpyderChatStore: ObservableObject {
                     text: plaintext, created_at: item.created_at,
                     delivered_at: item.delivered_at, read_at: item.read_at, verified: verified))
             }
-            guard own.id == identity?.id, cacheEpoch == epoch, decryptionAllowed else { return }
+            guard !Task.isCancelled, own.id == identity?.id, cacheEpoch == epoch, decryptionAllowed else { return }
             messageByPeer[peer] = displayed
             encryptedCache[peer] = Dictionary(encrypted.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
             for start in stride(from: 0, to: delivered.count, by: 100) {
-                guard own.id == identity?.id, cacheEpoch == epoch, decryptionAllowed else { return }
+                guard !Task.isCancelled, own.id == identity?.id, cacheEpoch == epoch, decryptionAllowed else { return }
                 _ = await acknowledge(peer: peer, delivered: Array(delivered[start..<min(start + 100, delivered.count)]), read: [])
             }
-            guard own.id == identity?.id, cacheEpoch == epoch, decryptionAllowed else { return }
+            guard !Task.isCancelled, own.id == identity?.id, cacheEpoch == epoch, decryptionAllowed else { return }
             connected = true
             encryptionReady = true
         } catch {
-            guard own.id == identity?.id, cacheEpoch == epoch, decryptionAllowed else { return }
+            guard !Task.isCancelled, own.id == identity?.id, cacheEpoch == epoch, decryptionAllowed else { return }
             connected = false
             errorMessage = error.localizedDescription
         }
@@ -959,7 +970,7 @@ final class SpyderChatStore: ObservableObject {
         do {
             struct Result: Decodable { let conversations: [SpyderConversationSummary] }
             let result: Result = try await perform("/v3/conversations")
-            guard own.id == identity?.id, cacheEpoch == epoch else { return }
+            guard !Task.isCancelled, own.id == identity?.id, cacheEpoch == epoch else { return }
             conversations = result.conversations
             for item in result.conversations {
                 contactPreferences[item.peer.id] = item.preferences
@@ -971,17 +982,20 @@ final class SpyderChatStore: ObservableObject {
                 let preview: String
                 do {
                     let keys = try await fetchPeerKeys(item.peer.id)
-                    guard own.id == identity?.id, cacheEpoch == epoch else { return }
+                    guard !Task.isCancelled, own.id == identity?.id, cacheEpoch == epoch else { return }
                     let text = try SpyderMessageCrypto.open(message, myID: own.id, peerKeys: keys, personaID: own.id)
                     let displayed = SpyderPaymentEnvelope.preview(text)
                     preview = (message.sender_id == own.id ? "Ты: " : "") + displayed
-                } catch { preview = "🔒 Зашифрованное сообщение" }
-                guard own.id == identity?.id, cacheEpoch == epoch else { return }
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    preview = "🔒 Зашифрованное сообщение"
+                }
+                guard !Task.isCancelled, own.id == identity?.id, cacheEpoch == epoch else { return }
                 conversationPreviews[item.peer.id] = preview
                 previewMessageIDs[item.peer.id] = message
             }
         } catch {
-            guard own.id == identity?.id, cacheEpoch == epoch else { return }
+            guard !Task.isCancelled, own.id == identity?.id, cacheEpoch == epoch else { return }
             serverStatus = "Не удалось обновить список переписок: " + error.localizedDescription
         }
     }

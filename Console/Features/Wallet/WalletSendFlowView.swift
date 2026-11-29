@@ -5,6 +5,7 @@ import UIKit
 /// ETH/USDC and generic manual-address sends remain read-only previews.
 struct WalletSendFlowView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var transfers: WalletUSDTTransferStore
     @Environment(\.scenePhase) private var scenePhase
@@ -35,7 +36,12 @@ struct WalletSendFlowView: View {
     let preselected: SpyderChain?
     let chatRecipient: SpyderChatRecipient?
 
-    init(preselected: SpyderChain? = nil) { self.preselected = preselected; self.chatRecipient = nil }
+    init(preselected: SpyderChain? = nil, preselectedAsset: WalletEVMAsset = .eth) {
+        self.preselected = preselected
+        self.chatRecipient = nil
+        _selected = State(initialValue: preselected ?? .ethereum)
+        _evmAsset = State(initialValue: preselected == .ethereum ? preselectedAsset : .eth)
+    }
     init(chatRecipient: SpyderChatRecipient) { self.preselected = .ethereum; self.chatRecipient = chatRecipient }
 
     private var recipientContextValid: Bool {
@@ -147,8 +153,7 @@ struct WalletSendFlowView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     Label(LocalizedStringKey(reviewing ? "Проверка реквизитов" : (chatRecipient == nil ? "Подготовить перевод" : "Перевод в чате")), systemImage: reviewing ? "checkmark.shield" : "arrow.up.right")
-                        .font(.system(size: 28, weight: .bold))
-                        .symbolEffect(.bounce, value: reviewing)
+                        .font(.title2.weight(.semibold))
                     Text(chatRecipient == nil ? "Здесь можно проверить адрес, сумму и комиссию. Отправка средств с произвольного адреса недоступна." : "Отправка USDT доступна только с подтверждёнными реквизитами собеседника.")
                         .font(.subheadline).foregroundStyle(WalletTheme.secondary)
                     Label(submitted != nil ? "Результат перевода" : (sendAttempted ? "Результат попытки" : (reviewing ? "Шаг 2 из 2 · Проверка" : "Шаг 1 из 2 · Реквизиты")),
@@ -185,7 +190,26 @@ struct WalletSendFlowView: View {
                                     .font(.caption).foregroundStyle(WalletTheme.secondary)
                             }
                             }
-                            Divider()
+                        }
+                    }
+                    VStack(spacing: 10) {
+                            Text("Сумма \(selected == .ethereum ? evmAsset.rawValue : selected.ticker)").font(.system(size: 14, weight: .semibold))
+                            TextField("0.00", text: $amount)
+                                .keyboardType(.decimalPad)
+                                .multilineTextAlignment(.center)
+                                .font(.largeTitle.weight(.semibold)).monospacedDigit()
+                                .onChange(of: amount) { _, _ in clearQuote() }
+                            Text("Баланс: " + ((selected == .ethereum && evmAsset != .eth
+                                ? assets.stablecoins[evmAsset.rawValue] : assets.balances[selected]).map {
+                                WalletPublicAssetsStore.formatted($0) + " " +
+                                (selected == .ethereum ? evmAsset.rawValue : selected.ticker)
+                            } ?? "нет данных"))
+                                .font(.footnote).foregroundStyle(WalletTheme.secondary)
+                                .privacySensitive()
+                    }
+                    .frame(maxWidth: .infinity).padding(.vertical, 8)
+                    WalletCard {
+                        VStack(alignment: .leading, spacing: 12) {
                             if let context = chatRecipient {
                                 Text("Получатель").font(.system(size: 14, weight: .semibold))
                                 Text(context.name).font(.headline)
@@ -205,19 +229,20 @@ struct WalletSendFlowView: View {
                                 .textContentType(.none)
                                 .font(.system(size: 14, design: .monospaced))
                                 .onChange(of: recipient) { _, _ in clearQuote() }
-                            HStack(spacing: 8) {
+                            let recipientActions = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
+                            recipientActions {
                                 Button {
                                     if let text = UIPasteboard.general.string { recipient = text }
                                 } label: { Label("Вставить", systemImage: "doc.on.clipboard")
                                     .frame(minHeight: 44).contentShape(Rectangle()) }
                                 .accessibilityHint("Вставить адрес получателя из буфера обмена")
-                                Spacer(minLength: 0)
+                                if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
                                 Button { showAddressBook = true } label: {
                                     Label("Получатели", systemImage: "person.crop.rectangle.stack")
                                         .frame(minHeight: 44).contentShape(Rectangle())
                                 }
                                 if recipientValid {
-                                    Spacer(minLength: 0)
+                                    if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
                                     Button { showSaveRecipient = true } label: {
                                         Label("Сохранить", systemImage: "bookmark")
                                             .frame(minHeight: 44).contentShape(Rectangle())
@@ -237,18 +262,6 @@ struct WalletSendFlowView: View {
                                 }
                             }
                             }
-                            Divider()
-                            Text("Сумма \(selected == .ethereum ? evmAsset.rawValue : selected.ticker)").font(.system(size: 14, weight: .semibold))
-                            TextField("0.00", text: $amount)
-                                .keyboardType(.decimalPad)
-                                .font(.system(size: 28, weight: .medium, design: .rounded))
-                                .onChange(of: amount) { _, _ in clearQuote() }
-                            Text("Баланс: " + ((selected == .ethereum && evmAsset != .eth
-                                ? assets.stablecoins[evmAsset.rawValue] : assets.balances[selected]).map {
-                                WalletPublicAssetsStore.formatted($0) + " " +
-                                (selected == .ethereum ? evmAsset.rawValue : selected.ticker)
-                            } ?? "нет данных"))
-                                .font(.footnote).foregroundStyle(WalletTheme.secondary)
                         }
                     }
                     }
@@ -347,7 +360,8 @@ struct WalletSendFlowView: View {
                         .font(.footnote).foregroundStyle(WalletTheme.secondary)
                 }
                 .foregroundStyle(WalletTheme.ink)
-                .padding(20)
+                .padding(WalletTheme.pageInset)
+                .frame(maxWidth: 700).frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom) {
@@ -404,6 +418,7 @@ struct WalletSendFlowView: View {
             Text("\(amount) USDT → \(chatRecipient?.name ?? "")\n\(normalizedRecipient)\nМаксимальная комиссия: \(evmQuote?.maxFeeETH ?? "") ETH")
         }
         .sheet(isPresented: $showAddressBook) {
+            NavigationStack {
             WalletAddressBookView(onSelect: { entry in
                 selected = entry.chain
                 clearQuote()
@@ -411,6 +426,7 @@ struct WalletSendFlowView: View {
                 recipient = entry.address
                 amount = ""
             })
+            }
         }
         .sheet(isPresented: $showSaveRecipient) {
             WalletAddressBookAddView(chain: selected, address: normalizedRecipient)

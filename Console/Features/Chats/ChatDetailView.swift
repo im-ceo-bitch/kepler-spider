@@ -79,10 +79,8 @@ struct ChatDetailView: View {
             }
             composer
         }
-        .background(Color.white.ignoresSafeArea())
+        .background(WalletTheme.canvas.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(Color.white, for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Button(action: onOpenContact) {
@@ -101,8 +99,8 @@ struct ChatDetailView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { openPayment() } label: {
                     Image(systemName: "arrow.up.right").font(.subheadline.weight(.semibold))
-                        .foregroundStyle(WalletTheme.canvas).frame(width: 32, height: 32)
-                        .background(WalletTheme.ink, in: Circle()).frame(width: 44, height: 44)
+                        .foregroundStyle(WalletTheme.accentText)
+                        .frame(minWidth: 44, minHeight: 44)
                 }
                     .accessibilityLabel("Начать перевод")
                     .accessibilityIdentifier("spyder.chat.transfer")
@@ -168,11 +166,11 @@ struct ChatDetailView: View {
             Button(action: send) {
                 Group { if sending { ProgressView().tint(.white) } else { Image(systemName: "arrow.up").font(.headline) } }
                     .foregroundStyle(.white).frame(width: 44, height: 44)
-                    .background(canSend ? WalletTheme.ink : Color.gray, in: Circle())
+                    .background(canSend ? WalletTheme.accent : Color.gray, in: Circle())
             }.disabled(!canSend).accessibilityLabel("Отправить сообщение")
         }
-        .foregroundStyle(.black).padding(.horizontal, 12).padding(.vertical, 8)
-        .background(Color.white).overlay(alignment: .top) { Color.black.opacity(0.06).frame(height: 0.5) }
+        .foregroundStyle(WalletTheme.ink).padding(.horizontal, 12).padding(.vertical, 8)
+        .background(WalletTheme.canvas).overlay(alignment: .top) { WalletTheme.divider.frame(height: 0.5) }
     }
 
     private func messageRow(_ message: SpyderServerMessage) -> some View {
@@ -219,7 +217,7 @@ struct ChatDetailView: View {
             }
             .padding(.horizontal, 13).padding(.vertical, 9)
             .foregroundStyle(darkBubble ? Color.white : WalletTheme.ink)
-            .background(darkBubble ? WalletTheme.ink : WalletTheme.surface, in: bubbleShape)
+            .background(darkBubble ? WalletTheme.accent : WalletTheme.surface, in: bubbleShape)
             .overlay(bubbleShape.stroke(payment != nil || transfer != nil ? WalletTheme.divider : Color.clear, lineWidth: 1))
             .contextMenu {
                 Button { UIPasteboard.general.string = SpyderPaymentEnvelope.preview(message.text) } label: {

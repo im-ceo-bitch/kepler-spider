@@ -97,5 +97,6 @@ enum SpyderIDCodec {
 
 
 func sidText(_ ru: String, _ en: String) -> String {
-    Locale.current.language.languageCode?.identifier == "ru" ? ru : en
+    let language = UserDefaults.standard.string(forKey: "spyder.wallet.language") ?? Locale.current.language.languageCode?.identifier ?? "ru"
+    return language == "ru" ? ru : en
 }

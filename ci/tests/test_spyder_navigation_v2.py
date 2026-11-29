@@ -10,7 +10,7 @@ class NavigationV2Tests(unittest.TestCase):
         root = read('Console/WalletRootView.swift')
         for part in ('@State private var walletPath:', '@State private var networkPath:',
                      'NavigationStack(path: $walletPath)', 'NavigationStack(path: $networkPath)',
-                     'private var atRoot:', 'if atRoot { bottomBar }'):
+                     'TabView(selection: $selectedTab)', '.toolbar(.hidden, for: .tabBar)'):
             self.assertIn(part, root)
         self.assertNotIn('path = NavigationPath()', root)
         self.assertNotIn('showControlCenter = true', root)
@@ -20,14 +20,15 @@ class NavigationV2Tests(unittest.TestCase):
         home = read('Console/Features/Chats/ChatsHomeView.swift')
         detail = read('Console/Features/Chats/ChatDetailView.swift')
         hub = read('Console/Features/Settings/SpyderIdentityHubView.swift')
-        self.assertIn('networkPath.append(.identity)', root)
+        self.assertIn('SpyderIdentityHubView(onOpenVault: { selectedTab = .vault })', root)
+        self.assertIn('selectedTab = .identity', root)
         session = read('Console/Features/Chats/SpyderConversationSession.swift')
         self.assertIn('SpyderConversationSession(contact: contact', root)
         self.assertIn('.navigationDestination(isPresented: $showingContact)', session)
         self.assertIn('.environmentObject(session)', session)
         self.assertNotIn('.sheet(isPresented: $showingContact)', session)
         self.assertIn('Button(action: onOpenContact)', detail)
-        self.assertIn('Button(action: onProfile)', home)
+        self.assertIn('label: "Spyder Touch", action: onTouch', home)
         self.assertIn('NavigationLink { SpyderProfileEditView() }', hub)
         self.assertNotIn('.sheet(isPresented: $showingPrivacy)', home)
         self.assertNotIn('WalletSettingsView()', hub)

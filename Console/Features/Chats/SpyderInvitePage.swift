@@ -240,10 +240,13 @@ struct SpyderInvitePage: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
             .fullScreenCover(isPresented: $showingTouch) {
-                WalletTouchView { contact in
+                WalletTouchView(onConnect: { contact in
                     showingTouch = false
                     onOpen(contact)
-                }.environmentObject(chat)
+                }, onAlternative: {
+                    showingTouch = false
+                    showCodeEntry = true
+                }).environmentObject(chat)
             }
             .task {
                 if let code = chat.pendingInviteCode {

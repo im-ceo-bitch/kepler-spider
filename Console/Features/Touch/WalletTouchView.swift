@@ -9,6 +9,12 @@ struct WalletTouchView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var touch = SpyderTouchService()
     let onConnect: (WalletContact) -> Void
+    let onAlternative: (() -> Void)?
+
+    init(onConnect: @escaping (WalletContact) -> Void, onAlternative: (() -> Void)? = nil) {
+        self.onConnect = onConnect
+        self.onAlternative = onAlternative
+    }
     @State private var owner: String?
     @State private var server = ""
     @State private var ownCode = ""
@@ -23,6 +29,7 @@ struct WalletTouchView: View {
     @State private var attempt = UUID()
 
     private var needsLocalNetworkPermission: Bool {
+        if touch.networkWaiting { return true }
         guard let error = touch.error?.lowercased() else { return false }
         return error.contains("локальн") || error.contains("разрешен") || error.contains("разреши")
     }
@@ -50,7 +57,8 @@ struct WalletTouchView: View {
 
                         SpyderTouchConnectionVisual(stage: visualStage,
                             ownAvatar: chat.myAvatar, ownSeed: owner ?? "",
-                            peerAvatar: peerAvatar, peerSeed: connected?.id)
+                            peerAvatar: peerAvatar, peerSeed: connected?.id,
+                            activeDiscovery: (touch.phase == .searching || touch.phase == .ranging) && !touch.networkWaiting && scenePhase == .active)
 
                         if (touch.phase == .request || touch.phase == .waiting) && !promptReady {
                             ProgressView("Проверяем устройство рядом…")
@@ -80,6 +88,23 @@ struct WalletTouchView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 18))
                         }
+                        if connected == nil && !connecting && (touch.phase == .searching || touch.phase == .ranging) {
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small)
+                                if touch.networkWaiting {
+                                    Text("Ожидаем доступ к локальной сети…")
+                                } else if touch.nearestDistance != nil {
+                                    Text("Измеряем расстояние до устройства…")
+                                } else if touch.discoveredCount > 0 || touch.phase == .ranging {
+                                    Text("Устройство найдено. Проверяем соединение…")
+                                } else {
+                                    Text("Ищем устройства поблизости…")
+                                }
+                            }.font(.subheadline).foregroundStyle(WalletTheme.secondary)
+                            if let lastError = touch.lastPeerError {
+                                Text(LocalizedStringKey(lastError)).font(.footnote).foregroundStyle(WalletTheme.secondary)
+                            }
+                        }
                         if touch.ambiguous {
                             Label("Рядом несколько iPhone. Поднесите только тот, с которым хотите подключиться.", systemImage: "person.2")
                                 .font(.callout)
@@ -97,8 +122,11 @@ struct WalletTouchView: View {
                             Button("Повторить поиск") { start() }
                                 .buttonStyle(SpyderActionButtonStyle(.primary))
                         }
-                        if unavailableOnDevice || touch.phase == .failed {
-                            Button("Подключиться другим способом") { cancel(); dismiss() }
+                        if connected == nil && !connecting && touch.phase != .waiting {
+                            Button("Подключиться другим способом") {
+                                cancel()
+                                if let onAlternative { onAlternative() } else { dismiss() }
+                            }
                                 .buttonStyle(SpyderActionButtonStyle(.secondary))
                                 .accessibilityHint("Вернуться к поиску по имени, QR-коду и приглашениям")
                         }
@@ -108,14 +136,13 @@ struct WalletTouchView: View {
                     .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .top)
                 }
             }
-            .background(Color.white.ignoresSafeArea()).foregroundStyle(WalletTheme.ink)
+            .background(WalletTheme.canvas.ignoresSafeArea()).foregroundStyle(WalletTheme.ink)
             .tint(WalletTheme.ink)
             .navigationTitle("Spyder Touch").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) {
                 Button("Закрыть") { cancel(); dismiss() }
             } }
         }
-        .overlay { SpyderTouchEdgeWave(encounter: visualStage != .searching) }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.32), value: promptReady)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: visualStage)
         .task { visible = true; start() }
@@ -123,7 +150,7 @@ struct WalletTouchView: View {
             promptReady = false
             guard visualStage == .encounter else { return }
             if !reduceMotion {
-                do { try await Task.sleep(nanoseconds: 750_000_000) } catch { return }
+                do { try await Task.sleep(nanoseconds: 180_000_000) } catch { return }
             }
             guard !Task.isCancelled, visible, visualStage == .encounter else { return }
             promptReady = true
@@ -151,7 +178,9 @@ struct WalletTouchView: View {
         if touch.phase == .waiting { return "Соединяем iPhone" }
         if touch.phase == .request { return "iPhone рядом" }
         if touch.phase == .failed || notice != nil { return "Поиск остановлен" }
-        return "Поднесите iPhone"
+        if touch.networkWaiting { return "Ожидание доступа" }
+        if touch.phase == .ranging { return "Поднесите iPhone" }
+        return "Устройства поблизости"
     }
     private var subtitle: LocalizedStringKey {
         if let connected { return "\(connected.name) теперь в ваших чатах" }
@@ -159,7 +188,9 @@ struct WalletTouchView: View {
         if touch.phase == .waiting { return "Подтвердите подключение на втором экране" }
         if touch.phase == .request { return "Сверьте код и подключитесь друг к другу" }
         if touch.phase == .failed || notice != nil { return "Проверьте подключение и попробуйте снова." }
-        return "Расположите телефоны верхними краями друг к другу и задержите рядом."
+        if touch.networkWaiting { return "Разрешите локальную сеть и дождитесь начала поиска." }
+        if touch.phase == .ranging { return "Расположите телефоны верхними краями друг к другу и задержите рядом." }
+        return "Откройте Spyder Touch на другом iPhone."
     }
     private var connectionRequest: some View {
         VStack(spacing: 12) {
@@ -196,6 +227,7 @@ struct WalletTouchView: View {
     }
     private func start() {
         cancel(); connected = nil; peerAvatar = nil; opened = false; notice = nil
+        guard scenePhase == .active else { notice = "Вернитесь в приложение и повторите поиск."; return }
         guard chat.hasIdentity, chat.activePersonaID != nil,
               let normalized = SpyderChatEndpoint.normalized(chat.serverAddress) else {
             notice = "Сначала создай личность и подключись к серверу Spyder."; return
