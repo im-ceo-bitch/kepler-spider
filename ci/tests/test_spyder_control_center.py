@@ -38,7 +38,7 @@ class ControlCenterTests(unittest.TestCase):
         assert 'WalletICloudRecovery.exists()' in v
         assert 'Это не проверяет' in v
         assert 'access.lock()' in v
-        assert 'WalletSettingsView()' in v
+        assert 'WalletSettingsView(centerSecurityOnly: true)' in v
     def test_project_auto_discovers_new_source_and_localization(self):
         assert 'path: Console' in src('project.yml')
         for locale in ('ru','en'):

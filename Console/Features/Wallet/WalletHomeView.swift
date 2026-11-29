@@ -51,7 +51,6 @@ struct WalletHomeView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     portfolioCard
                     quickActions
-                    if let onCards { cardsEntry(onCards) }
                     Picker("Каталог", selection: $selectedSection) {
                         Text("Активы").tag(WalletHomeSection.assets.rawValue)
                         Text("Криптовалюты").tag(WalletHomeSection.cryptocurrencies.rawValue)
@@ -183,74 +182,51 @@ struct WalletHomeView: View {
     }
 
     private var portfolioCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Image("SpyderBrandText").resizable().renderingMode(.template).scaledToFit()
-                    .foregroundStyle(.white).frame(width: 86, height: 28).accessibilityLabel("Spyder")
-                Spacer()
-                Button { onAction(.accounts) } label: {
-                    Image(systemName: "chevron.down").frame(width: 44, height: 44)
-                }.buttonStyle(.plain).accessibilityLabel("Выбрать кошелёк")
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                portfolioCardContent.padding(16)
+            } else {
+                portfolioCardContent.padding(14)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .aspectRatio(WalletTheme.financialCardAspect, contentMode: .fit)
             }
-            HStack {
-                Text("Общий баланс · USD").font(.subheadline).foregroundStyle(.white.opacity(0.75))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(red: 0.07, green: 0.07, blue: 0.08), in: RoundedRectangle(cornerRadius: WalletTheme.financialCardRadius, style: .continuous))
+        .foregroundStyle(.white)
+    }
+
+    private var portfolioCardContent: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Image("SpyderBrandText").resizable().renderingMode(.template).scaledToFit()
+                    .frame(width: 80, height: 25).accessibilityLabel("Spyder")
                 Spacer()
                 Button { privacyHidden.toggle() } label: {
                     Image(systemName: privacyHidden ? "eye.slash" : "eye").frame(width: 44, height: 44)
                 }.buttonStyle(.plain).accessibilityLabel(privacyHidden ? "Показать баланс" : "Скрыть баланс")
+                Button { onAction(.accounts) } label: {
+                    Image(systemName: "chevron.down").frame(width: 44, height: 44)
+                }.buttonStyle(.plain).accessibilityLabel("Выбрать кошелёк")
             }
+            Spacer(minLength: 0)
+            Text("Общий баланс · USD").font(.caption).foregroundStyle(.white.opacity(0.78))
             Text(privacyHidden ? "••••••" : (publicAssets.totalUSD.map { "$" + WalletPublicAssetsStore.formatted($0, fractionDigits: 2) } ?? "—"))
-                .font(.system(size: balanceSize, weight: .semibold)).monospacedDigit()
-                .minimumScaleFactor(0.5).lineLimit(1).privacySensitive()
-            Text(publicAssets.totalUSD == nil ? "Ожидаем данные из сетей" : publicAssets.isPartialEstimate ? "Неполная оценка портфеля" : "Оценка по текущим котировкам")
-                .font(.caption).foregroundStyle(.white.opacity(0.75))
-            if publicAssets.loading { ProgressView().tint(.white) }
-            Divider().overlay(.white.opacity(0.18))
-            HStack(alignment: .center) {
-                Text(access.activeAccountName).font(.subheadline.weight(.medium)).lineLimit(2)
-                Spacer()
-                if let address = chains.address(for: .ethereum) {
-                    Text(privacyHidden ? "••••" : "ETH · ••" + String(address.suffix(4))).font(.caption.monospaced()).privacySensitive()
-                } else { Text("Адрес не загружен").font(.caption) }
-                Button { Task { await market.refreshQuotes(force: true); await refreshWallet() } } label: {
-                    Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
-                }.buttonStyle(.plain).disabled(publicAssets.loading).accessibilityLabel("Обновить балансы")
+                .font(.system(size: dynamicTypeSize.isAccessibilitySize ? balanceSize : min(balanceSize, 36), weight: .semibold)).monospacedDigit()
+                .minimumScaleFactor(0.45).lineLimit(1).privacySensitive()
+            HStack(spacing: 5) {
+                if publicAssets.loading { ProgressView().tint(.white).controlSize(.mini) }
+                Text(publicAssets.totalUSD == nil ? "Ожидаем данные из сетей" : publicAssets.isPartialEstimate ? "Неполная оценка портфеля" : "Оценка по текущим котировкам")
+                    .font(.caption2).foregroundStyle(.white.opacity(0.78)).lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
             }
-        }.foregroundStyle(.white).padding(20).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(red: 0.07, green: 0.07, blue: 0.08), in: RoundedRectangle(cornerRadius: WalletTheme.financialCardRadius, style: .continuous))
-    }
-
-    private func cardsEntry(_ action: @escaping () -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+            Spacer(minLength: 0)
             HStack {
-                Text("Мои карты").font(.title3.weight(.semibold))
-                Spacer()
-                Button(action: action) { Image(systemName: "plus").frame(width: 44, height: 44) }
-                    .buttonStyle(.plain).accessibilityLabel("Управление тестовыми картами")
+                Text(access.activeAccountName).font(.caption.weight(.medium)).lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                Spacer(minLength: 4)
+                if let address = chains.address(for: .ethereum) {
+                    Text(privacyHidden ? "••••" : "ETH · ••" + String(address.suffix(4))).font(.caption2.monospaced()).privacySensitive()
+                } else { Text("Адрес не загружен").font(.caption2) }
             }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack { Text("spyder.").font(.headline); Spacer(); Image(systemName: "creditcard") }
-                        Text("Virtual Card").font(.title2.bold())
-                        Spacer(minLength: 8)
-                        Text("Выпуск пока недоступен").font(.caption)
-                    }.padding(18).frame(width: 226, height: 148, alignment: .leading)
-                        .foregroundStyle(.white)
-                        .background(WalletTheme.accent, in: RoundedRectangle(cornerRadius: WalletTheme.financialCardRadius, style: .continuous))
-                        .accessibilityElement(children: .combine)
-                    Button(action: action) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack { Image(systemName: "creditcard"); Spacer(); Image(systemName: "arrow.up.right") }
-                            Text("Spider Card").font(.headline)
-                            Spacer(minLength: 6)
-                            Text("Управление тестовыми картами").font(.caption)
-                        }.padding(18).frame(width: 184, height: 148, alignment: .leading)
-                            .foregroundStyle(WalletTheme.ink)
-                            .modifier(SpyderCardSurface(radius: WalletTheme.financialCardRadius))
-                    }.buttonStyle(.plain)
-                }
-            }.scrollBounceBehavior(.basedOnSize)
         }
     }
 
@@ -677,6 +653,8 @@ struct WalletActivityView: View {
     @EnvironmentObject private var spider: SpiderDevnetStore
     @State private var chainFilter = "all"
     @State private var statusFilter = "all"
+    @State private var selectedActivity: WalletChainActivity?
+    @Environment(\.scenePhase) private var activityScenePhase
     let onBack: () -> Void
 
     private var selectedChains: [SpyderChain] {
@@ -742,7 +720,7 @@ struct WalletActivityView: View {
                                     .font(.footnote).foregroundStyle(WalletTheme.secondary)
                             }
                             ForEach(entries) { item in
-                                Link(destination: item.explorerURL) {
+                                Button { selectedActivity = item } label: {
                                     HStack(spacing: 12) {
                                         Image(systemName: item.state == .confirmed ? "checkmark.circle" : item.state == .pending ? "clock" : "exclamationmark.circle")
                                         VStack(alignment: .leading, spacing: 3) {
@@ -753,9 +731,9 @@ struct WalletActivityView: View {
                                         Spacer()
                                         Text(privacyHidden ? "••••" : (item.amount.map { WalletPublicAssetsStore.formatted($0, fractionDigits: 6) + " " + item.symbol } ?? "—"))
                                             .font(.caption.monospacedDigit())
-                                        Image(systemName: "arrow.up.right.square").font(.caption)
-                                    }
-                                }
+                                        Image(systemName: "chevron.right").font(.caption)
+                                    }.frame(minHeight: 50).contentShape(Rectangle())
+                                }.buttonStyle(.plain)
                                 Divider()
                             }
                         }
@@ -785,6 +763,40 @@ struct WalletActivityView: View {
             .frame(maxWidth: 700)
             .frame(maxWidth: .infinity)
         }
+        .sheet(item: $selectedActivity) { item in
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        VStack(spacing: 12) {
+                            Image(systemName: item.state == .confirmed ? "checkmark.circle" : item.state == .pending ? "clock" : "exclamationmark.circle")
+                                .font(.system(size: 52, weight: .light)).foregroundStyle(item.state == .confirmed ? Color.green : WalletTheme.ink)
+                            Text(privacyHidden ? "••••" : (item.amount.map { WalletPublicAssetsStore.formatted($0, fractionDigits: 6) + " " + item.symbol } ?? "—"))
+                                .font(.largeTitle.weight(.semibold)).monospacedDigit().privacySensitive()
+                            Text(item.state == .confirmed ? "Подтверждено" : item.state == .pending ? "Ожидание" : "Ошибка").font(.headline)
+                        }.frame(maxWidth: .infinity).padding(.vertical, 20)
+                        WalletCard {
+                            VStack(alignment: .leading, spacing: 14) {
+                                LabeledContent("Сеть", value: item.chain.name)
+                                Divider()
+                                LabeledContent("Тип", value: item.direction)
+                                Divider()
+                                LabeledContent("Дата", value: item.timestamp?.formatted(date: .abbreviated, time: .shortened) ?? "Неизвестна")
+                                Divider()
+                                Text("Хеш операции").font(.caption).foregroundStyle(WalletTheme.secondary)
+                                Text(item.hash).font(.footnote.monospaced()).textSelection(.enabled).privacySensitive()
+                            }
+                        }
+                        Link(destination: item.explorerURL) { Label("Открыть в обозревателе сети", systemImage: "arrow.up.right.square") }
+                            .buttonStyle(SpyderActionButtonStyle(.secondary))
+                        Text("Статус получен из публичного источника истории; данные могут быть неполными или устаревшими.").font(.footnote).foregroundStyle(WalletTheme.secondary)
+                    }.padding(WalletTheme.pageInset).frame(maxWidth: 620).frame(maxWidth: .infinity)
+                }.background(WalletTheme.canvas).foregroundStyle(WalletTheme.ink)
+                    .navigationTitle("Транзакция").navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { selectedActivity = nil } } }
+            }.privacySensitive().modifier(SIDPrivacyShield())
+        }
+        .onChange(of: chains.addresses) { _, _ in selectedActivity = nil }
+        .onChange(of: activityScenePhase) { _, phase in if phase == .background { selectedActivity = nil } }
         .navigationBarBackButtonHidden(true)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {

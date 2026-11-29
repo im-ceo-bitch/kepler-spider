@@ -37,7 +37,7 @@ struct WalletSecurityCenterView: View {
                 }
                 if showsRecoveryLink {
                 NavigationLink {
-                    WalletSettingsView()
+                    WalletSettingsView(centerSecurityOnly: true)
                 } label: {
                     HStack(spacing: 12) {
                         Image(systemName: "key.horizontal")

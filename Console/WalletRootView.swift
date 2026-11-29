@@ -163,9 +163,10 @@ struct WalletRootView: View {
                     }, isActive: selectedTab == .wallet && walletPath.isEmpty)
                 }
             }
-            .navigationTitle("Кошелёк")
-            .navigationBarTitleDisplayMode(.large)
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) { SpyderRootTitle("Кошелёк") }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { selectedTab = .identity } label: { Image(systemName: "person.crop.circle") }
                         .accessibilityLabel("Spyder ID")

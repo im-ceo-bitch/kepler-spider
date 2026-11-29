@@ -105,8 +105,68 @@ struct SpyderPayHomeView: View {
             }
         }
     }
+    private var virtualCards: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Виртуальные карты").font(.title3.bold())
+            Text("Концепты · выпуск недоступен").font(.footnote).foregroundStyle(WalletTheme.secondary)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    virtualCard("Visa", asset: "SpyderPayVisa", color: WalletTheme.accent)
+                    virtualCard("Mastercard", asset: "SpyderPayMastercard", color: Color(white: 0.10))
+                    virtualCard("HUMO", asset: "SpyderPayHumo", color: Color(white: 0.90), light: true)
+                }.scrollTargetLayout()
+            }.scrollTargetBehavior(.viewAligned)
+        }
+    }
+    private func virtualCard(_ name: String, asset: String, color: Color, light: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Image("SpyderBrandText").resizable().renderingMode(.template).scaledToFit().frame(width: 87, height: 25)
+                Spacer()
+                Image(systemName: "wave.3.right").font(.title3)
+            }
+            Text("VIRTUAL DEBIT · CONCEPT").font(.caption2).tracking(1)
+            Spacer(minLength: 0)
+            Text("••••  ••••  ••••  ••••").font(.headline.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.65)
+            Spacer(minLength: 0)
+            HStack {
+                Text("Не выпущена").font(.caption)
+                Spacer()
+                Image(asset).resizable().scaledToFit().frame(width: name == "HUMO" ? 53 : 66, height: 28)
+            }
+        }.padding(18).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .modifier(SpyderFinancialAspect())
+            .foregroundStyle(light ? Color.black : Color.white)
+            .background(color, in: RoundedRectangle(cornerRadius: WalletTheme.financialCardRadius))
+            .containerRelativeFrame(.horizontal) { length, _ in length * 0.90 }
+            .accessibilityElement(children: .combine).accessibilityLabel(name + " · концепт, карта не выпущена")
+    }
+    private var disconnectedPreview: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack { Image("SpyderBrandText").resizable().renderingMode(.template).scaledToFit().frame(width: 85, height: 26); Text("Pay").font(.title2.bold()); Spacer() }
+            Spacer(minLength: 0)
+            Text("Баланс · UZS").font(.caption).foregroundStyle(.white.opacity(0.75))
+            Text("— UZS").font(.largeTitle.weight(.semibold))
+            Spacer(minLength: 0)
+            Text("Платёжный счёт не подключён").font(.footnote)
+        }.padding(18).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .modifier(SpyderFinancialAspect())
+            .foregroundStyle(.white).background(Color(white: 0.08), in: RoundedRectangle(cornerRadius: WalletTheme.financialCardRadius))
+    }
     private var unconfigured:some View {
         VStack(alignment:.leading,spacing:16) {
+            disconnectedPreview
+            HStack(spacing: 8) {
+                ForEach([("plus", "Пополнить"), ("arrow.up.right", "Перевести"), ("qrcode", "Оплатить"), ("clock", "История")], id: \.0) { item in
+                    VStack(spacing: 8) {
+                        Image(systemName: item.0).font(.title3).frame(width: 44, height: 44).background(WalletTheme.surface, in: Circle())
+                        Text(LocalizedStringKey(item.1)).font(.caption2).multilineTextAlignment(.center)
+                    }.frame(maxWidth: .infinity).accessibilityLabel(item.1 + " · недоступно")
+                }
+            }.foregroundStyle(WalletTheme.secondary)
+            virtualCards
+            Text("Последние операции").font(.title3.bold())
+            WalletCard { Label("История доступна после подключения счёта", systemImage: "clock").font(.subheadline).foregroundStyle(WalletTheme.secondary) }
             Image(systemName:"lock.shield").font(.system(size:33,weight:.medium)).foregroundStyle(WalletTheme.ink)
             Text("Платёжный контур не подключён").font(.title2.bold())
             Text("В этой сборке не настроены защищённый адрес API и провайдер идентификации SpyderPay. Балансы и операции не имитируются. Криптокошелёк продолжает работать независимо.").font(.body).foregroundStyle(WalletTheme.secondary)
@@ -124,6 +184,8 @@ struct SpyderPayHomeView: View {
     }
     private var login:some View {
         VStack(alignment:.leading,spacing:16) {
+            disconnectedPreview
+            virtualCards
             Text("Войти в платёжный счёт").font(.title2.bold())
             Text("Используется отдельная идентификация SpyderPay. Seed-фраза и приватные ключи не нужны. Все денежные операции в этой версии тестовые.").foregroundStyle(WalletTheme.secondary)
             if let notice=model.notice {noticeView(notice)}
@@ -150,18 +212,24 @@ struct SpyderPayHomeView: View {
         VStack(alignment:.leading,spacing:20) {
             if let a=model.selected {
                 VStack(alignment:.leading,spacing:14) {
-                    HStack {Text("Тестовый баланс").font(.subheadline).foregroundStyle(WalletTheme.secondary);Spacer();Button{privacyHidden.toggle()}label:{Image(systemName:privacyHidden ? "eye.slash":"eye").frame(width:44,height:44)}.accessibilityLabel(privacyHidden ? "Показать баланс":"Скрыть баланс")}
+                    HStack { Image("SpyderBrandText").resizable().renderingMode(.template).scaledToFit().frame(width: 85, height: 24); Text("Pay").font(.title2.bold()); Spacer(); Button{privacyHidden.toggle()}label:{Image(systemName:privacyHidden ? "eye.slash":"eye").frame(width:44,height:44)}.accessibilityLabel(privacyHidden ? "Показать баланс":"Скрыть баланс") }
+                    Spacer(minLength: 0)
+                    Text("Тестовый баланс · UZS").font(.caption).foregroundStyle(.white.opacity(0.78))
                     Text(money(a.balance)).font(.system(size:balanceSize,weight:.semibold)).monospacedDigit().minimumScaleFactor(0.55).lineLimit(1)
-                    Text(LocalizedStringKey(status(a.status))).font(.footnote).foregroundStyle(WalletTheme.secondary)
-                    if !model.accountsFresh {Text("Баланс не обновлён. Новые операции недоступны.").font(.footnote).foregroundStyle(.red)}
-                    accountPicker
-                }.padding(18).background(WalletTheme.surface,in:RoundedRectangle(cornerRadius:corner))
+                    Spacer(minLength: 0)
+                    Text(LocalizedStringKey(status(a.status))).font(.footnote).foregroundStyle(.white.opacity(0.78))
+                }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .modifier(SpyderFinancialAspect())
+                    .foregroundStyle(.white).background(Color(white: 0.08), in: RoundedRectangle(cornerRadius: WalletTheme.financialCardRadius))
+                if !model.accountsFresh {Text("Баланс не обновлён. Новые операции недоступны.").font(.footnote).foregroundStyle(.red)}
+                accountPicker
                 LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:10) {
                     action("Оплатить QR",symbol:"qrcode.viewfinder",page:.payment)
                     action("Перевести",symbol:"arrow.left.arrow.right",page:.transfer)
                     action("История",symbol:"clock",page:.history)
                     action("Spider Card",symbol:"creditcard",page:.card)
                 }
+                virtualCards
                 VStack(alignment:.leading,spacing:8) {
                     Text("Получить тестовый перевод").font(.headline)
                     Text(a.id).font(.footnote.monospaced()).textSelection(.enabled)
@@ -180,8 +248,8 @@ struct SpyderPayHomeView: View {
                 Text("Сумовый счёт ещё не создан").font(.title2.bold())
                 Text("В тестовой среде счета открывает уполномоченный оператор. Приложение не создаёт деньги и не подставляет тестовый баланс.").foregroundStyle(WalletTheme.secondary)
                 action("Spider Card",symbol:"creditcard",page:.card)
+                virtualCards
             }
-            Button {model.refresh()}label:{Label("Обновить данные",systemImage:"arrow.clockwise").frame(maxWidth:.infinity)}.buttonStyle(SpyderActionButtonStyle(.secondary)).disabled(model.busy)
             Text("Пополнение и внешние банковские переводы и коммерческий приём платежей недоступны до подключения разрешённой инфраструктуры. Криптоактивы не конвертируются в UZS автоматически.").font(.footnote).foregroundStyle(WalletTheme.secondary)
         }
     }

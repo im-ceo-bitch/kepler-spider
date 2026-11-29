@@ -77,7 +77,7 @@ struct SpyderIDVisualPreview: View {
                     vault.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Поиск в хранилище")
                 } else { locked }
             }
-                 .navigationTitle("Private Vault").navigationBarTitleDisplayMode(.large)
+                 .navigationTitle(tabRoot ? "" : "Private Vault").navigationBarTitleDisplayMode(.inline)
                 .navigationDestination(for: SIDVaultRoute.self) { route in
                     switch route {
                     case .catalog(let kind): SIDCatalogPage(category: kind).environmentObject(store)
@@ -88,6 +88,7 @@ struct SpyderIDVisualPreview: View {
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         if !tabRoot { Button(sidText("Закрыть", "Close")) { store.lock(); dismiss() } }
+                        else { SpyderRootTitle("Vault") }
                     }
                     if store.unlocked {
                         ToolbarItem(placement: .topBarTrailing) {

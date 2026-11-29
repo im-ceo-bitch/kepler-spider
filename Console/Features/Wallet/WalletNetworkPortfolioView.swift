@@ -94,10 +94,27 @@ struct WalletNetworkPortfolioView: View {
                 Section {
                     Text("Preview only. LI.FI receives your public address and requested amount. No transaction is signed or sent.")
                         .font(.footnote).foregroundStyle(.secondary)
-                    Picker("From", selection: $source) { ForEach(WalletNetworkAsset.quoteAssets) { item in Text(item.ticker + " · " + item.network.name).tag(item) } }
-                    Picker("To", selection: $destination) { ForEach(WalletNetworkAsset.quoteAssets) { item in Text(item.ticker + " · " + item.network.name).tag(item) } }
-                    TextField("Amount (decimal point)", text: $amount).keyboardType(.decimalPad).privacySensitive()
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("From").font(.caption.weight(.semibold)).foregroundStyle(WalletTheme.secondary)
+                        Picker("From", selection: $source) { ForEach(WalletNetworkAsset.quoteAssets) { item in Text(item.ticker + " · " + item.network.name).tag(item) } }
+                            .pickerStyle(.menu).tint(WalletTheme.ink)
+                        TextField("Amount (decimal point)", text: $amount).font(.largeTitle.weight(.semibold)).monospacedDigit().keyboardType(.decimalPad).privacySensitive()
+                        Text(source.network.name).font(.footnote).foregroundStyle(WalletTheme.secondary)
+                    }.padding(16).modifier(SpyderCardSurface())
+                    Button {
+                        invalidateQuote()
+                        let old = source; source = destination; destination = old
+                    } label: {
+                        Label("Switch direction", systemImage: "arrow.up.arrow.down").frame(maxWidth: .infinity)
+                    }.buttonStyle(SpyderActionButtonStyle(.secondary)).disabled(quoting)
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("To").font(.caption.weight(.semibold)).foregroundStyle(WalletTheme.secondary)
+                        Picker("To", selection: $destination) { ForEach(WalletNetworkAsset.quoteAssets) { item in Text(item.ticker + " · " + item.network.name).tag(item) } }
+                            .pickerStyle(.menu).tint(WalletTheme.ink)
+                        Text(destination.network.name).font(.footnote).foregroundStyle(WalletTheme.secondary)
+                    }.padding(16).modifier(SpyderCardSurface())
                     Button(LocalizedStringKey(source.network == destination.network ? "Get swap quote" : "Get bridge quote")) { Task { await fetchQuote() } }
+                        .buttonStyle(SpyderActionButtonStyle())
                         .disabled(quoting || source == destination || amount.isEmpty)
                     if quoting { ProgressView() }
                     if quoteError { Text("Quote unavailable or invalid. Check the amount and try again.").foregroundStyle(.secondary) }

@@ -13,8 +13,8 @@ RECEIVE = (ROOT / 'Console/Features/Wallet/WalletTransferView.swift').read_text(
 class WalletPortfolioUIRegressions(unittest.TestCase):
     def test_header_stays_outside_scrolling_content(self):
         body = HOME.split('var body: some View {', 1)[1].split('private func refreshWallet()', 1)[0]
-        self.assertIn('.navigationTitle("Кошелёк")', ROOT_VIEW)
-        self.assertIn('.navigationBarTitleDisplayMode(.large)', ROOT_VIEW)
+        self.assertIn('SpyderRootTitle("Кошелёк")', ROOT_VIEW)
+        self.assertIn('.navigationBarTitleDisplayMode(.inline)', ROOT_VIEW)
         self.assertIn('Picker("Финансовый режим"', ROOT_VIEW)
         self.assertIn('ScrollView(showsIndicators: false)', body)
         self.assertIn('.background(WalletTheme.canvas.ignoresSafeArea())', body)

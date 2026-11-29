@@ -152,6 +152,10 @@ struct WalletSendFlowView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    HStack(spacing: 5) {
+                        Capsule().fill(WalletTheme.accent).frame(height: 3)
+                        Capsule().fill(reviewing ? WalletTheme.accent : WalletTheme.divider).frame(height: 3)
+                    }.accessibilityHidden(true)
                     Label(LocalizedStringKey(reviewing ? "Проверка реквизитов" : (chatRecipient == nil ? "Подготовить перевод" : "Перевод в чате")), systemImage: reviewing ? "checkmark.shield" : "arrow.up.right")
                         .font(.title2.weight(.semibold))
                     Text(chatRecipient == nil ? "Здесь можно проверить адрес, сумму и комиссию. Отправка средств с произвольного адреса недоступна." : "Отправка USDT доступна только с подтверждёнными реквизитами собеседника.")
@@ -197,7 +201,7 @@ struct WalletSendFlowView: View {
                             TextField("0.00", text: $amount)
                                 .keyboardType(.decimalPad)
                                 .multilineTextAlignment(.center)
-                                .font(.largeTitle.weight(.semibold)).monospacedDigit()
+                                .font(.system(.largeTitle, design: .default, weight: .semibold)).monospacedDigit()
                                 .onChange(of: amount) { _, _ in clearQuote() }
                             Text("Баланс: " + ((selected == .ethereum && evmAsset != .eth
                                 ? assets.stablecoins[evmAsset.rawValue] : assets.balances[selected]).map {
@@ -207,7 +211,7 @@ struct WalletSendFlowView: View {
                                 .font(.footnote).foregroundStyle(WalletTheme.secondary)
                                 .privacySensitive()
                     }
-                    .frame(maxWidth: .infinity).padding(.vertical, 8)
+                    .frame(maxWidth: .infinity).padding(.vertical, 22).modifier(SpyderCardSurface())
                     WalletCard {
                         VStack(alignment: .leading, spacing: 12) {
                             if let context = chatRecipient {

@@ -39,24 +39,33 @@ struct SpyderIdentityHubView: View {
                 if chat.hasIdentity && !chat.inviteCode.isEmpty {
                     shareActions.listRowBackground(Color.clear).listRowSeparator(.hidden)
                 } else if !chat.hasIdentity { noIdentityHint }
-            }
+            }.listRowBackground(Color.clear)
             Section {
                 profileGroup
             } header: { Text("Учётная запись") } footer: {
                 Text(sidText("Профиль переписки и криптографический ID кошелька пока имеют независимые ключи.", "Messaging profile and cryptographic wallet ID currently use independent keys."))
-            }
-            Section("Сервисы Spyder") { servicesGroup }
-            Section("Общение и приватность") { preferencesGroup }
+            }.listRowBackground(WalletTheme.surface)
+            Section("Сервисы Spyder") { servicesGroup }.listRowBackground(WalletTheme.surface)
+            Section("Общение и приватность") { preferencesGroup }.listRowBackground(WalletTheme.surface)
         }
     }
 
     private var identityHeader: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: 18) { avatarButton; identityDetails }
-            VStack(alignment: .leading, spacing: 14) { avatarButton; identityDetails }
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Image("SpyderBrandText").resizable().renderingMode(.template).scaledToFit().frame(width: 88, height: 26).accessibilityLabel("Spyder")
+                Spacer()
+                Text("DIGITAL ID").font(.caption2.weight(.medium)).tracking(1.5).foregroundStyle(.white.opacity(0.75))
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 18) { avatarButton; identityDetails }
+                VStack(alignment: .leading, spacing: 14) { avatarButton; identityDetails }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 10)
+        .padding(16)
+        .foregroundStyle(.white)
+        .background(Color(white: 0.08), in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
     }
 
     private var avatarButton: some View {
@@ -74,32 +83,40 @@ struct SpyderIdentityHubView: View {
             Text(chat.hasIdentity ? (chat.myName.isEmpty ? "Spyder ID" : chat.myName) : "Твой Spyder ID")
                 .font(.largeTitle.bold())
             Text(chat.myUsername.isEmpty ? "Только по приглашению" : "@" + chat.myUsername)
-                .font(.headline).foregroundStyle(WalletTheme.secondary).textSelection(.enabled)
+                .font(.headline).foregroundStyle(Color.white.opacity(0.78)).textSelection(.enabled)
             if chat.hasIdentity {
                 Label(chat.personaPrivacy.title, systemImage: chat.personaPrivacy.symbol)
-                    .font(.caption.weight(.medium)).foregroundStyle(WalletTheme.secondary)
+                    .font(.caption.weight(.medium)).foregroundStyle(Color.white.opacity(0.78))
                 if !chat.myBio.isEmpty { Text(chat.myBio).font(.subheadline) }
-                if !chat.myStatus.isEmpty { Text(chat.myStatus).font(.caption).foregroundStyle(WalletTheme.secondary) }
+                if !chat.myStatus.isEmpty { Text(chat.myStatus).font(.caption).foregroundStyle(Color.white.opacity(0.78)) }
                 Label(chat.connected ? "Сеть доступна" : "Соединение восстанавливается",
                       systemImage: chat.connected ? "checkmark.shield" : "wifi.slash")
-                    .font(.footnote).foregroundStyle(WalletTheme.secondary)
+                    .font(.footnote).foregroundStyle(Color.white.opacity(0.78))
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var shareActions: some View {
-        HStack(spacing: 12) {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { shareQR; shareInvite }
+            VStack(spacing: 8) { shareQR; shareInvite }
+        }
+    }
+
+    private var shareQR: some View {
             NavigationLink { SpyderIdentityQRView() } label: {
                 Label("Мой QR", systemImage: "qrcode")
-                    .frame(maxWidth: .infinity).frame(height: 48)
+                    .fixedSize(horizontal: true, vertical: false).frame(maxWidth: .infinity).frame(minHeight: 48)
             }
             .buttonStyle(SpyderActionButtonStyle(.primary))
+    }
+
+    private var shareInvite: some View {
             ShareLink(item: SpyderInviteLink.url(code: chat.inviteCode)?.absoluteString ?? chat.inviteCode) {
                 Label("Поделиться", systemImage: "square.and.arrow.up")
-                    .frame(maxWidth: .infinity).frame(height: 48)
+                    .fixedSize(horizontal: true, vertical: false).frame(maxWidth: .infinity).frame(minHeight: 48)
             }
             .buttonStyle(SpyderActionButtonStyle(.secondary))
-        }
     }
 
     private var noIdentityHint: some View {
@@ -114,7 +131,7 @@ struct SpyderIdentityHubView: View {
             NavigationLink { SpyderProfileEditView() } label: { Label("Личные данные", systemImage: "person.crop.circle") }.disabled(!chat.hasIdentity)
             NavigationLink { SpyderPersonaStyleView() } label: { Label("Аватар", systemImage: "paintpalette") }.disabled(!chat.hasIdentity)
             NavigationLink { SpyderPersonasView() } label: { Label("Мои личности", systemImage: "person.2.crop.square.stack") }
-            NavigationLink { SpyderUnifiedIdentityView() } label: { Label("ID кошелька", systemImage: "fingerprint") }
+            
             Button { showingViewer = true } label: { Label("Карточка личности", systemImage: "person.text.rectangle") }.disabled(!chat.hasIdentity)
             NavigationLink { SpyderIdentityPrivacyView() } label: { Label("Приватность", systemImage: "eye.slash") }.disabled(!chat.hasIdentity)
         }
@@ -145,6 +162,11 @@ private struct SpyderIdentityPrivacyView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                VStack(spacing: 10) {
+                    Image(systemName: chat.personaPrivacy.symbol).font(.system(size: 48, weight: .light))
+                    Text("Твоя приватность").font(.title2.bold())
+                    Text("Кто может найти тебя и начать общение").font(.subheadline).foregroundStyle(WalletTheme.secondary)
+                }.frame(maxWidth: .infinity).padding(.vertical, 16)
                 Text("Приватность и приглашения").font(.headline)
                 Toggle(isOn: Binding(
                     get: { chat.limitUnknownContacts },
@@ -218,6 +240,14 @@ private struct SpyderProfileEditView: View {
 
     var body: some View {
         Form {
+                Section {
+                    VStack(spacing: 10) {
+                        SpyderProfileAvatarView(motion: chat.myAvatar?.motion ?? .pulse, accent: chat.myAvatar?.color ?? .blue, diameter: 104, animate: false, seed: chat.myAvatar?.seed ?? "", ringStyle: chat.personaStyle.ring)
+                        Text(displayName.isEmpty ? "Spyder ID" : displayName).font(.title2.bold())
+                        if !username.isEmpty { Text("@" + username).font(.subheadline).foregroundStyle(WalletTheme.secondary) }
+                        NavigationLink("Настроить аватар") { SpyderPersonaStyleView() }
+                    }.frame(maxWidth: .infinity).padding(.vertical, 12)
+                }.listRowBackground(WalletTheme.surface)
                 Section("Имя") {
                     TextField("Имя профиля", text: $displayName)
                         .textContentType(.nickname)
@@ -231,7 +261,7 @@ private struct SpyderProfileEditView: View {
                         }
                     }
                     .disabled(saving || !chat.hasIdentity || displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
+                }.listRowBackground(WalletTheme.surface)
                 Section("О себе") {
                     TextField("Биография (до 160 символов)", text: $bio, axis: .vertical)
                         .lineLimit(2...5)
@@ -249,7 +279,7 @@ private struct SpyderProfileEditView: View {
                     .disabled(saving || !chat.hasIdentity || bio.count > 160 || status.count > 64)
                     Text("Параметры анимированного аватара передаются контактам; видео или фотография не загружаются.")
                         .font(.footnote)
-                }
+                }.listRowBackground(WalletTheme.surface)
                 Section("Username") {
                     TextField("username", text: $username)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -264,9 +294,12 @@ private struct SpyderProfileEditView: View {
                     .disabled(saving || !chat.hasIdentity || username.count < 3)
                     Text("@username уникален во всей сети. Видимость определяется уровнем Public / Private / Hidden. Допустимы 3–20 символов: латинские буквы, цифры и _. Отдельный кошелёк не создаётся.")
                         .font(.footnote)
-                }
+                }.listRowBackground(WalletTheme.surface)
                 if let result { Text(result).font(.footnote) }
             }
+            .scrollContentBackground(.hidden)
+            .background(WalletTheme.canvas)
+            .navigationBarTitleDisplayMode(.inline)
             .navigationTitle("Личные данные")
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Готово") { dismiss() } } }
             .onAppear {

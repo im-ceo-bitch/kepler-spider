@@ -2,23 +2,25 @@ import SwiftUI
 
 /// Wallet-derived identity, separate from existing messaging credentials.
 struct SpyderUnifiedIdentityView: View {
+    var body: some View {
+        ScrollView { SpyderWalletIdentityContent().padding(WalletTheme.pageInset).frame(maxWidth: 620).frame(maxWidth: .infinity) }
+            .background(WalletTheme.canvas).navigationTitle(sidText("ID кошелька", "Wallet identity")).navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct SpyderWalletIdentityContent: View {
     @EnvironmentObject private var wallet: WalletAccess
     @Environment(\.scenePhase) private var phase
     @State private var identity: String?
     @State private var nickname = ""
     @State private var status: String?
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                VStack(spacing: 12) {
-                    Image(systemName: "fingerprint").font(.largeTitle).foregroundStyle(WalletTheme.contrast)
-                        .frame(width: 72, height: 72).background(WalletTheme.accent, in: Circle())
-                    Text(wallet.activeAccountName).font(.title2.weight(.semibold))
-                    Text(sidText("Криптографическая личность", "Cryptographic identity")).font(.subheadline).foregroundStyle(WalletTheme.secondary)
-                }.frame(maxWidth: .infinity).padding(.vertical, 8)
+        VStack(alignment: .leading, spacing: 12) {
+                Label(sidText("Криптографическая личность", "Cryptographic identity"), systemImage: "fingerprint")
+                    .font(.headline)
+                Text(wallet.activeAccountName).font(.subheadline).foregroundStyle(WalletTheme.secondary)
                 if let identity {
-                    WalletCard {
-                        VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 12) {
                             Text(sidText("Криптографический ID", "Cryptographic ID")).font(.headline)
                             Text(identity).font(.footnote.monospaced()).textSelection(.enabled)
                             Divider()
@@ -29,7 +31,6 @@ struct SpyderUnifiedIdentityView: View {
                                 UserDefaults.standard.set(value, forKey: "spyder.identity.localname.v1." + identity); nickname = value
                                 status = sidText("Метка сохранена только на устройстве.", "Label saved on this device only.")
                             }.buttonStyle(SpyderActionButtonStyle(.secondary))
-                        }
                     }
                 } else {
                     Button { unlock() } label: { Label(sidText("Показать ID", "Show ID"), systemImage: "faceid") }
@@ -38,8 +39,7 @@ struct SpyderUnifiedIdentityView: View {
                 Text(sidText("ID восстанавливается из seed-фразы выбранного кошелька. Публичное имя в чатах пока принадлежит отдельной личности. Локальная метка не является глобальным username.", "The ID derives from the selected wallet recovery phrase. The public chat name currently belongs to a separate identity. The local label is not a global username."))
                     .font(.footnote).foregroundStyle(WalletTheme.secondary)
                 if let status { Text(status).font(.footnote).foregroundStyle(WalletTheme.secondary) }
-            }.padding(WalletTheme.pageInset).frame(maxWidth: 620).frame(maxWidth: .infinity)
-        }.background(WalletTheme.canvas).foregroundStyle(WalletTheme.ink).navigationTitle(sidText("ID кошелька", "Wallet identity")).navigationBarTitleDisplayMode(.inline)
+        }.padding(18).modifier(SpyderCardSurface()).foregroundStyle(WalletTheme.ink)
         .onChange(of: wallet.activeWalletID) { _, _ in reset() }
         .onChange(of: phase) { _, value in if value == .background { reset() } }
         .onChange(of: wallet.unlocked) { _, value in if !value { reset() } }

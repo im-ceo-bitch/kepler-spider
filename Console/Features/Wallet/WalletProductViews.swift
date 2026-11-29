@@ -13,6 +13,8 @@ struct WalletAccountsView: View {
     @State private var rename = ""
     @State private var showingRename = false
     @State private var showingNew = false
+    @State private var previewID: String?
+    @AppStorage("spyder.wallet.privacyHidden") private var privacyHidden = false
     var embedded = false
 
     init(embedded: Bool = false) { self.embedded = embedded }
@@ -28,7 +30,7 @@ struct WalletAccountsView: View {
                 chains.selectAccount(access.activeWalletID)
                 assets.resetForAccountChange()
                 history.clear()
-                dismiss()
+                previewID = access.activeWalletID
             })
             .environmentObject(access)
         }
@@ -37,56 +39,104 @@ struct WalletAccountsView: View {
     private var accountsContent: some View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    Text("Ваши кошельки").font(.largeTitle.weight(.semibold))
-                    Text("Каждый кошелёк имеет отдельную фразу восстановления. При переключении меняются адреса и баланс.")
-                        .font(.subheadline).foregroundStyle(WalletTheme.secondary)
-                    WalletCard {
-                        VStack(spacing: 7) {
-                            ForEach(access.accounts) { account in
-                                Button {
-                                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
-                                        access.switchAccount(account.id)
-                                        chains.selectAccount(account.id)
-                                        assets.resetForAccountChange()
-                                        history.clear()
-                                    }
-                                    dismiss()
-                                } label: {
-                                    HStack(spacing: 13) {
-                                        Image(systemName: "wallet.bifold")
-                                            .font(.system(size: 19))
-                                            .frame(width: 42, height: 42)
-                                            .background(WalletTheme.canvas, in: RoundedRectangle(cornerRadius: 13))
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            Text(account.name).font(.subheadline.weight(.semibold))
-                                            Text(account.id == WalletVault.legacyID ? "Локальный кошелёк" : "Отдельная фраза BIP-39")
-                                                .font(.footnote).foregroundStyle(WalletTheme.secondary)
+                    HStack {
+                        Text("Мои кошельки").font(.title2.bold())
+                        Spacer()
+                        Button { showingNew = true } label: {
+                            Label("Добавить", systemImage: "plus").font(.subheadline.weight(.semibold))
+                                .frame(minHeight: 44)
+                        }.foregroundStyle(WalletTheme.accentText)
+                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 12) {
+                            ForEach(Array(access.accounts.enumerated()), id: \.element.id) { index, account in
+                                Button { previewID = account.id } label: {
+                                    VStack(alignment: .leading, spacing: 9) {
+                                        HStack {
+                                            Image("SpyderBrandText").resizable().renderingMode(.template).scaledToFit().frame(width: 90, height: 25)
+                                            Spacer()
+                                            Image(systemName: "fingerprint").font(.title2)
                                         }
-                                        Spacer()
-                                        if access.activeWalletID == account.id {
-                                            Image(systemName: "checkmark.circle.fill")
-                                                .foregroundStyle(WalletTheme.accentText)
-                                                .symbolEffect(.bounce, value: access.activeWalletID)
-                                        } else { Image(systemName: "chevron.right").foregroundStyle(WalletTheme.secondary) }
+                                        Spacer(minLength: 0)
+                                        Text("SELF-CUSTODY WALLET").font(.caption2).tracking(1).foregroundStyle(.white.opacity(0.8))
+                                        Text(account.name).font(.title3.weight(.semibold)).lineLimit(2)
+                                        Spacer(minLength: 0)
+                                        HStack {
+                                            Text(account.id == access.activeWalletID ? "Активный" : "Кошелёк").font(.caption)
+                                            Spacer()
+                                            Text("\(index + 1) / \(access.accounts.count)").font(.caption.monospacedDigit())
+                                        }
                                     }
-                                    .padding(.vertical, 8)
+                                    .padding(18).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                                    .modifier(SpyderFinancialAspect())
+                                    .foregroundStyle(.white)
+                                    .background(index % 3 == 1 ? Color(red: 0.55, green: 0.10, blue: 0.13) : index % 3 == 2 ? Color(white: 0.27) : Color(white: 0.09), in: RoundedRectangle(cornerRadius: WalletTheme.financialCardRadius))
+                                    .overlay(RoundedRectangle(cornerRadius: WalletTheme.financialCardRadius).strokeBorder(previewID == account.id ? WalletTheme.accentText : .clear, lineWidth: 2))
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityAddTraits(access.activeWalletID == account.id ? .isSelected : [])
-                                if account.id != access.accounts.last?.id { Divider() }
+                                .accessibilityAddTraits(account.id == access.activeWalletID ? .isSelected : [])
+                                .containerRelativeFrame(.horizontal) { length, _ in length * 0.92 }
+                                .id(account.id)
+                            }
+                        }.scrollTargetLayout()
+                    }
+                    .scrollTargetBehavior(.viewAligned)
+                    .contentMargins(.trailing, 20, for: .scrollContent)
+                    .scrollPosition(id: $previewID)
+                    if let previewID, previewID != access.activeWalletID, let account = access.accounts.first(where: { $0.id == previewID }) {
+                        Button("Выбрать: " + account.name) {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                                access.switchAccount(account.id)
+                                chains.selectAccount(account.id)
+                                assets.resetForAccountChange()
+                                history.clear()
+                            }
+                        }.buttonStyle(SpyderActionButtonStyle())
+                        Text("Карточка в предпросмотре. Данные ниже относятся к активному кошельку.").font(.footnote).foregroundStyle(WalletTheme.secondary)
+                    }
+                    HStack {
+                        Text("Активный: " + access.activeAccountName).font(.headline)
+                        Spacer()
+                        Button { rename = access.activeAccountName; showingRename = true } label: {
+                            Image(systemName: "pencil").frame(width: 44, height: 44)
+                        }.buttonStyle(.plain).accessibilityLabel("Переименовать активный кошелёк")
+                    }
+                    SpyderWalletIdentityContent().id(access.activeWalletID)
+                    Text("Адреса сетей").font(.title3.bold())
+                    WalletCard {
+                        VStack(alignment: .leading, spacing: 12) {
+                            if chains.verifiedForReceiving && chains.verifiedWalletID == access.activeWalletID {
+                                ForEach(chains.addresses) { address in
+                                    HStack {
+                                        Label(address.chain.name, systemImage: address.chain.symbol)
+                                        Spacer()
+                                        Text(address.shortened).font(.caption.monospaced()).foregroundStyle(WalletTheme.secondary)
+                                    }
+                                }
+                            } else {
+                                Text("Проверьте адреса активного кошелька перед использованием.").font(.footnote).foregroundStyle(WalletTheme.secondary)
+                                Button("Проверить адреса") { chains.activate() }.buttonStyle(SpyderActionButtonStyle(.secondary)).disabled(chains.isLoading || !access.unlocked)
+                                if chains.isLoading { ProgressView() }
+                                if let error = chains.errorMessage { Text(error).font(.footnote).foregroundStyle(WalletTheme.secondary) }
                             }
                         }
                     }
-                    Button {
-                        rename = access.activeAccountName
-                        showingRename = true
-                    } label: { Label("Переименовать активный кошелёк", systemImage: "pencil") }
-                        .font(.subheadline.weight(.semibold))
-                    Button { showingNew = true } label: {
-                        Label("Создать или импортировать кошелёк", systemImage: "plus.circle.fill")
-                            .spyderPrimaryButton()
+                    Text("Безопасность и восстановление").font(.title3.bold())
+                    WalletCard {
+                        VStack(alignment: .leading, spacing: 12) {
+                            NavigationLink { WalletSecurityCenterView(showsRecoveryLink: false) } label: { Label("Защита операций", systemImage: "lock.shield").frame(minHeight: 44) }
+                            Divider()
+                            NavigationLink { WalletSettingsView(centerSecurityOnly: true) } label: { Label("Фраза восстановления и iCloud Keychain", systemImage: "key.horizontal").frame(minHeight: 44) }
+                            Divider()
+                            Toggle(isOn: Binding(get: { access.appLockEnabled }, set: { access.setAppLockEnabled($0) })) { Label("Блокировка приложения", systemImage: "faceid") }
+                            Toggle(isOn: $privacyHidden) { Label("Скрывать баланс", systemImage: "eye.slash") }
+                        }.tint(WalletTheme.ink)
                     }
-                    .buttonStyle(.plain)
+                    WalletCard {
+                        NavigationLink { WalletAddressBookView() } label: { Label("Адресная книга", systemImage: "person.crop.rectangle.stack").frame(minHeight: 44) }
+                    }
+                    Button { showingNew = true } label: { Label("Создать или импортировать кошелёк", systemImage: "plus.circle") }
+                        .buttonStyle(SpyderActionButtonStyle())
                     Text("Новые кошельки хранятся в локальном Keychain. Резервная копия одного кошелька не восстанавливает другие.")
                         .font(.footnote).foregroundStyle(WalletTheme.secondary)
                 }
@@ -95,6 +145,8 @@ struct WalletAccountsView: View {
             }
             .foregroundStyle(WalletTheme.ink)
             .background(WalletTheme.canvas.ignoresSafeArea())
+            .onAppear { previewID = access.activeWalletID }
+            .onChange(of: access.activeWalletID) { _, id in previewID = id }
             .navigationTitle("Мои кошельки").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { if !embedded { Button("Готово") { dismiss() } } } }
             .alert("Название кошелька", isPresented: $showingRename) {

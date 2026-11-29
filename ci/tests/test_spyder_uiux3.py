@@ -1,0 +1,35 @@
+"""Approved UI/UX 3.0 source contracts; not a substitute for SwiftUI rendering tests."""
+from pathlib import Path
+import unittest
+ROOT=Path(__file__).resolve().parents[2]
+def read(p): return (ROOT/p).read_text()
+class UIUX3Tests(unittest.TestCase):
+    def test_wallet_carousel_requires_explicit_activation(self):
+        s=read('Console/Features/Wallet/WalletProductViews.swift').split('struct WalletAssetMark')[0]
+        self.assertIn('Button { previewID = account.id }',s)
+        self.assertIn('.scrollPosition(id: $previewID)',s)
+        self.assertIn('Button("Выбрать: " + account.name)',s)
+        for token in ('access.switchAccount(account.id)','chains.selectAccount(account.id)','assets.resetForAccountChange()','history.clear()','chains.verifiedWalletID == access.activeWalletID','SpyderWalletIdentityContent().id(access.activeWalletID)'):
+            self.assertIn(token,s)
+    def test_identity_auth_and_lifecycle_preserved(self):
+        s=read('Console/Features/SpyderID/SpyderUnifiedIdentityView.swift')
+        for token in ('SpyderSeedRecovery.withWallet(wallet.activeWalletID)','guard wallet.unlocked','if value == .background { reset() }','if !value { reset() }','.onDisappear { reset() }'):
+            self.assertIn(token,s)
+    def test_cards_are_fiat_concepts(self):
+        s=read('Console/Features/Fiat/SpyderPayHomeView.swift')
+        for x in ('SpyderPayVisa','SpyderPayMastercard','SpyderPayHumo','Не выпущена','Концепты · выпуск недоступен','if !model.configured {unconfigured}'):
+            self.assertIn(x,s)
+        self.assertNotIn('cardsEntry(onCards)',read('Console/Features/Wallet/WalletHomeView.swift'))
+    def test_avatar_gallery_reuses_real_renderer(self):
+        s=read('Console/Features/Settings/SpyderPersonaStyleView.swift')
+        for token in ('SpyderAvatarMotion.allCases','SpyderSignalAccent.allCases','SpyderPersonaRingStyle.allCases','SpyderProfileAvatarView','animate: false','await chat.savePersonaStyle'):
+            self.assertIn(token,s)
+    def test_receive_and_swap_not_reimplemented(self):
+        s=read('Console/Features/Wallet/WalletTransferView.swift')
+        self.assertIn('chains.verifiedWalletID == access.activeWalletID',s)
+        self.assertIn('if acknowledged {',s)
+        s=read('Console/Features/Wallet/WalletNetworkPortfolioView.swift')
+        self.assertIn('invalidateQuote()\n                        let old = source',s)
+        self.assertIn('No transaction is signed or sent.',s)
+        self.assertIn('quote.isFresh(now: context.date)',s)
+if __name__=='__main__': unittest.main()

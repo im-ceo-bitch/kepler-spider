@@ -16,8 +16,12 @@ class WalletCatalogBlock56Tests(unittest.TestCase):
         # User-approved correction: balance/actions/cards remain visible; market and holdings are distinct segments.
         body = HOME.split('var body: some View {', 1)[1].split('private func refreshWallet()', 1)[0]
         self.assertIn('@State private var selectedSection = WalletHomeSection.assets.rawValue', HOME)
-        order = [body.index(t) for t in ('portfolioCard', 'quickActions', 'cardsEntry(onCards)', 'Picker("Каталог"', 'if selectedSection == WalletHomeSection.cryptocurrencies.rawValue')]
+        order = [body.index(t) for t in ('portfolioCard', 'quickActions', 'Picker("Каталог"', 'if selectedSection == WalletHomeSection.cryptocurrencies.rawValue')]
         self.assertEqual(order, sorted(order))
+        self.assertNotIn("cardsEntry(onCards)", body)
+        fiat = (ROOT / "Console/Features/Fiat/SpyderPayHomeView.swift").read_text()
+        self.assertIn("virtualCards", fiat)
+        self.assertIn("Концепты · выпуск недоступен", fiat)
         self.assertIn('Text("Активы").tag(WalletHomeSection.assets.rawValue)', body)
         self.assertIn('Text("Криптовалюты").tag(WalletHomeSection.cryptocurrencies.rawValue)', body)
         self.assertIn('Котировки · не баланс кошелька', body)

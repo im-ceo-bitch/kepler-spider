@@ -5,7 +5,8 @@ import UIKit
 enum WalletTheme {
     static let pageInset: CGFloat = 20
     static let cornerRadius: CGFloat = 28
-    static let financialCardRadius: CGFloat = 32
+    static let financialCardRadius: CGFloat = 18
+    static let financialCardAspect: CGFloat = 85.60 / 53.98
     static let ink = adaptive(0x111111, 0xF5F5F5)
     static let secondary = adaptive(0x616161, 0xAAAAAA)
     static let canvas = adaptive(0xFFFFFF, 0x101010)
@@ -156,5 +157,24 @@ private struct SpyderPrimaryButtonStyle: ViewModifier {
             .background(WalletTheme.accent, in: Capsule())
             .opacity(isEnabled ? 1 : 0.45)
             .contentShape(Capsule())
+    }
+}
+
+/// Root-only leading title; the system owns the actual navigation bar and safe areas.
+struct SpyderRootTitle: View {
+    let title: LocalizedStringKey
+    init(_ title: LocalizedStringKey) { self.title = title }
+    var body: some View {
+        Text(title).font(.title2.weight(.bold)).foregroundStyle(WalletTheme.ink)
+            .lineLimit(1).minimumScaleFactor(0.75).accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// ID-1 geometry at standard text sizes; accessible text may grow vertically.
+struct SpyderFinancialAspect: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ViewBuilder func body(content: Content) -> some View {
+        if dynamicTypeSize.isAccessibilitySize { content }
+        else { content.aspectRatio(WalletTheme.financialCardAspect, contentMode: .fit) }
     }
 }

@@ -45,13 +45,16 @@ struct SpyderDevnetChatsHomeView: View {
 
     var body: some View {
         inbox
-        .navigationTitle(archived ? "Архив" : "Чаты")
-        .navigationBarTitleDisplayMode(.large)
+        .navigationTitle(archived ? "Архив" : "")
+        .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Поиск")
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 if archived { Button("Все чаты") { archived = false; archiveRevealed = false; search = "" } }
-                else if chat.hasIdentity {
+                else { SpyderRootTitle("Чаты") }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                if chat.hasIdentity && !archived {
                     Menu {
                         Button { archived = true; search = "" } label: { Label("Архив", systemImage: "archivebox") }
                         if chat.contactPreferences.values.contains(where: { $0.hidden }) {

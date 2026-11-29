@@ -18,35 +18,34 @@ struct WalletSettingsView: View {
 
     private let identitySections: AnyView?
     private let onOpenCards: (() -> Void)?
+    private let centerSecurityOnly: Bool
 
-    init(identitySections: AnyView? = nil, onOpenCards: (() -> Void)? = nil) {
-        self.identitySections = identitySections; self.onOpenCards = onOpenCards
+    init(identitySections: AnyView? = nil, onOpenCards: (() -> Void)? = nil, centerSecurityOnly: Bool = false) {
+        self.identitySections = identitySections; self.onOpenCards = onOpenCards; self.centerSecurityOnly = centerSecurityOnly
     }
 
     var body: some View {
         List {
             if let identitySections { identitySections }
-            Section {
+            if !centerSecurityOnly { Section {
                 NavigationLink {
                     WalletAccountsView(embedded: true)
                 } label: {
                     Label("Управление кошельками", systemImage: "wallet.bifold")
                 }
-                if let onOpenCards {
-                    Button(action: onOpenCards) { Label("Мои карты · тестовые", systemImage: "creditcard") }
-                }
-                NavigationLink { WalletSecurityCenterView(showsRecoveryLink: false) } label: { Label("Защита операций", systemImage: "lock.shield") }
+                if identitySections == nil { NavigationLink { WalletSecurityCenterView(showsRecoveryLink: false) } label: { Label("Защита операций", systemImage: "lock.shield") }
                 NavigationLink { WalletAddressBookView() } label: { Label("Адресная книга", systemImage: "person.crop.rectangle.stack") }
                 Toggle(isOn: Binding(get: { access.appLockEnabled }, set: { access.setAppLockEnabled($0) })) {
                     Label("Блокировка приложения", systemImage: "faceid")
                 }
                 Text("По умолчанию выключена. Доступ к секретной фразе и подпись операций остаются защищены.")
                     .font(.footnote).foregroundStyle(WalletTheme.secondary)
+                }
             } header: {
                 Text("Кошелёк и безопасность")
-            }
+            }.listRowBackground(WalletTheme.surface) }
 
-            Section {
+            if identitySections == nil { Section {
                 Button { revealRecovery() } label: {
                     Label("Показать фразу восстановления", systemImage: "key.horizontal")
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -72,9 +71,9 @@ struct WalletSettingsView: View {
                 Text("Фраза восстановления")
             } footer: {
                 Text("Запиши фразу офлайн. Не сохраняй её в фото, заметки и обычные облачные файлы. Дополнительная копия в iCloud Keychain — отдельная защищённая опция с рисками доступа к Apple Account.")
-            }
+            }.listRowBackground(WalletTheme.surface) }
 
-            Section {
+            if !centerSecurityOnly { Section {
                 Toggle(isOn: $privacyHidden) {
                     Label("Скрывать суммы на экранах кошелька", systemImage: "eye.slash")
                 }
@@ -95,7 +94,7 @@ struct WalletSettingsView: View {
                 Text("Настройки приложения")
             } footer: {
                 Text("Оформление применяется ко всему приложению. Нативный аватар настраивается в профиле Spyder ID.")
-            }
+            }.listRowBackground(WalletTheme.surface)
 
             Section {
                 Button { showDevnetSettings = true } label: {
@@ -107,6 +106,7 @@ struct WalletSettingsView: View {
                     .font(.footnote).foregroundStyle(WalletTheme.secondary)
             } footer: {
                 Text("Ethereum · Solana · Bitcoin: адреса в разделе Wallet")
+            }.listRowBackground(WalletTheme.surface)
             }
         }
         .listStyle(.insetGrouped)
@@ -116,9 +116,10 @@ struct WalletSettingsView: View {
         .tint(WalletTheme.ink)
         .headerProminence(.increased)
         .scrollContentBackground(.hidden)
-        .background((identitySections == nil ? WalletTheme.surface : WalletTheme.canvas).ignoresSafeArea())
-        .navigationTitle(identitySections == nil ? "Настройки кошелька" : "Spyder ID")
-        .navigationBarTitleDisplayMode(.large)
+        .background(WalletTheme.canvas.ignoresSafeArea())
+        .navigationTitle(centerSecurityOnly ? "Восстановление" : identitySections == nil ? "Настройки кошелька" : "")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .topBarLeading) { if identitySections != nil { SpyderRootTitle("Spyder ID") } } }
         .onChange(of: scenePhase) { _, phase in if phase == .background { clearRecovery() } }
         .onChange(of: access.activeWalletID) { _, _ in clearRecovery(); backupCloudSuccess = false }
         .onChange(of: access.unlocked) { _, open in if !open { clearRecovery() } }
@@ -242,9 +243,15 @@ private struct WalletRecoverySheet: View {
                     }
                     .privacySensitive()
                 } else {
-                    Label("Фраза скрыта", systemImage: "eye.slash")
-                        .font(.body.weight(.medium))
-                        .frame(maxWidth: .infinity, minHeight: 160)
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 9) {
+                        ForEach(words.indices, id: \.self) { index in
+                            HStack {
+                                Text("\(index + 1).").foregroundStyle(WalletTheme.secondary)
+                                Text("••••••").foregroundStyle(WalletTheme.secondary)
+                                Spacer()
+                            }.font(.body).padding(12).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+                        }
+                    }.accessibilityLabel("Фраза скрыта")
                 }
                 Button(revealed ? "Скрыть" : "Показать 12/24 слова") { revealed.toggle() }
                     .labelStyle(.titleOnly)

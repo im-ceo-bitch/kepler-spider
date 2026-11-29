@@ -8,49 +8,51 @@ struct SpyderPersonasView: View {
     @State private var showCreate = false
     @State private var newName = ""
     @State private var creating = false
+    @State private var previewID: String?
+    @State private var switching = false
 
     var body: some View {
-        List {
-            Section {
-                ForEach(chat.personaIDs, id: \.self) { id in
-                    if let item = chat.personaSummary(id) {
-                        Button {
-                            Task { await chat.activatePersona(id); dismiss() }
-                        } label: {
-                            HStack(spacing: 14) {
-                                Image(systemName: item.privacy.symbol)
-                                    .font(.title2)
-                                    .frame(width: 40, height: 40)
-                                    .background(.quaternary, in: Circle())
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(item.name).font(.headline)
-                                    Text(item.privacy.title + (item.username.isEmpty ? " · по приглашению" : " · @" + item.username))
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if id == chat.activePersonaID {
-                                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint)
-                                }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                Text("Разные стороны тебя").font(.title.bold())
+                Text("Каждая личность имеет отдельный аккаунт, контакты, историю и E2EE-ключи. Переключение не переносит существующие переписки.").font(.subheadline).foregroundStyle(WalletTheme.secondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(chat.personaIDs, id: \.self) { id in
+                            if let item = chat.personaSummary(id) {
+                                Button { previewID = id } label: {
+                                    VStack(spacing: 12) {
+                                        SpyderProfileAvatarView(motion: item.avatar?.motion ?? .quiet, accent: item.avatar?.color ?? .blue, diameter: 92, animate: false, seed: item.avatar?.seed ?? "", ringStyle: item.style.ring)
+                                        Text(item.name).font(.title2.bold()).lineLimit(2)
+                                        Label(item.privacy.title, systemImage: item.privacy.symbol).font(.subheadline)
+                                        Text(item.username.isEmpty ? "По приглашению" : "@" + item.username).font(.footnote).foregroundStyle(WalletTheme.secondary)
+                                        if id == chat.activePersonaID { Label("Активная личность", systemImage: "checkmark.circle").font(.caption.weight(.semibold)) }
+                                        else { Text("Независимая личность").font(.caption).foregroundStyle(WalletTheme.secondary) }
+                                    }.padding(20).frame(maxWidth: .infinity)
+                                }.buttonStyle(SpyderChoiceButtonStyle(selected: previewID == id))
+                                    .containerRelativeFrame(.horizontal) { length, _ in length * 0.88 }.id(id)
+                                    .accessibilityAddTraits(chat.activePersonaID == id ? .isSelected : [])
                             }
-                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                    }
+                    }.scrollTargetLayout()
+                }.scrollTargetBehavior(.viewAligned).scrollPosition(id: $previewID)
+                if let id = previewID, id != chat.activePersonaID {
+                    Button(switching ? "Переключаем…" : "Переключиться на личность") {
+                        switching = true
+                        Task {
+                            await chat.activatePersona(id)
+                            switching = false
+                            if chat.activePersonaID == id { dismiss() }
+                        }
+                    }.buttonStyle(SpyderActionButtonStyle()).disabled(switching || chat.working)
                 }
-            } header: { Text("Мои личности") }
-            footer: {
-                Text("Каждая личность имеет отдельный аккаунт, контакты, историю и E2EE-ключи. Переключение не переносит существующие переписки.")
-            }
-            Section {
-                Button { showCreate = true } label: {
-                    Label("Создать приватную личность", systemImage: "plus.circle.fill")
-                }
-                .disabled(chat.working || chat.personaIDs.count >= 8)
-            } footer: {
-                Text("Новая личность создаётся в Private; видимость можно изменить в её Spyder ID. Это НЕ гарантия анонимности перед сервером: IP и время запросов могут связывать профили. Push у таких личностей остаётся отключён.")
-            }
-        }
-        .navigationTitle("Мои личности")
+                Button { showCreate = true } label: { Label("Создать приватную личность", systemImage: "plus.circle") }
+                    .buttonStyle(SpyderActionButtonStyle(.secondary)).disabled(chat.working || switching || creating || chat.personaIDs.count >= 8)
+                Text("Новая личность создаётся в Private; видимость можно изменить в её Spyder ID. Это НЕ гарантия анонимности перед сервером: IP и время запросов могут связывать профили. Push у таких личностей остаётся отключён.").font(.footnote).foregroundStyle(WalletTheme.secondary)
+            }.padding(WalletTheme.pageInset).frame(maxWidth: 620).frame(maxWidth: .infinity)
+        }.background(WalletTheme.canvas).foregroundStyle(WalletTheme.ink)
+        .navigationTitle("Мои личности").navigationBarTitleDisplayMode(.inline)
+        .onAppear { previewID = chat.activePersonaID }
         .alert("Новая приватная личность", isPresented: $showCreate) {
             TextField("Имя", text: $newName)
             Button("Отмена", role: .cancel) {}

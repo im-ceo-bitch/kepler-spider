@@ -292,6 +292,10 @@ struct WalletOnboardingView: View {
             })) {
                 Text("12 слов").tag(12); Text("24 слова").tag(24)
             }.pickerStyle(.segmented)
+            ProgressView(value: Double(recovery.filled), total: Double(recovery.count))
+                .tint(WalletTheme.accent)
+                .accessibilityLabel("Заполнение фразы восстановления")
+                .accessibilityValue("\(recovery.filled) из \(recovery.count)")
             Button {
                 // Explicit user action: never read the pasteboard on view appearance.
                 if let text = UIPasteboard.general.string { pastePhrase(text) }
