@@ -72,8 +72,12 @@ struct SpyderIDVisualPreview: View {
     private var matches: [SpyderIDRecord] { SIDVaultCatalog.match(store.records, category: nil, query: query) }
     var body: some View {
         NavigationStack(path: $path) {
-            Group { if store.unlocked { vault } else { locked } }
-                 .navigationTitle("Private Vault").navigationBarTitleDisplayMode(.inline)
+            Group {
+                if store.unlocked {
+                    vault.searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Поиск в хранилище")
+                } else { locked }
+            }
+                 .navigationTitle("Private Vault").navigationBarTitleDisplayMode(.large)
                 .navigationDestination(for: SIDVaultRoute.self) { route in
                     switch route {
                     case .catalog(let kind): SIDCatalogPage(category: kind).environmentObject(store)
@@ -95,7 +99,7 @@ struct SpyderIDVisualPreview: View {
                     }
                 }
         }
-        .tint(WalletTheme.accentText)
+        .tint(WalletTheme.ink)
         .privacySensitive().modifier(SIDPrivacyShield())
         .sheet(item: $editor) { value in SIDEditView(initial: value).environmentObject(store) }
         .sheet(isPresented: $settings) { SIDSettingsView().environmentObject(store) }
@@ -131,7 +135,6 @@ struct SpyderIDVisualPreview: View {
         SIDPage {
             Label(sidText("Локальное зашифрованное хранилище", "Local encrypted vault"), systemImage: "checkmark.shield")
                 .font(.subheadline).foregroundStyle(WalletTheme.secondary)
-            SIDSearchField(query: $query)
             if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 12)], spacing: 12) {
                     ForEach(SpyderIDKind.allCases) { kind in
@@ -144,6 +147,17 @@ struct SpyderIDVisualPreview: View {
                     }.buttonStyle(.plain)
                 }
             }
+            NavigationLink(value: SIDVaultRoute.chat) {
+                HStack(spacing: 14) {
+                    Image(systemName: "lock.bubble.fill").font(.title2)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Vault Chat").font(.headline)
+                        Text(sidText("Поиск и сохранение данных", "Search and save data")).font(.caption)
+                    }
+                    Spacer(); Image(systemName: "chevron.right").font(.caption)
+                }.foregroundStyle(WalletTheme.onInk).padding(18)
+                    .background(WalletTheme.ink, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
+            }.buttonStyle(.plain)
             HStack {
                 Text(query.isEmpty ? sidText("Недавние", "Recent") : sidText("Результаты", "Results")).font(.title3.weight(.semibold))
                 Spacer()
@@ -152,9 +166,6 @@ struct SpyderIDVisualPreview: View {
             SIDRecordList(items: query.isEmpty ? Array(matches.prefix(5)) : matches)
             if let error = store.error { Text(error).font(.footnote).foregroundStyle(.red) }
             Divider()
-            NavigationLink(value: SIDVaultRoute.chat) {
-                Label(sidText("Чат Vault", "Vault Chat"), systemImage: "lock.bubble.fill").frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            }
             Button { settings = true } label: {
                 HStack { Label(sidText("Резервные копии и настройки", "Backups and settings"), systemImage: "externaldrive"); Spacer(); Image(systemName: "chevron.right").font(.caption) }.frame(minHeight: 44)
             }.buttonStyle(.plain)
@@ -168,19 +179,8 @@ struct SpyderIDVisualPreview: View {
             }
             Text(title).font(.headline)
         }.padding(16).frame(maxWidth: .infinity, minHeight: 96, alignment: .leading)
-            .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
+            .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
             .accessibilityElement(children: .combine)
-    }
-}
-
-private struct SIDSearchField: View {
-    @Binding var query: String
-    var body: some View {
-        HStack {
-            Image(systemName: "magnifyingglass").foregroundStyle(WalletTheme.secondary).accessibilityHidden(true)
-            TextField(sidText("Поиск в хранилище", "Search vault"), text: $query).autocorrectionDisabled()
-            if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").frame(minWidth: 44, minHeight: 44) }.accessibilityLabel(sidText("Очистить поиск", "Clear search")) }
-        }.padding(.horizontal, 14).frame(minHeight: 48).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
     }
 }
 
@@ -198,10 +198,10 @@ private struct SIDCatalogPage: View {
     @State private var editor: SpyderIDRecord?
     var body: some View {
         SIDPage {
-            SIDSearchField(query: $query)
             SIDRecordList(items: SIDVaultCatalog.match(store.records, category: category, query: query))
         }.navigationTitle(category?.title ?? sidText("Все записи", "All items"))
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.large)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Поиск в хранилище")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -375,7 +375,7 @@ private struct SIDRecordView: View {
             if let record {
                 VStack(spacing: 10) {
                     Image(systemName: record.kind.symbol).font(.largeTitle).foregroundStyle(WalletTheme.accentText)
-                        .frame(width: 64, height: 64).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
+                        .frame(width: 64, height: 64).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
                     Text(record.title).font(.title.weight(.semibold))
                     Text(record.kind.title).font(.subheadline).foregroundStyle(WalletTheme.secondary)
                 }.frame(maxWidth: .infinity)

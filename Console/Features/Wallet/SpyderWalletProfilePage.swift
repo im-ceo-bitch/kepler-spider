@@ -44,7 +44,7 @@ struct SpyderWalletProfilePage: View {
                 }
                 .padding(20)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
+                .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
 
                 VStack(spacing: 0) {
                     pageRow("Мои кошельки", detail: "Создать, импортировать, переключить", symbol: "wallet.pass", action: onAccounts)
@@ -56,7 +56,7 @@ struct SpyderWalletProfilePage: View {
                     pageRow("Адресная книга", detail: "Сохранённые блокчейн-адреса", symbol: "person.crop.rectangle.stack", action: onAddressBook)
                 }
                 .padding(.horizontal, 17)
-                .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
+                .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 14) {
                     DisclosureGroup(isExpanded: $showAddresses) {
@@ -75,11 +75,11 @@ struct SpyderWalletProfilePage: View {
                     .buttonStyle(SpyderActionButtonStyle(.secondary))
                 }
                 .padding(19)
-                .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
+                .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
 
                 pageRow("Настройки кошелька", detail: "Приватность, язык, восстановление", symbol: "gearshape", action: onSettings)
                     .padding(.horizontal, 18)
-                    .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
+                    .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
                 Text("Spyder ID и криптографические ключи сообщений не входят в финансовый профиль.")
                     .font(.footnote).foregroundStyle(WalletTheme.secondary)
             }

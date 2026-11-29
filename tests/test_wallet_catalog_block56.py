@@ -13,18 +13,17 @@ MODEL = (ROOT / 'Console/WalletCore/WalletCatalogModels.swift').read_text()
 
 class WalletCatalogBlock56Tests(unittest.TestCase):
     def test_market_has_explicit_navigation_and_wallet_actions_remain_visible(self):
-        # Stage 2 removes the ambiguous Assets/Cryptocurrencies picker. The wallet
-        # stays the default; the market has an explicit entry and return action.
+        # User-approved correction: balance/actions/cards remain visible; market and holdings are distinct segments.
+        body = HOME.split('var body: some View {', 1)[1].split('private func refreshWallet()', 1)[0]
         self.assertIn('@State private var selectedSection = WalletHomeSection.assets.rawValue', HOME)
-        self.assertRegex(HOME, r'if selectedSection == WalletHomeSection\.cryptocurrencies\.rawValue\s*\{\s*marketNavigationHeader\s+marketStrip\s+WalletCatalogSection\(catalog: catalog\)')
-        # Spyder 2.0: Vault has a dedicated root; financial section order stays intact.
-        self.assertRegex(HOME, r'else\s*\{\s*portfolioCard\s+quickActions\s+assetsSection\s+recentSection\s+marketEntry')
-        self.assertIn('SpyderIDVisualPreview(tabRoot: true)', (ROOT / 'Console/WalletRootView.swift').read_text())
+        order = [body.index(t) for t in ('portfolioCard', 'quickActions', 'cardsEntry(onCards)', 'Picker("Каталог"', 'if selectedSection == WalletHomeSection.cryptocurrencies.rawValue')]
+        self.assertEqual(order, sorted(order))
+        self.assertIn('Text("Активы").tag(WalletHomeSection.assets.rawValue)', body)
+        self.assertIn('Text("Криптовалюты").tag(WalletHomeSection.cryptocurrencies.rawValue)', body)
+        self.assertIn('Котировки · не баланс кошелька', body)
+        self.assertIn('WalletCatalogSection(catalog: catalog)', body)
+        self.assertRegex(body, r'else\s*\{\s*assetsSection\s+recentSection')
         self.assertNotIn('SpyderIDPreviewEntry', HOME)
-        self.assertIn('selectedSection = WalletHomeSection.cryptocurrencies.rawValue', HOME)
-        self.assertIn('selectedSection = WalletHomeSection.assets.rawValue', HOME)
-        self.assertIn('Label("Вернуться в кошелёк", systemImage: "chevron.left")', HOME)
-        self.assertNotIn('walletSectionPicker', HOME)
 
     def test_real_bounded_market_api(self):
         self.assertIn('api.coingecko.com/api/v3/coins/markets', STORE)

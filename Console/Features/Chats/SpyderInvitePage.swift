@@ -65,28 +65,18 @@ struct SpyderInvitePage: View {
                             .font(.subheadline)
                             .foregroundStyle(WalletTheme.secondary)
                     }
-                    HStack(spacing: 10) {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundStyle(WalletTheme.secondary)
-                        TextField("Имя пользователя (@username)", text: $lookup)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .submitLabel(.search)
-                            .task(id: lookup) {
-                                do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
-                                guard !Task.isCancelled else { return }
-                                await chat.searchUsers(lookup)
-                            }
-                        if !lookup.isEmpty {
-                            Button { lookup = "" } label: { Image(systemName: "xmark.circle.fill") }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Очистить поиск")
-                                .frame(minWidth: 44, minHeight: 44)
+                    if lookup.isEmpty && !chat.contacts.isEmpty {
+                        Text("Контакты").font(.headline)
+                        ForEach(chat.contacts.filter { chat.contactPreferences[$0.id]?.hidden != true }) { person in
+                            Button { open(person) } label: {
+                                HStack(spacing: 12) {
+                                    SpyderProfileAvatarView(motion: person.avatar?.motion ?? .quiet, accent: person.avatar?.color ?? .blue, diameter: 44, animate: false, seed: person.avatar?.seed ?? person.id)
+                                    VStack(alignment: .leading) { Text(person.name).font(.headline); if let name = person.username { Text("@" + name).font(.caption).foregroundStyle(WalletTheme.secondary) } }
+                                    Spacer(); Image(systemName: "chevron.right").font(.caption)
+                                }.frame(minHeight: 48)
+                            }.buttonStyle(.plain)
                         }
                     }
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 52)
-                    .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 16))
                     if chat.searching { ProgressView("Ищем пользователей…") }
                     ForEach(chat.searchResults) { person in
                         HStack(spacing: 12) {
@@ -158,7 +148,7 @@ struct SpyderInvitePage: View {
                             .font(.subheadline.weight(.medium))
                     }
                     .padding(15)
-                    .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 18))
+                    .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
 
                     DisclosureGroup(isExpanded: $showMyInvite) {
                         VStack(alignment: .leading, spacing: 12) {
@@ -199,7 +189,7 @@ struct SpyderInvitePage: View {
                             .font(.subheadline.weight(.medium))
                     }
                     .padding(15)
-                    .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 18))
+                    .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
                     if !chat.inviteHistory.isEmpty {
                         DisclosureGroup(isExpanded: $showRecentConnections) {
                             VStack(alignment: .leading, spacing: 10) {
@@ -236,8 +226,14 @@ struct SpyderInvitePage: View {
                 .padding(20)
             }
             .background(WalletTheme.canvas.ignoresSafeArea())
+            .searchable(text: $lookup, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Имя или @username")
+            .task(id: lookup) {
+                do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+                guard !Task.isCancelled else { return }
+                await chat.searchUsers(lookup)
+            }
             .navigationTitle("Новый чат")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.large)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
             .fullScreenCover(isPresented: $showingTouch) {
                 WalletTouchView(onConnect: { contact in

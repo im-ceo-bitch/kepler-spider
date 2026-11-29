@@ -118,7 +118,7 @@ struct WalletAddressBookView: View {
             .accessibilityLabel("Удалить получателя \(entry.name)")
         }
         .padding(14)
-        .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
+        .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
     }
 
     private func recipientLabel(_ entry: WalletAddressEntry) -> some View {

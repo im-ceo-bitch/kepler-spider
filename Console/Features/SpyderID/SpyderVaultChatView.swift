@@ -23,7 +23,7 @@ struct SpyderVaultChatView: View {
                 Label(sidText("Локальное зашифрованное хранилище", "Local encrypted storage"), systemImage: "checkmark.shield")
                     .font(.footnote).foregroundStyle(WalletTheme.secondary).frame(maxWidth: .infinity)
                 Text(sidText("Найдите аккаунт по названию или нажмите + для сохранения нового. Не вводите пароли в поле поиска.", "Find an account by name or tap + to save a new one. Do not enter passwords in search."))
-                    .font(.subheadline).padding(14).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
+                    .font(.subheadline).padding(14).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
                 if !query.isEmpty {
                     // Search input is not echoed into a transcript; it could accidentally contain a secret.
                     if results.isEmpty {
@@ -45,7 +45,7 @@ struct SpyderVaultChatView: View {
                                     Text(sidText("Пароль", "Password")).font(.caption).foregroundStyle(WalletTheme.secondary)
                                     Spacer(); Text("••••••••••••"); Image(systemName: "chevron.right").font(.caption)
                                 }
-                            }.padding(16).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
+                            }.padding(16).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
                         }.buttonStyle(.plain).accessibilityHint(sidText("Открыть защищённую запись", "Open protected record"))
                     }
                 }
@@ -53,25 +53,29 @@ struct SpyderVaultChatView: View {
         }
         .background(WalletTheme.canvas)
         .safeAreaInset(edge: .bottom) {
-            HStack(spacing: 10) {
-                Button { editor = SpyderIDRecord(kind: .passwords) } label: {
-                    Image(systemName: "plus.circle").font(.title2).foregroundStyle(WalletTheme.accentText).frame(width: 44, height: 44)
-                }.accessibilityLabel(sidText("Сохранить аккаунт", "Save an account"))
-                TextField(sidText("Найти аккаунт…", "Find account…"), text: $draft)
-                    .autocorrectionDisabled().submitLabel(.search).onSubmit(search)
-                    .padding(12).background(WalletTheme.surface, in: Capsule())
-                Button(action: search) {
-                    Image(systemName: "arrow.up").font(.headline).foregroundStyle(WalletTheme.contrast)
-                        .frame(width: 44, height: 44).background(WalletTheme.accent, in: Circle())
-                }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .accessibilityLabel(sidText("Найти", "Search"))
-            }.padding(.horizontal, WalletTheme.pageInset).padding(.vertical, 8).background(WalletTheme.canvas)
+            if #available(iOS 26.0, *) { GlassEffectContainer(spacing: 10) { composer } }
+            else { composer.background(.bar) }
         }
         .navigationTitle("Spyder Vault").navigationBarTitleDisplayMode(.inline)
         .sheet(item: $editor) { SIDEditView(initial: $0).environmentObject(store) }
         .privacySensitive().modifier(SIDPrivacyShield())
         .onChange(of: phase) { _, value in if value == .background { clear() } }
         .onChange(of: store.unlocked) { _, open in if !open { clear() } }
+    }
+    private var composer: some View {
+            HStack(spacing: 10) {
+                Button { editor = SpyderIDRecord(kind: .passwords) } label: {
+                    Image(systemName: "plus").font(.headline).frame(width: 44, height: 44)
+                }.buttonStyle(.plain).modifier(SpyderComposerGlass(interactive: true)).accessibilityLabel(sidText("Сохранить аккаунт", "Save an account"))
+                TextField(sidText("Найти аккаунт…", "Find account…"), text: $draft)
+                    .autocorrectionDisabled().submitLabel(.search).onSubmit(search)
+                    .padding(12).modifier(SpyderComposerGlass(interactive: false))
+                Button(action: search) {
+                    Image(systemName: "arrow.up").font(.headline).foregroundStyle(WalletTheme.contrast)
+                        .frame(width: 44, height: 44).background(WalletTheme.accent, in: Circle())
+                }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel(sidText("Найти", "Search"))
+            }.padding(.horizontal, WalletTheme.pageInset).padding(.vertical, 8)
     }
     private func search() { query = draft.trimmingCharacters(in: .whitespacesAndNewlines); draft = "" }
     private func clear() { draft = ""; query = ""; editor = nil }

@@ -16,17 +16,30 @@ struct WalletSettingsView: View {
     @State private var vaultError: String?
     @EnvironmentObject private var access: WalletAccess
 
+    private let identitySections: AnyView?
+    private let onOpenCards: (() -> Void)?
+
+    init(identitySections: AnyView? = nil, onOpenCards: (() -> Void)? = nil) {
+        self.identitySections = identitySections; self.onOpenCards = onOpenCards
+    }
+
     var body: some View {
         List {
+            if let identitySections { identitySections }
             Section {
                 NavigationLink {
                     WalletAccountsView(embedded: true)
                 } label: {
                     Label("Управление кошельками", systemImage: "wallet.bifold")
                 }
+                if let onOpenCards {
+                    Button(action: onOpenCards) { Label("Мои карты · тестовые", systemImage: "creditcard") }
+                }
+                NavigationLink { WalletSecurityCenterView(showsRecoveryLink: false) } label: { Label("Защита операций", systemImage: "lock.shield") }
+                NavigationLink { WalletAddressBookView() } label: { Label("Адресная книга", systemImage: "person.crop.rectangle.stack") }
                 Toggle(isOn: Binding(get: { access.appLockEnabled }, set: { access.setAppLockEnabled($0) })) {
                     Label("Блокировка приложения", systemImage: "faceid")
-                }.tint(WalletTheme.accent)
+                }
                 Text("По умолчанию выключена. Доступ к секретной фразе и подпись операций остаются защищены.")
                     .font(.footnote).foregroundStyle(WalletTheme.secondary)
             } header: {
@@ -103,8 +116,9 @@ struct WalletSettingsView: View {
         .tint(WalletTheme.ink)
         .headerProminence(.increased)
         .scrollContentBackground(.hidden)
-        .background(WalletTheme.surface.ignoresSafeArea())
-        .navigationTitle("Настройки кошелька")
+        .background((identitySections == nil ? WalletTheme.surface : WalletTheme.canvas).ignoresSafeArea())
+        .navigationTitle(identitySections == nil ? "Настройки кошелька" : "Spyder ID")
+        .navigationBarTitleDisplayMode(.large)
         .onChange(of: scenePhase) { _, phase in if phase == .background { clearRecovery() } }
         .onChange(of: access.activeWalletID) { _, _ in clearRecovery(); backupCloudSuccess = false }
         .onChange(of: access.unlocked) { _, open in if !open { clearRecovery() } }
@@ -112,12 +126,10 @@ struct WalletSettingsView: View {
         .sheet(isPresented: $showDevnetSettings) {
             SpiderDevnetSettingsView()
                 .presentationDragIndicator(.visible)
-                .presentationCornerRadius(30)
         }
         .sheet(isPresented: $showBackup, onDismiss: { backupWords.removeAll() }) {
             WalletRecoverySheet(words: backupWords)
                 .presentationDragIndicator(.visible)
-                .presentationCornerRadius(30)
         }
         .confirmationDialog("Сохранить фразу в iCloud Keychain?", isPresented: $confirmingCloudBackup, titleVisibility: .visible) {
             Button("Сохранить в iCloud Keychain") { saveCloudBackup() }

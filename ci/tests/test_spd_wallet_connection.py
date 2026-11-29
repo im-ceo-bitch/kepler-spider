@@ -6,7 +6,8 @@ def read(path): return (ROOT / path).read_text()
 class SPDConnectionChecks(unittest.TestCase):
     def test_visible_even_before_configuration(self):
         h = read('Console/Features/Wallet/WalletHomeView.swift')
-        self.assertRegex(h, r'portfolioCard\s+quickActions\s+assetsSection')
+        self.assertLess(h.index('portfolioCard\n'), h.index('assetsSection\n'))
+        self.assertIn('Text("Активы").tag(WalletHomeSection.assets.rawValue)', h)
         self.assertIn('"Подключить SPD"', h)
         self.assertIn('spdAssetEntry', h.split('private var assetsSection:', 1)[1].split('private var assetDivider:', 1)[0])
         self.assertIn('WalletReceiveView(spd: true)', h)

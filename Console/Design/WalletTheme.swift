@@ -4,7 +4,8 @@ import UIKit
 // Spyder 2.0 adaptive palette; QR codes and fixed brand artwork keep their own contrast.
 enum WalletTheme {
     static let pageInset: CGFloat = 20
-    static let cornerRadius: CGFloat = 16
+    static let cornerRadius: CGFloat = 28
+    static let financialCardRadius: CGFloat = 32
     static let ink = adaptive(0x111111, 0xF5F5F5)
     static let secondary = adaptive(0x616161, 0xAAAAAA)
     static let canvas = adaptive(0xFFFFFF, 0x101010)
@@ -52,7 +53,19 @@ struct WalletCard<Content: View>: View {
         content
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
+            .modifier(SpyderCardSurface())
+    }
+}
+
+struct SpyderCardSurface: ViewModifier {
+    var radius: CGFloat = WalletTheme.cornerRadius
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.background(WalletTheme.surface, in: ConcentricRectangle(corners: .concentric(minimum: radius), isUniform: true))
+                .containerShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        } else {
+            content.background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+        }
     }
 }
 

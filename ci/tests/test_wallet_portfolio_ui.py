@@ -13,9 +13,11 @@ RECEIVE = (ROOT / 'Console/Features/Wallet/WalletTransferView.swift').read_text(
 class WalletPortfolioUIRegressions(unittest.TestCase):
     def test_header_stays_outside_scrolling_content(self):
         body = HOME.split('var body: some View {', 1)[1].split('private func refreshWallet()', 1)[0]
-        self.assertRegex(body, r'VStack\(spacing:\s*0\)\s*\{\s*walletHeader')
-        self.assertLess(body.index('walletHeader'), body.index('ScrollView(showsIndicators: false)'))
-        self.assertIn('.background(WalletTheme.canvas)', body)
+        self.assertIn('.navigationTitle("Кошелёк")', ROOT_VIEW)
+        self.assertIn('.navigationBarTitleDisplayMode(.large)', ROOT_VIEW)
+        self.assertIn('Picker("Финансовый режим"', ROOT_VIEW)
+        self.assertIn('ScrollView(showsIndicators: false)', body)
+        self.assertIn('.background(WalletTheme.canvas.ignoresSafeArea())', body)
 
     def test_assets_are_live_store_data_not_demo_balances(self):
         self.assertIn('publicAssets.balances[chain]', HOME)
@@ -40,7 +42,8 @@ class WalletPortfolioUIRegressions(unittest.TestCase):
         self.assertIn('selected == .spdDevnet && !spider.hasConfiguration', RECEIVE)
 
     def test_devnet_visible_before_configuration_and_explicitly_test_only(self):
-        self.assertRegex(HOME, r'portfolioCard\s+quickActions\s+assetsSection')
+        self.assertLess(HOME.index('portfolioCard\n'), HOME.index('assetsSection\n'))
+        self.assertIn('Text("Активы").tag(WalletHomeSection.assets.rawValue)', HOME)
         self.assertIn('"Подключить SPD"', HOME)
         self.assertIn('spdAssetEntry', HOME.split('private var assetsSection:', 1)[1].split('private var assetDivider:', 1)[0])
         self.assertIn('SPD · тестовая сеть', HOME)

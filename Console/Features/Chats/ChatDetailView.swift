@@ -77,8 +77,8 @@ struct ChatDetailView: View {
                     if let id { proxy.scrollTo(id, anchor: .bottom) }
                 }
             }
-            composer
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         .background(WalletTheme.canvas.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -147,7 +147,18 @@ struct ChatDetailView: View {
         } message: { Text(chat.errorMessage ?? "") }
     }
 
+    @ViewBuilder
     private var composer: some View {
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: 9) { composerContent }
+                .padding(.horizontal, 12).padding(.vertical, 8)
+        } else {
+            composerContent.padding(.horizontal, 12).padding(.vertical, 8)
+                .background(.bar)
+        }
+    }
+
+    private var composerContent: some View {
         HStack(alignment: .bottom, spacing: 9) {
             Menu {
                 Button(action: onOpenContact) { Label("Профиль собеседника", systemImage: "person.crop.circle") }
@@ -155,31 +166,30 @@ struct ChatDetailView: View {
                 Button { showingSecurity = true } label: { Label("Проверить ключи", systemImage: "lock.shield") }
             } label: {
                 Image(systemName: "plus").font(.body.weight(.medium)).frame(width: 44, height: 44)
-                    .background(WalletTheme.surface, in: Circle())
-            }.accessibilityLabel("Другие действия в чате")
+                    
+            }.modifier(SpyderComposerGlass(interactive: true)).accessibilityLabel("Другие действия в чате")
             TextField("Сообщение…", text: $draft, axis: .vertical)
                 .font(.body).lineLimit(1...5).focused($composerFocused)
                 .submitLabel(.send).onSubmit(send)
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .frame(minHeight: 44)
-                .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .modifier(SpyderComposerGlass(interactive: false))
             Button(action: send) {
                 Group { if sending { ProgressView().tint(.white) } else { Image(systemName: "arrow.up").font(.headline) } }
                     .foregroundStyle(.white).frame(width: 44, height: 44)
                     .background(canSend ? WalletTheme.accent : Color.gray, in: Circle())
-            }.disabled(!canSend).accessibilityLabel("Отправить сообщение")
+            }.buttonStyle(.plain).disabled(!canSend).accessibilityLabel("Отправить сообщение")
         }
-        .foregroundStyle(WalletTheme.ink).padding(.horizontal, 12).padding(.vertical, 8)
-        .background(WalletTheme.canvas).overlay(alignment: .top) { WalletTheme.divider.frame(height: 0.5) }
+        .foregroundStyle(WalletTheme.ink)
     }
 
     private func messageRow(_ message: SpyderServerMessage) -> some View {
         let outgoing = chat.isOutgoing(message)
         let payment = message.verified ? SpyderPaymentEnvelope.decode(message.text) : nil
         let transfer = message.verified ? SpyderTransferEnvelope.decode(message.text) : nil
-        let darkBubble = outgoing && payment == nil && transfer == nil
-        let bubbleShape = UnevenRoundedRectangle(topLeadingRadius: 19, bottomLeadingRadius: outgoing ? 19 : 5,
-            bottomTrailingRadius: outgoing ? 5 : 19, topTrailingRadius: 19)
+        let invalidPayment = message.text.hasPrefix(SpyderPaymentEnvelope.prefix) && payment == nil
+        let darkBubble = outgoing && payment == nil && transfer == nil && !invalidPayment
+        let bubbleShape = RoundedRectangle(cornerRadius: 24, style: .continuous)
         return HStack(alignment: .bottom, spacing: 0) {
             if outgoing { Spacer(minLength: 44) }
             VStack(alignment: .leading, spacing: 7) {
@@ -203,6 +213,9 @@ struct ChatDetailView: View {
                         Button("Выбрать сумму") { openPayment(asset: payment.asset) }.font(.subheadline.weight(.medium))
                     }
                     Text("Средства не переводились").font(.caption2).foregroundStyle(.secondary)
+                } else if invalidPayment {
+                    Label("Платёжные реквизиты", systemImage: "wallet.bifold").font(.subheadline.weight(.semibold))
+                    Text("Срок истёк или данные не поддерживаются. Запросите новые реквизиты.").font(.caption).foregroundStyle(WalletTheme.secondary)
                 } else {
                     Text(SpyderPaymentEnvelope.preview(message.text)).font(.body)
                         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
@@ -217,8 +230,8 @@ struct ChatDetailView: View {
             }
             .padding(.horizontal, 13).padding(.vertical, 9)
             .foregroundStyle(darkBubble ? Color.white : WalletTheme.ink)
-            .background(darkBubble ? WalletTheme.accent : WalletTheme.surface, in: bubbleShape)
-            .overlay(bubbleShape.stroke(payment != nil || transfer != nil ? WalletTheme.divider : Color.clear, lineWidth: 1))
+            .background(darkBubble ? Color(red: 0.15, green: 0.15, blue: 0.16) : WalletTheme.surface, in: bubbleShape)
+            .overlay(bubbleShape.stroke(payment != nil || transfer != nil || invalidPayment ? WalletTheme.divider : Color.clear, lineWidth: 1))
             .contextMenu {
                 Button { UIPasteboard.general.string = SpyderPaymentEnvelope.preview(message.text) } label: {
                     Label("Копировать", systemImage: "doc.on.doc")
@@ -293,4 +306,16 @@ private struct SpyderChatMessageFramesKey: PreferenceKey {
 private struct SpyderChatViewportKey: PreferenceKey {
     static var defaultValue = CGRect.zero
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
+}
+
+/// System optical material only on controls, never on messages.
+struct SpyderComposerGlass: ViewModifier {
+    let interactive: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular.interactive(interactive), in: .capsule)
+        } else {
+            content.background(WalletTheme.surface, in: Capsule())
+        }
+    }
 }

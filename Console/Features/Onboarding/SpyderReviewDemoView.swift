@@ -37,7 +37,7 @@ struct SpyderReviewDemoView: View {
             .sheet(isPresented: $showTransfer) { transferSheet }
             .sheet(isPresented: $showAuth) { authSheet }
             .sheet(isPresented: $showConnected) { connectedSheet }
-        .tint(WalletTheme.accentText)
+        .tint(WalletTheme.ink)
         .onChange(of: phase) { _, next in if next == .background { revealed = nil; editing = nil; draft = ""; amount = ""; showTransfer = false; showAuth = false; showConnected = false } }
         .privacySensitive()
     }
@@ -88,9 +88,10 @@ struct SpyderReviewDemoView: View {
     }
     private var identity: some View {
         VStack(alignment: .leading, spacing: 16) {
+            Text("Spyder ID").font(.largeTitle.bold())
             WalletCard {
-                HStack(spacing: 12) {
-                    Image(systemName: "person.crop.circle.fill").font(.system(size: 44))
+                HStack(spacing: 18) {
+                    Image(systemName: "person.crop.circle.fill").font(.system(size: 88))
                     VStack(alignment: .leading) { Text("Spyder ID").font(.title2.bold()); Text("@" + model.username).foregroundStyle(WalletTheme.secondary) }
                     Spacer(); Image(systemName: "testtube.2")
                 }
@@ -127,7 +128,7 @@ struct SpyderReviewDemoView: View {
             Button { tab = 2 } label: { Label("Spyder Vault", systemImage: "lock.fill") }.buttonStyle(SpyderActionButtonStyle(.secondary))
             Text(t("Локальный тестовый диалог", "Local sample conversation")).font(.headline)
             ForEach(model.messages) { message in
-                HStack { if message.outgoing { Spacer(minLength: 32) }; Text(message.text).padding(12).foregroundStyle(message.outgoing ? WalletTheme.contrast : WalletTheme.ink).background(message.outgoing ? WalletTheme.accent : WalletTheme.surface, in: RoundedRectangle(cornerRadius: 16)); if !message.outgoing { Spacer(minLength: 32) } }
+                HStack { if message.outgoing { Spacer(minLength: 32) }; Text(message.text).padding(12).foregroundStyle(message.outgoing ? WalletTheme.onInk : WalletTheme.ink).background(message.outgoing ? WalletTheme.ink : WalletTheme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous)); if !message.outgoing { Spacer(minLength: 32) } }
             }
             HStack { TextField(t("Тестовое сообщение", "Sample message"), text: $draft).textFieldStyle(.roundedBorder); Button { if model.send(draft) { draft = "" } } label: { Image(systemName: "arrow.up.circle.fill").font(.title2).frame(width: 44, height: 44) }.accessibilityLabel(t("Добавить локально", "Add locally")) }
             Text(t("Сообщения не отправляются в сеть. Не вводите личные данные.", "Messages are not sent to the network. Do not enter personal data.")).font(.footnote).foregroundStyle(WalletTheme.secondary)

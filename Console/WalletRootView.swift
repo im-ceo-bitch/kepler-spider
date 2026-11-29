@@ -15,6 +15,7 @@ private enum SpyderNetworkPage: Hashable {
 struct WalletRootView: View {
     private enum MoneyMode: String { case fiat, crypto }
     @State private var moneyMode: MoneyMode = .crypto
+    @State private var requestedCards = false
     @StateObject private var fiat = SpyderPayModel()
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var chat: SpyderChatStore
@@ -32,9 +33,11 @@ struct WalletRootView: View {
         // Do not override UITabBarAppearance or add a custom glass/material background.
         TabView(selection: $selectedTab) {
             walletNavigation
+                .tint(WalletTheme.ink)
                 .tabItem { Label("Кошелёк", systemImage: "wallet.pass") }
                 .tag(WalletTab.wallet)
             networkNavigation
+                .tint(WalletTheme.ink)
                 .environment(\.spyderChatSectionActive, selectedTab == .chats && presented == nil && !showingLinkInvite)
                 .tabItem { Label("Чаты", systemImage: "message") }
                 .tag(WalletTab.chats)
@@ -48,14 +51,10 @@ struct WalletRootView: View {
             ZStack {
                 if selectedTab == .identity {
                     NavigationStack {
-                        SpyderIdentityHubView(onOpenVault: { selectedTab = .vault })
-                            .toolbar {
-                                ToolbarItem(placement: .topBarTrailing) {
-                                    NavigationLink { WalletSettingsView() } label: {
-                                        Image(systemName: "gearshape").accessibilityLabel("Настройки")
-                                    }
-                                }
-                            }
+                        SpyderIdentityHubView(onOpenVault: { selectedTab = .vault }, onOpenCards: {
+                            selectedTab = .wallet; walletPath.removeAll(); moneyMode = .fiat; requestedCards = true
+                        })
+
                     }
                 } else { Color.clear }
             }
@@ -109,11 +108,27 @@ struct WalletRootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .spyderChatOpenRequested)) { _ in
             openChatAfterNotificationIfNeeded()
         }
-        .onChange(of: moneyMode) { _, mode in if mode == .crypto { fiat.lock() } }
-        .onChange(of: selectedTab) { _, tab in if tab != .wallet { fiat.lock() } }
-        .onChange(of: scenePhase) { _, phase in if phase == .background { fiat.lock() } }
+        .onChange(of: moneyMode) { _, mode in
+            if mode == .crypto { requestedCards = false; fiat.lock() }
+        }
+        .onChange(of: selectedTab) { _, _ in openRequestedCards() }
+        .onChange(of: fiat.connected) { _, _ in openRequestedCards() }
+        .onChange(of: fiat.busy) { _, _ in openRequestedCards() }
+        .onChange(of: requestedCards) { _, _ in openRequestedCards() }
+        .onChange(of: selectedTab) { _, tab in if tab != .wallet { requestedCards = false; fiat.lock() } }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { requestedCards = false; fiat.lock() }
+            else if phase == .active { openRequestedCards() }
+        }
         .onDisappear { fiat.lock() }
         .background(WalletTheme.canvas.ignoresSafeArea())
+    }
+
+    private func openRequestedCards() {
+        guard requestedCards, selectedTab == .wallet, moneyMode == .fiat,
+              scenePhase == .active, fiat.connected, !fiat.busy else { return }
+        requestedCards = false
+        fiat.open(.card)
     }
 
     private var walletNavigation: some View {
@@ -138,12 +153,20 @@ struct WalletRootView: View {
                         walletPath.append(.activity)
                     }, onAsset: { chain in
                         walletPath.append(.asset(chain))
-                    }, onControlCenter: {
-                        walletPath.append(.center)
+                    }, onCards: {
+                        requestedCards = true
+                        moneyMode = .fiat
                     }, isActive: selectedTab == .wallet && walletPath.isEmpty)
                 }
             }
-            .toolbar(.hidden, for: .navigationBar)
+            .navigationTitle("Кошелёк")
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { selectedTab = .identity } label: { Image(systemName: "person.crop.circle") }
+                        .accessibilityLabel("Spyder ID")
+                }
+            }
             .navigationDestination(for: SpyderWalletPage.self) { destination in
                 walletDestination(destination)
                     .toolbar(.visible, for: .navigationBar)
@@ -162,7 +185,6 @@ struct WalletRootView: View {
             }, onTouch: {
                 presented = .touch
             }, isActive: selectedTab == .chats && networkPath.isEmpty && presented == nil && !showingLinkInvite)
-            .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: SpyderNetworkPage.self) { destination in
                 networkDestination(destination)
                     .toolbar(.visible, for: .navigationBar)

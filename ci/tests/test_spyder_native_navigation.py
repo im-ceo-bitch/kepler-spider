@@ -19,7 +19,8 @@ class NativeNavigationTests(unittest.TestCase):
         self.assertIn('if selectedTab == .vault { SpyderIDVisualPreview(tabRoot: true) }', root)
         self.assertIn('.onDisappear { store.lock() }', read('Console/Features/SpyderID/SpyderIDVisualPreview.swift'))
         self.assertIn('.pickerStyle(.segmented)', root)
-        self.assertIn('.pickerStyle(.segmented)', read('Console/Features/Chats/ChatsHomeView.swift'))
+        self.assertIn('.searchable(text: $search', read('Console/Features/Chats/ChatsHomeView.swift'))
+        self.assertNotIn('.pickerStyle(.segmented)', read('Console/Features/Chats/ChatsHomeView.swift'))
         self.assertIn('Toggle(isOn:', read('Console/Features/Settings/WalletSettingsView.swift'))
     def test_waiting_is_recoverable_without_removing_proximity_gates(self):
         s=read('Console/Features/Touch/SpyderTouchService.swift')

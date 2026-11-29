@@ -127,7 +127,7 @@ struct WalletControlCenterView: View {
                 .foregroundStyle(WalletTheme.secondary)
             }
             .padding(17)
-            .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 23))
+            .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
 
             VStack(spacing: 2) {
                 controlRow("Мои кошельки", detail: "Создание, импорт и переключение", symbol: "wallet.pass", action: onAccounts)
@@ -139,7 +139,7 @@ struct WalletControlCenterView: View {
                 controlRow("Адресная книга", detail: "Проверенные публичные адреса по сетям", symbol: "person.crop.rectangle.stack", action: onAddressBook)
             }
             .padding(.horizontal, 15)
-            .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 23))
+            .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
 
             Toggle(isOn: $privacyHidden) {
                 Label("Скрывать балансы", systemImage: "eye.slash")
@@ -147,7 +147,7 @@ struct WalletControlCenterView: View {
             }
             .tint(WalletTheme.accent)
             .padding(17)
-            .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 23))
+            .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
         }
         .foregroundStyle(WalletTheme.ink)
     }
@@ -177,13 +177,13 @@ struct WalletControlCenterView: View {
             }
             .padding(18)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 23))
+            .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
 
             VStack(spacing: 2) {
                 controlRow("Открыть Spyder Network", detail: "Профиль, контакты и настройки чата", symbol: "message", action: onNetwork)
             }
             .padding(.horizontal, 15)
-            .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 23))
+            .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
         }
         .foregroundStyle(WalletTheme.ink)
     }
@@ -193,7 +193,7 @@ struct WalletControlCenterView: View {
             controlRow("Настройки приложения", detail: "Язык, тема, анимации и диагностика", symbol: "gearshape", action: onSettings)
         }
         .padding(.horizontal, 15)
-        .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 23))
+        .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
     }
 
     private func controlRow(_ title: String, detail: String, symbol: String, action: @escaping () -> Void) -> some View {

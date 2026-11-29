@@ -6,6 +6,7 @@ struct WalletSecurityCenterView: View {
     @EnvironmentObject private var access: WalletAccess
     @State private var localSeedAvailable = false
     @State private var cloudCopyFound = false
+    var showsRecoveryLink = true
 
     var body: some View {
         ScrollView(showsIndicators: false) {
@@ -14,7 +15,7 @@ struct WalletSecurityCenterView: View {
                     Image(systemName: "lock.shield.fill")
                         .font(.system(size: 26))
                         .frame(width: 58, height: 58)
-                        .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 19))
+                        .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Безопасность кошелька")
                             .font(.system(size: 25, weight: .bold))
@@ -34,6 +35,7 @@ struct WalletSecurityCenterView: View {
                             .font(.footnote).foregroundStyle(WalletTheme.secondary)
                     }
                 }
+                if showsRecoveryLink {
                 NavigationLink {
                     WalletSettingsView()
                 } label: {
@@ -50,9 +52,10 @@ struct WalletSecurityCenterView: View {
                             .foregroundStyle(WalletTheme.secondary)
                     }
                     .padding(18)
-                    .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 23))
+                    .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                }
                 Button {
                     dismiss()
                     access.lock()

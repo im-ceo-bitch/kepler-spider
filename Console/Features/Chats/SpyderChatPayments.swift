@@ -77,7 +77,7 @@ struct SpyderPaymentEnvelope: Codable, Equatable {
         if let payment = decode(text) {
             return payment.kind == .request ? "Запрос реквизитов · " + payment.asset.ticker : "Реквизиты · " + payment.asset.ticker
         }
-        if text.hasPrefix(prefix) { return "Платёжные реквизиты недоступны" }
+        if text.hasPrefix(prefix) { return "Реквизиты · требуют обновления" }
         if text.hasPrefix("spyder:originals:") { return "Стикер скрыт" }
         return text
     }

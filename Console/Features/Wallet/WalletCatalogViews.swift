@@ -180,7 +180,7 @@ struct WalletCatalogSection: View {
                         }
                     }
                 }
-                .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 25))
+                .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
             }
             if catalog.canLoadMore && !filtering {
                 Button {

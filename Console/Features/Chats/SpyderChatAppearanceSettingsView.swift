@@ -27,7 +27,7 @@ struct SpyderChatAppearanceSettingsView: View {
                     Text("Привет!")
                         .font(.body)
                         .padding(12)
-                        .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 18))
+                        .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
                     HStack {
                         Spacer(minLength: 48)
                         Text("Привет, как дела?")
@@ -52,7 +52,7 @@ struct SpyderChatAppearanceSettingsView: View {
                 }
                 .tint(WalletTheme.ink)
                 .padding(16)
-                .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 20))
+                .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
 
                 if peerID != nil {
                     Button("Восстановить оформление личности") {

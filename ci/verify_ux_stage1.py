@@ -19,7 +19,7 @@ checks = {
     "action style has four kinds": "case primary, secondary, tertiary, destructive" in ui,
     "primary touch height >= 52 pt": "kind == .tertiary ? 44 : 52" in ui,
     "legacy button uses capsule": ".background(WalletTheme.accent, in: Capsule())" in ui,
-    "market and wallet choice copy": 'Text("Рынок криптовалют")' in home and 'Label("Вернуться в кошелёк"' in home,
+    "market and wallet choice copy": 'Picker("Каталог"' in home and 'Котировки · не баланс кошелька' in home,
     "mainnet preview separated from SPD sends": 'Другие активы · проверка реквизитов' in home and 'SPD · тестовая сеть' in home,
     "receive uses explicit acknowledgment": 'Label("Показать адрес и QR"' in receive and 'Toggle("Я проверил сеть' not in receive,
     "receiving asset choice marked selected": ".accessibilityAddTraits(selected == item ? .isSelected : [])" in receive,

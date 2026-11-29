@@ -9,9 +9,8 @@ struct SpyderDevnetChatsHomeView: View {
     let onTouch: () -> Void
     let isActive: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var showingVault = false
+    @State private var archiveRevealed = false
     @State private var archived = false
-    @State private var showingContacts = false
     @State private var showHidden = false
     @State private var pendingDelete: SpyderChatPerson?
     @State private var pendingBlock: SpyderChatPerson?
@@ -45,35 +44,28 @@ struct SpyderDevnetChatsHomeView: View {
     }
 
     var body: some View {
-        List {
-            inboxHeader
-            if !showingContacts && !archived && (search.isEmpty || "Spyder Vault".localizedCaseInsensitiveContains(search)) {
-            Section {
-                Button { showingVault = true } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "lock.fill").foregroundStyle(WalletTheme.contrast)
-                            .frame(width: 48, height: 48).background(WalletTheme.accent, in: Circle())
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Spyder Vault").font(.headline)
-                            Text("Личное хранилище").font(.caption).foregroundStyle(WalletTheme.secondary)
+        inbox
+        .navigationTitle(archived ? "Архив" : "Чаты")
+        .navigationBarTitleDisplayMode(.large)
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Поиск")
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                if archived { Button("Все чаты") { archived = false; archiveRevealed = false; search = "" } }
+                else if chat.hasIdentity {
+                    Menu {
+                        Button { archived = true; search = "" } label: { Label("Архив", systemImage: "archivebox") }
+                        if chat.contactPreferences.values.contains(where: { $0.hidden }) {
+                            Button(showHidden ? "Скрыть скрытые" : "Показать скрытые") { showHidden.toggle() }
                         }
-                        Spacer(); Image(systemName: "pin.fill").foregroundStyle(WalletTheme.secondary)
-                    }.frame(minHeight: 56).contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                    } label: { Image(systemName: "ellipsis").accessibilityLabel("Действия с чатами") }
+                }
             }
+            ToolbarItem(placement: .topBarTrailing) {
+                if chat.hasIdentity && !archived { Button(action: onTouch) { Image(systemName: "iphone.radiowaves.left.and.right") }.accessibilityLabel("Spyder Touch") }
             }
-            if chat.hasIdentity {
-                if showingContacts { contactsSection } else { conversationsSection }
-
+            ToolbarItem(placement: .topBarTrailing) {
+                if chat.hasIdentity && !archived { Button(action: onAdd) { Image(systemName: "square.and.pencil") }.accessibilityLabel("Новый чат") }
             }
-        }
-        .sheet(isPresented: $showingVault) { SpyderIDVisualPreview(openChat: true) }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .background(WalletTheme.canvas.ignoresSafeArea())
-        .refreshable {
-            // Native iOS pull-to-refresh indicator appears at the top of the list.
-            await chat.refresh()
         }
         .task(id: "\(isActive)-\(scenePhase == .active)") {
             guard isActive, scenePhase == .active else { return }
@@ -115,137 +107,41 @@ struct SpyderDevnetChatsHomeView: View {
         } message: { Text(chat.errorMessage ?? "") }
     }
 
-    /// The inbox is for finding conversations; identities and preferences live in Spyder ID.
-    private var inboxHeader: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 14) {
-                ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) {
-                    Text("Чаты")
-                        .font(.largeTitle.bold())
-                    Spacer(minLength: 4)
-                    if chat.refreshing { ProgressView().controlSize(.small) }
-                    if chat.hasIdentity {
-                        SpyderNavigationButton(symbol: "iphone.radiowaves.left.and.right", label: "Spyder Touch", action: onTouch)
-                        SpyderNavigationButton(symbol: "square.and.pencil", label: "Новый чат", action: onAdd)
-                    }
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Чаты").font(.largeTitle.bold())
-                    if chat.hasIdentity {
-                        HStack {
-                            SpyderNavigationButton(symbol: "iphone.radiowaves.left.and.right", label: "Spyder Touch", action: onTouch)
-                            SpyderNavigationButton(symbol: "square.and.pencil", label: "Новый чат", action: onAdd)
-                        }
-                    }
-                }
-                }
-                if !chat.hasIdentity {
-                    setup
-                } else {
-                    if !chat.connected {
-                        Label("Нет соединения. Переписки обновятся после подключения.", systemImage: "wifi.slash")
-                            .font(.footnote)
-                            .foregroundStyle(WalletTheme.secondary)
-                    }
-                    if let status = chat.serverStatus, !status.isEmpty {
-                        HStack(alignment: .top, spacing: 10) {
-                            Text(status).font(.footnote).foregroundStyle(WalletTheme.secondary)
-                            Spacer(minLength: 4)
-                            Button("Повторить") { Task { await chat.refresh() } }
-                                .font(.subheadline.weight(.medium))
-                                .frame(minHeight: 44)
-                        }
-                    }
-                    HStack(spacing: 10) {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundStyle(WalletTheme.secondary)
-                        TextField(showingContacts ? "Поиск контактов" : "Поиск переписок", text: $search)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        if !search.isEmpty {
-                            Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Очистить поиск")
-                                .frame(minWidth: 44, minHeight: 44)
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 48)
-                    .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 16))
-                    HStack(spacing: 10) {
-                        Picker("Раздел", selection: $showingContacts) {
-                            Text("Переписки").tag(false)
-                            Text("Контакты").tag(true)
-                        }
-                        .pickerStyle(.segmented)
-                        if !showingContacts || chat.contactPreferences.values.contains(where: { $0.hidden }) {
-                            Menu {
-                                if !showingContacts {
-                                    Button {
-                                        archived.toggle()
-                                    } label: {
-                                        Label(archived ? "Все переписки" : "Открыть архив",
-                                              systemImage: archived ? "tray" : "archivebox")
-                                    }
-                                }
-                                if chat.contactPreferences.values.contains(where: { $0.hidden }) {
-                                    Button {
-                                        showHidden.toggle()
-                                    } label: {
-                                        Label(showHidden ? "Скрыть скрытые" : "Показать скрытые",
-                                              systemImage: showHidden ? "eye.slash" : "eye")
-                                    }
-                                }
-                            } label: {
-                                Image(systemName: "line.3.horizontal.decrease")
-                                    .font(.system(size: 17, weight: .medium))
-                                    .frame(width: 44, height: 44)
-                                    .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 14))
-                            }
-                            .accessibilityLabel("Фильтры переписок")
-                            .accessibilityValue(archived && !showingContacts ? "Архив" : showHidden ? "Включены скрытые чаты" : "Без фильтров")
-                        }
-                    }
-                    if archived && !showingContacts {
-                        Label("Архив переписок", systemImage: "archivebox")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(WalletTheme.secondary)
-                    }
-                }
+    @ViewBuilder
+    private var inbox: some View {
+        if #available(iOS 18.0, *) {
+            inboxList.onScrollGeometryChange(for: CGFloat.self) { geometry in
+                geometry.contentOffset.y + geometry.contentInsets.top
+            } action: { _, offset in
+                guard !archived && search.isEmpty else { return }
+                if offset < -72 && chat.conversations.contains(where: { $0.preferences.archived == true }) { archiveRevealed = true }
+                else if offset > 24 { archiveRevealed = false }
             }
-            .foregroundStyle(WalletTheme.ink)
-            .listRowInsets(EdgeInsets(top: 12, leading: 20, bottom: 12, trailing: 20))
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-        }
+        } else { inboxList }
     }
 
-    private var contactsSection: some View {
-        Section {
-            if visibleContacts.isEmpty {
-                Text(search.isEmpty ? "Пока нет контактов" : "Контакты не найдены")
-                    .foregroundStyle(WalletTheme.secondary).font(.subheadline)
-                    .listRowSeparator(.hidden)
-            }
-            ForEach(visibleContacts, id: \.id) { person in
-                Button { open(person) } label: {
-                    HStack(spacing: 12) {
-                        SpyderProfileAvatarView(motion: person.avatar?.motion ?? .quiet,
-                            accent: person.avatar?.color ?? .blue, diameter: 44,
-                            animate: false, seed: person.avatar?.seed ?? person.id)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(person.name).font(.headline)
-                            if let username = person.username, !username.isEmpty {
-                                Text("@" + username).font(.caption).foregroundStyle(WalletTheme.secondary)
-                            }
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(WalletTheme.secondary)
-                    }.padding(.vertical, 4).contentShape(Rectangle())
-                }.buttonStyle(.plain)
+    private var inboxList: some View {
+        List {
+            if !chat.hasIdentity { setup.listRowSeparator(.hidden).listRowBackground(Color.clear) }
+            else {
+                if !chat.connected {
+                    Label("Нет соединения", systemImage: "wifi.slash").font(.footnote).foregroundStyle(WalletTheme.secondary)
+                        .listRowSeparator(.hidden)
+                }
+                if let status = chat.serverStatus, !status.isEmpty {
+                    HStack { Text(status).font(.footnote); Spacer(); Button("Повторить") { Task { await chat.refresh() } } }
+                }
+                if archiveRevealed && !archived && search.isEmpty {
+                    Button { archived = true } label: { Label("Архив", systemImage: "archivebox") }
+                }
+                conversationsSection
             }
         }
+        .listStyle(.plain).scrollContentBackground(.hidden)
+        .background(WalletTheme.canvas)
+        .scrollDismissesKeyboard(.interactively)
+        .scrollBounceBehavior(.always)
+        .refreshable { await chat.refresh() }
     }
 
     private var conversationsSection: some View {
@@ -274,6 +170,9 @@ struct SpyderDevnetChatsHomeView: View {
                                 action: item.preferences.archived == true ? "unarchive" : "archive") }
                         } label: { Label(item.preferences.archived == true ? "Вернуть" : "Архив", systemImage: "archivebox") }
                             .tint(.gray)
+                        Button { toggleMute(item) } label: {
+                            Label(item.preferences.muted ? "Звук" : "Без звука", systemImage: "bell.slash")
+                        }.tint(.orange)
                     }
                     .swipeActions(edge: .leading, allowsFullSwipe: false) {
                         Button {
@@ -281,9 +180,9 @@ struct SpyderDevnetChatsHomeView: View {
                                 action: item.preferences.pinned == true ? "unpin" : "pin") }
                         } label: { Label(item.preferences.pinned == true ? "Открепить" : "Закрепить", systemImage: "pin") }
                             .tint(.orange)
-                        Button { toggleMute(item) } label: {
-                            Label(item.preferences.muted ? "Звук" : "Без звука", systemImage: "bell.slash")
-                        }.tint(.gray)
+                        if item.unread_count > 0 {
+                            Button { markConversationRead(item) } label: { Label("Прочитать", systemImage: "message") }.tint(.gray)
+                        }
                     }
                     .contextMenu {
                         Button("Открыть и выбрать личность") { open(item.peer) }
@@ -301,6 +200,17 @@ struct SpyderDevnetChatsHomeView: View {
     private func open(_ person: SpyderChatPerson) {
         onOpen(WalletContact(id: person.id, name: person.name,
             handle: person.username.map { "@" + $0 } ?? "", letter: String(person.name.prefix(1)), preview: "", time: ""))
+    }
+
+    private func markConversationRead(_ item: SpyderConversationSummary) {
+        let owner = chat.activePersonaID
+        Task {
+            await chat.loadMessages(peer: item.id)
+            guard owner == chat.activePersonaID, scenePhase == .active, isActive else { return }
+            let ids = Set((chat.messageByPeer[item.id] ?? []).map(\.id))
+            await chat.markRead(peer: item.id, visibleIDs: ids)
+            await chat.refresh()
+        }
     }
 
     private func toggleMute(_ item: SpyderConversationSummary) {
@@ -339,7 +249,7 @@ struct SpyderDevnetChatsHomeView: View {
                         }
                         Text(item.typing ? "печатает…" : (chat.conversationPreviews[item.id] ?? "Начать переписку"))
                             .font(.subheadline).foregroundStyle(item.typing ? WalletTheme.ink : WalletTheme.secondary)
-                            .lineLimit(1)
+                            .lineLimit(2)
                         Spacer(minLength: 3)
                         if item.preferences.muted { Image(systemName: "bell.slash.fill").font(.caption) }
                         if item.preferences.pinned == true { Image(systemName: "pin.fill").font(.caption) }

@@ -49,7 +49,7 @@ struct SpyderContactProfilePage: View {
                     infoRow("Username", text: contact.handle.isEmpty ? "Не указан" : contact.handle)
                 }
                 .padding(19)
-                .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
+                .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
 
                 if let bio = peer?.bio, !bio.isEmpty {
                     VStack(alignment: .leading, spacing: 9) {
@@ -58,7 +58,7 @@ struct SpyderContactProfilePage: View {
                     }
                     .padding(19)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
+                    .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
                 }
                 if let status = peer?.status, !status.isEmpty {
                     Text(status).font(.subheadline).foregroundStyle(WalletTheme.secondary)
@@ -80,13 +80,13 @@ struct SpyderContactProfilePage: View {
                         .font(.footnote).foregroundStyle(WalletTheme.secondary)
                 }
                 .padding(19)
-                .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
+                .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
 
                 Button(role: .destructive) { confirmBlock = true } label: {
                     Label("Заблокировать контакт", systemImage: "hand.raised")
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(18)
-                        .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 22))
+                        .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
                 }
             }
             .padding(20)

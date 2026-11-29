@@ -86,7 +86,7 @@ struct WalletTouchView: View {
                             .accessibilityElement(children: .combine)
                             .padding(18)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 18))
+                            .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
                         }
                         if connected == nil && !connecting && (touch.phase == .searching || touch.phase == .ranging) {
                             HStack(spacing: 8) {
@@ -217,7 +217,7 @@ struct WalletTouchView: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity)
-        .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 18))
+        .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
     }
     private func routeToChat() {
         guard let connected, visible, scenePhase == .active, !opened else { return }

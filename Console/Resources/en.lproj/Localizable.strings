@@ -853,3 +853,31 @@
 "Вернитесь в приложение и повторите поиск." = "Return to the app and retry discovery.";
 "Не удалось запустить локальный поиск. Проверь Wi-Fi и разрешение локальной сети." = "Could not start discovery. Check Wi-Fi and local network permission.";
 "Не удалось продолжить поиск. Проверь Wi-Fi и разрешение локальной сети." = "Could not continue discovery. Check Wi-Fi and local network permission.";
+
+/* Spyder Architecture Correction */
+"Учётная запись" = "Account";
+"Сервисы Spyder" = "Spyder services";
+"Общение и приватность" = "Messaging and privacy";
+"Настроить аватар" = "Customize avatar";
+"Карточка личности" = "Identity card";
+"Sign in with Spyder · Preview" = "Sign in with Spyder · Preview";
+"Защита операций" = "Operation security";
+"Мои карты · тестовые" = "My cards · test only";
+"Общий баланс · USD" = "Total balance · USD";
+"Адрес не загружен" = "Address not loaded";
+"Мои карты" = "My cards";
+"Управление тестовыми картами" = "Manage test cards";
+"Virtual Card" = "Virtual Card";
+"Выпуск пока недоступен" = "Issuance not available yet";
+"Котировки · не баланс кошелька" = "Market prices · not wallet balance";
+"Мои активы" = "My assets";
+"Все чаты" = "All chats";
+"Действия с чатами" = "Chat actions";
+"Прочитать" = "Mark as read";
+"Поиск" = "Search";
+"Имя или @username" = "Name or @username";
+"Платёжные реквизиты" = "Payment details";
+"Срок истёк или данные не поддерживаются. Запросите новые реквизиты." = "Expired or unsupported details. Request new payment details.";
+"Реквизиты · требуют обновления" = "Payment details · renewal required";
+"Поиск в хранилище" = "Search vault";
+"Vault Chat" = "Vault Chat";

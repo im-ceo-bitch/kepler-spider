@@ -64,7 +64,8 @@ class WalletCompileRegressions(unittest.TestCase):
 
     def test_home_swiftui_modifiers_stay_inside_conditional_branch(self):
         home = HOME.read_text(encoding='utf-8')
-        self.assertRegex(home, r'if\s+!privacyHidden\s*\{\s*Text\("USD"\)\s*\.font\(')
+        self.assertIn('Text("Общий баланс · USD")', home)
+        self.assertIn('Text(privacyHidden ? "••••••"', home)
         self.assertNotRegex(home, r'(?m)^\s*if\s+[^\n]*\{\s*(?:Text|Image|Label)\([^\n]*\)\s*\}\s*\n\s*\.(?:font|foregroundStyle)\(')
 
     def test_error_and_amount_patterns_are_not_regressed(self):

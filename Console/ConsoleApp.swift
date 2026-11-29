@@ -90,7 +90,7 @@ struct ConsoleApp: App {
             }
             .preferredColorScheme(preferredScheme)
             .environment(\.locale, Locale(identifier: language))
-            .tint(WalletTheme.accent)
+            .tint(WalletTheme.ink)
             .task {
                 // Resolve the public endpoint and refresh identity when the app starts.
                 await spyderChat.refresh()
