@@ -31,10 +31,20 @@ struct SpyderIdentityHubView: View {
                     identityHeader(width: max(1, geometry.size.width - 40))
                     if chat.hasIdentity { shareActions }
                     else { noIdentityHint }
+                    NavigationLink { SpyderUnifiedIdentityView().toolbar(.visible, for: .navigationBar) } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "fingerprint").font(.title2)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Spyder ID · Wallet").font(.headline)
+                                Text("Личность, Vault и сервисы").font(.caption).foregroundStyle(WalletTheme.secondary)
+                            }
+                            Spacer(); Image(systemName: "chevron.right").font(.caption)
+                        }.padding(16).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+                    }.buttonStyle(.plain)
                     profileGroup
                     preferencesGroup
                     discoverabilityGroup
-                    Text("Spyder ID и ключи переписки не связаны с seed-фразой криптовалютного кошелька.")
+                    Text("Текущий профиль переписки и его ключи независимы от нового Spyder ID кошелька.")
                         .font(.footnote).foregroundStyle(WalletTheme.secondary)
                 }
                 .foregroundStyle(WalletTheme.ink).padding(20)

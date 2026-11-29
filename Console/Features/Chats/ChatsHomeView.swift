@@ -9,6 +9,7 @@ struct SpyderDevnetChatsHomeView: View {
     let onProfile: () -> Void
     let isActive: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showingVault = false
     @State private var archived = false
     @State private var showingContacts = false
     @State private var showHidden = false
@@ -46,11 +47,25 @@ struct SpyderDevnetChatsHomeView: View {
     var body: some View {
         List {
             inboxHeader
+            Section {
+                Button { showingVault = true } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "lock.fill").foregroundStyle(WalletTheme.contrast)
+                            .frame(width: 48, height: 48).background(WalletTheme.ink, in: Circle())
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Spyder Vault").font(.headline)
+                            Text("Private encrypted storage").font(.caption).foregroundStyle(WalletTheme.secondary)
+                        }
+                        Spacer(); Image(systemName: "pin.fill").foregroundStyle(WalletTheme.secondary)
+                    }.frame(minHeight: 56).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
             if chat.hasIdentity {
                 if showingContacts { contactsSection } else { conversationsSection }
 
             }
         }
+        .sheet(isPresented: $showingVault) { SpyderIDVisualPreview(openChat: true) }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(WalletTheme.canvas.ignoresSafeArea())

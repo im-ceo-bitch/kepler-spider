@@ -11,7 +11,7 @@ struct SpyderIDPreviewEntry: View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
-                    Text("Spyder ID").font(.title2.weight(.semibold))
+                    Text("Spyder Vault").font(.title2.weight(.semibold))
                     Spacer()
                     Image(systemName: "lock").accessibilityHidden(true)
                 }
@@ -57,20 +57,25 @@ struct SpyderIDVisualPreview: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var store = SpyderIDStore()
-    @State private var category: SpyderIDKind = .passwords
+    let openChat: Bool
+    init(openChat: Bool = false) { self.openChat = openChat }
+    @State private var category: SpyderIDKind? = nil
+    @State private var chatOpened = false
+    @State private var showChat = false
     @State private var query = ""
     @State private var path: [UUID] = []
     @State private var editor: SpyderIDRecord?
     @State private var settings = false
     private var matches: [SpyderIDRecord] {
-        store.records.filter { $0.kind == category && (query.isEmpty ||
+        store.records.filter { (category == nil || $0.kind == category) && (query.isEmpty ||
             ($0.title + " " + $0.website + " " + $0.username + " " + ($0.fileName ?? "") + " " + $0.note + " " + ($0.categoryLabel ?? "")).localizedCaseInsensitiveContains(query)) }
             .sorted { $0.modified > $1.modified }
     }
     var body: some View {
         NavigationStack(path: $path) {
             Group { if store.unlocked { vault } else { locked } }
-                .navigationTitle("Spyder ID").navigationBarTitleDisplayMode(.inline)
+                .navigationTitle("Spyder Vault").navigationBarTitleDisplayMode(.inline)
+                .navigationDestination(isPresented: $showChat) { SpyderVaultChatView().environmentObject(store) }
                 .navigationDestination(for: UUID.self) { id in SIDRecordView(id: id).environmentObject(store) }
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
@@ -94,11 +99,12 @@ struct SpyderIDVisualPreview: View {
             else if phase == .active { store.reload() }
         }
         .onChange(of: store.unlocked) { _, unlocked in
-            if !unlocked { path = []; editor = nil; settings = false; query = "" }
+            if !unlocked { path = []; editor = nil; settings = false; query = ""; showChat = false; chatOpened = false }
+            else if openChat && !chatOpened { chatOpened = true; showChat = true }
         }
         .onDisappear { store.lock() }
     }
-    private func reset() { editor = nil; settings = false; path = []; query = ""; store.lock() }
+    private func reset() { editor = nil; settings = false; path = []; query = ""; showChat = false; store.lock() }
     private var locked: some View {
         SIDPage {
             VStack(spacing: 20) {
@@ -112,57 +118,82 @@ struct SpyderIDVisualPreview: View {
                 }.buttonStyle(SpyderActionButtonStyle()).disabled(store.busy)
                 if let error = store.error { Text(error).foregroundStyle(.red).font(.footnote) }
             }.multilineTextAlignment(.center).padding(.vertical, 24)
-            Label(sidText("Данные хранятся на устройстве. После создания сейфа экспортируйте зашифрованную копию и сохраните ключ восстановления отдельно.", "Data stays on this device. After creating a vault, export an encrypted backup and keep its recovery key separately."), systemImage: "iphone")
+            Label(sidText("Данные хранятся на устройстве. Экспортируйте зашифрованную копию: с отдельным ключом или с seed-фразой выбранного кошелька.", "Data stays on this device. Export an encrypted backup using a separate key or the selected wallet recovery phrase."), systemImage: "iphone")
                 .font(.footnote).foregroundStyle(WalletTheme.secondary)
         }
     }
     private var vault: some View {
-        VStack(spacing: 0) {
-            SIDPage {
-                Text(sidText("Всё важное рядом", "Your essentials, together")).font(.largeTitle.weight(.semibold))
-                TextField(sidText("Поиск по названию, сайту или логину", "Search by title, website or login"), text: $query)
-                    .textFieldStyle(.roundedBorder).autocorrectionDisabled()
-                if matches.isEmpty {
-                    ContentUnavailableView(query.isEmpty ? sidText("Здесь пока пусто", "Nothing here yet") : sidText("Ничего не найдено", "No results"), systemImage: category.symbol,
-                        description: Text(query.isEmpty ? sidText("Добавьте первую запись в этот раздел.", "Add your first item to this section.") : sidText("Попробуйте другой запрос.", "Try another search.")))
-                } else {
-                    VStack(spacing: 0) {
-                        ForEach(matches) { item in
-                            NavigationLink(value: item.id) {
-                                HStack(spacing: 14) {
-                                    Image(systemName: item.passkey == nil ? item.kind.symbol : "person.badge.key.fill").frame(width: 44, height: 44)
-                                        .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 12)).accessibilityHidden(true)
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(item.title + (item.isDraft == true ? sidText(" · Черновик", " · Draft") : "")).font(.headline)
-                                        Text(item.kind == .passwords ? (item.passkey == nil ? item.username : "Passkey · " + item.username) : (item.fileName ?? sidText("Личная заметка", "Personal note")))
-                                            .font(.footnote).foregroundStyle(WalletTheme.secondary)
-                                    }
-                                    Spacer(minLength: 0)
-                                    Image(systemName: "chevron.right").font(.caption).accessibilityHidden(true)
-                                }.padding(.vertical, 14).contentShape(Rectangle())
-                            }.buttonStyle(.plain)
-                            Divider()
-                        }
+        SIDPage {
+            HStack {
+                Text("Private Vault").font(.largeTitle.weight(.semibold))
+                Spacer()
+                Image(systemName: "checkmark.shield").font(.title2).foregroundStyle(.green)
+            }
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(WalletTheme.secondary)
+                TextField(sidText("Поиск в хранилище", "Search vault"), text: $query).autocorrectionDisabled()
+            }.padding(14).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+            Button { showChat = true } label: {
+                HStack {
+                    Image(systemName: "lock.bubble.fill").font(.title2)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Spyder Vault Chat").font(.headline)
+                        Text(sidText("Сохранить или найти данные", "Save or find data")).font(.caption).foregroundStyle(WalletTheme.secondary)
+                    }
+                    Spacer(); Image(systemName: "chevron.right").font(.caption)
+                }.padding(16).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+            }.buttonStyle(.plain)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 12)], spacing: 12) {
+                ForEach(SpyderIDKind.allCases) { kind in
+                    Button { category = category == kind ? nil : kind; query = "" } label: {
+                        VStack(alignment: .leading, spacing: 16) {
+                            HStack {
+                                Image(systemName: kind.symbol).font(.title2)
+                                Spacer()
+                                Text(String(store.records.filter { $0.kind == kind }.count)).foregroundStyle(WalletTheme.secondary)
+                            }
+                            Text(kind.title).font(.headline)
+                        }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(category == kind ? WalletTheme.surface : WalletTheme.canvas, in: RoundedRectangle(cornerRadius: 16))
+                            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(category == kind ? WalletTheme.ink : WalletTheme.divider))
+                    }.buttonStyle(.plain).accessibilityAddTraits(category == kind ? [.isSelected] : [])
+                }
+                Button { category = nil; query = "" } label: {
+                    VStack(alignment: .leading, spacing: 16) {
+                        HStack { Image(systemName: "square.grid.2x2").font(.title2); Spacer(); Text(String(store.records.count)).foregroundStyle(WalletTheme.secondary) }
+                        Text(sidText("Все записи", "All items")).font(.headline)
+                    }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(category == nil ? WalletTheme.surface : WalletTheme.canvas, in: RoundedRectangle(cornerRadius: 16))
+                        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(category == nil ? WalletTheme.ink : WalletTheme.divider))
+                }.buttonStyle(.plain).accessibilityAddTraits(category == nil ? [.isSelected] : [])
+            }
+            Text(category?.title ?? sidText("Недавние записи", "Recent items")).font(.headline)
+            if matches.isEmpty {
+                ContentUnavailableView(sidText("Нет записей", "No items"), systemImage: "lock", description: Text(sidText("Добавьте запись или измените поиск.", "Add an item or change your search.")))
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(matches) { item in
+                        NavigationLink(value: item.id) {
+                            HStack(spacing: 12) {
+                                Image(systemName: item.passkey == nil ? item.kind.symbol : "person.badge.key.fill").frame(width: 44, height: 44)
+                                    .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(item.title + (item.isDraft == true ? " · Draft" : "")).font(.headline)
+                                    Text(item.kind == .passwords ? item.username : (item.fileName ?? item.kind.title)).font(.caption).foregroundStyle(WalletTheme.secondary)
+                                }
+                                Spacer(); Image(systemName: "lock").foregroundStyle(WalletTheme.secondary); Image(systemName: "chevron.right").font(.caption)
+                            }.padding(.vertical, 10).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                        Divider()
                     }
                 }
-                Button(sidText("Добавить", "Add")) { editor = SpyderIDRecord(kind: category) }
-                    .buttonStyle(SpyderActionButtonStyle())
             }
-            HStack(spacing: 0) {
-                ForEach(SpyderIDKind.allCases) { kind in
-                    Button { category = kind; query = "" } label: {
-                        VStack(spacing: 5) {
-                            Image(systemName: kind.symbol).font(.title3)
-                            Text(kind.title).font(.caption)
-                        }.frame(maxWidth: .infinity, minHeight: 56)
-                            .foregroundStyle(category == kind ? WalletTheme.ink : WalletTheme.secondary)
-                            .background(category == kind ? WalletTheme.surface : WalletTheme.canvas, in: RoundedRectangle(cornerRadius: 12))
-                    }.buttonStyle(.plain)
-                        .accessibilityAddTraits(category == kind ? [.isSelected] : [])
-                }
-            }.padding(.horizontal, 12).padding(.vertical, 8).background(WalletTheme.canvas)
+            Menu {
+                ForEach(SpyderIDKind.allCases) { kind in Button(kind.title) { editor = SpyderIDRecord(kind: kind) } }
+            } label: { Label(sidText("Добавить запись", "Add item"), systemImage: "plus").font(.headline).frame(maxWidth: .infinity, minHeight: 52).foregroundStyle(WalletTheme.contrast).background(WalletTheme.ink, in: Capsule()) }
         }
     }
+
 }
 
 private struct SIDEditView: View {
@@ -416,6 +447,8 @@ private struct SIDSettingsView: View {
                         Label(sidText("Зашифрованное хранение на устройстве", "Encrypted on-device storage"), systemImage: "iphone")
                     }
                 }
+                NavigationLink(sidText("Восстановление по seed-фразе", "Seed phrase recovery")) { SpyderSeedBackupView().environmentObject(store) }
+                    .frame(minHeight: 44)
                 NavigationLink(sidText("Резервная копия и восстановление", "Backup and restore")) { SIDBackupView().environmentObject(store) }
                     .frame(minHeight: 44)
                 NavigationLink(sidText("Помощник для документов", "Document assistant")) { SIDAssistantSettings() }

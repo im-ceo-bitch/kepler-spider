@@ -76,6 +76,18 @@ final class SpyderIDStore: ObservableObject {
         let bytes = recovery.withUnsafeBytes { Data($0) }
         return (try SpyderIDCodec.seal(latest, key: recovery), bytes.base64EncodedString(), latest.filter { $0.passkey != nil }.map(\.id))
     }
+    func seedBackup(walletID: String) throws -> (data: Data, passkeyIDs: [UUID]) {
+        guard let key, unlocked else { throw SpyderIDFailure.locked }
+        let latest = try SpyderIDRepository.load(key: key)
+        let bytes = try SpyderSeedRecovery.withWallet(walletID) { try SpyderSeedRecovery.seal(latest, phrase: $0) }
+        return (bytes, latest.filter { $0.passkey != nil }.map(\.id))
+    }
+    func seedRestore(_ data: Data, walletID: String) throws -> Int {
+        guard unlocked else { throw SpyderIDFailure.locked }
+        return try SpyderSeedRecovery.withWallet(walletID) { phrase in
+            try restore(data, recoveryKey: SpyderSeedRecovery.vaultKey(phrase))
+        }
+    }
     func markPasskeysBackedUp(_ ids: [UUID]) throws {
         guard let key, unlocked else { throw SpyderIDFailure.locked }
         records = try SpyderIDRepository.mutate(key: key) { current in
@@ -86,10 +98,13 @@ final class SpyderIDStore: ObservableObject {
         }
     }
     func restore(_ data: Data, recovery: String) throws -> Int {
+        guard let bytes = Data(base64Encoded: recovery.trimmingCharacters(in: .whitespacesAndNewlines)), bytes.count == 32 else { throw SpyderIDFailure.invalidRecord }
+        return try restore(data, recoveryKey: SymmetricKey(data: bytes))
+    }
+    private func restore(_ data: Data, recoveryKey: SymmetricKey) throws -> Int {
         guard let key, unlocked else { throw SpyderIDFailure.locked }
-        guard data.count <= 31 * 1024 * 1024,
-              let bytes = Data(base64Encoded: recovery.trimmingCharacters(in: .whitespacesAndNewlines)), bytes.count == 32 else { throw SpyderIDFailure.invalidRecord }
-        let imported = try SpyderIDCodec.open(data, key: SymmetricKey(data: bytes))
+        guard data.count <= 31 * 1024 * 1024 else { throw SpyderIDFailure.tooLarge }
+        let imported = try SpyderIDCodec.open(data, key: recoveryKey)
         for item in imported { try SpyderIDRepository.validate(item) }
         records = try SpyderIDRepository.mutate(key: key) { current in
             // Exact duplicates skipped; conflicts imported as independent records, never overwrite.

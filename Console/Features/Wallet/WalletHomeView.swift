@@ -36,6 +36,7 @@ struct WalletHomeView: View {
         var id: String { rawValue }
     }
     @State private var showIDPreview = false
+    @State private var showUnifiedID = false
     @State private var showNetworkPortfolio = false
     let onAction: (WalletModal) -> Void
     let onActivity: () -> Void
@@ -67,6 +68,16 @@ struct WalletHomeView: View {
                         assetsSection
                         recentSection
                         marketEntry
+                        Button { showUnifiedID = true } label: {
+                            HStack {
+                                Image(systemName: "fingerprint").font(.title2)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Spyder ID").font(.headline)
+                                    Text("Identity & services").font(.caption).foregroundStyle(WalletTheme.secondary)
+                                }
+                                Spacer(); Image(systemName: "chevron.right").font(.caption)
+                            }.padding(16).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+                        }.buttonStyle(.plain)
                     }
 
                 }
@@ -111,6 +122,12 @@ struct WalletHomeView: View {
                chains.verifiedWalletID == access.activeWalletID {
                 WalletNetworkPortfolioView(address: address, privacyHidden: privacyHidden, walletID: access.activeWalletID, solanaAddress: chains.address(for: .solana), bitcoinAddress: chains.address(for: .bitcoin))
                     .id(access.activeWalletID)
+            }
+        }
+        .sheet(isPresented: $showUnifiedID) {
+            NavigationStack {
+                SpyderUnifiedIdentityView()
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { showUnifiedID = false } } }
             }
         }
         .sheet(isPresented: $showIDPreview) {
