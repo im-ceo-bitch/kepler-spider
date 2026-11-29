@@ -2,6 +2,11 @@ name: Spyder Wallet - TestFlight Cloud Signing
 
 on:
   workflow_dispatch:
+    inputs:
+      preflight_only:
+        description: 'Check Apple API and bundle profiles only (no archive or upload)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -95,7 +100,7 @@ jobs:
           }
           echo 'API key format verified. No P12 or provisioning profile is required in Secrets.' >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Reserve next build number from App Store Connect
+      - name: Check Apple app, provisioning profiles and next build number
         env:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
@@ -161,11 +166,29 @@ jobs:
           bundleURL.searchParams.set('limit', '50');
           const registered = ((await getPage(bundleURL)).data || []).filter(b => b.attributes?.identifier === bundleID);
           if (!registered.length) throw new Error(`Apple Developer App ID ${bundleID} is not accessible to this Team API key.`);
-          const profileURL = new URL('/v1/profiles', API);
-          profileURL.searchParams.set('limit', '1');
-          profileURL.searchParams.set('fields[profiles]', 'profileState');
-          await getPage(profileURL);
-          console.log('Apple provisioning API read access verified for host-only release.');
+          if (registered.length !== 1) throw new Error('Ambiguous Apple bundle registration');
+          const profileURL = new URL(`/v1/bundleIds/${encodeURIComponent(registered[0].id)}/profiles`, API);
+          profileURL.searchParams.set('limit', '100');
+          profileURL.searchParams.set('fields[profiles]', 'profileState,profileType,expirationDate');
+          let profileNext = profileURL.href;
+          let active = 0;
+          let total = 0;
+          let profilePages = 0;
+          while (profileNext) {
+            if (++profilePages > 100) throw new Error('Too many provisioning profile pages');
+            const page = await getPage(profileNext);
+            for (const profile of (page.data || [])) {
+              const a = profile.attributes || {};
+              if (a.profileType === 'IOS_APP_STORE') {
+                total++;
+                if (a.profileState === 'ACTIVE' && Date.parse(a.expirationDate) > Date.now()) active++;
+              }
+            }
+            profileNext = page.links?.next || null;
+          }
+          console.log(`Visible App Store profiles for ${bundleID}: ${total}; active and unexpired: ${active}`);
+          if (!active) console.log('::warning::No active App Store profile visible in Apple API. Xcode-managed profiles may not be listed; automatic signing may create one if authorized.');
+          console.log('REST API read access does NOT prove Xcode cloud-signing permission.');
           
           const buildsURL = new URL(`/v1/apps/${encodeURIComponent(appID)}/builds`, API);
           buildsURL.searchParams.set('fields[builds]', 'version');
@@ -194,6 +217,7 @@ jobs:
           JS
 
       - name: Verify source and run unit tests
+        if: ${{ !inputs.preflight_only }}
         run: |
           set -euo pipefail
           test -s project.yml
@@ -206,6 +230,7 @@ jobs:
           fi
 
       - name: Generate Xcode project
+        if: ${{ !inputs.preflight_only }}
         run: |
           set -euo pipefail
           if ! command -v xcodegen >/dev/null 2>&1; then brew install xcodegen; fi
@@ -214,6 +239,7 @@ jobs:
           xcodebuild -list -project "$PROJECT"
 
       - name: Compile and archive iOS Release
+        if: ${{ !inputs.preflight_only }}
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
@@ -269,6 +295,7 @@ jobs:
           echo "iOS Release compiled and archived: $APP_VERSION ($BUILD_NUMBER)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Validate archive before Apple upload
+        if: ${{ !inputs.preflight_only }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -299,6 +326,7 @@ jobs:
           PY
 
       - name: Prepare Apple cloud-signing export configuration
+        if: ${{ !inputs.preflight_only }}
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
@@ -321,12 +349,14 @@ jobs:
           plutil -lint "$RUNNER_TEMP/SpyderExportOptions.plist"
 
       - name: Cloud-sign and UPLOAD to App Store Connect / TestFlight
+        if: ${{ !inputs.preflight_only }}
         env:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/SpyderExport"
+          set +e
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/SpyderWallet.xcarchive" \
             -exportPath "$RUNNER_TEMP/SpyderExport" \
@@ -335,6 +365,44 @@ jobs:
             -authenticationKeyPath "$ASC_KEY_PATH" \
             -authenticationKeyID "$APP_STORE_CONNECT_KEY_ID" \
             -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID"
+          export_status=$?
+          set -e
+          if [[ "$export_status" -ne 0 ]]; then
+            # Only emit allowlisted diagnostic categories, never raw distribution logs.
+            python3 - <<'PYDIAG'
+          import os, re, tempfile
+          from pathlib import Path
+          roots = {Path(tempfile.gettempdir()), Path(os.environ['RUNNER_TEMP'])}
+          patterns = {
+              'HTTP 401 (authentication)': r'(?i)(?:HTTP|status(?: code)?|response)[^\n]{0,25}\b401\b',
+              'HTTP 403 (authorization)': r'(?i)(?:HTTP|status(?: code)?|response)[^\n]{0,25}\b403\b',
+              'Cloud signing permission error': r'(?i)cloud signing permission|cloud.managed.{0,60}permission',
+              'Authentication failed': r'(?i)authentication failed|unable to authenticate',
+              'Provisioning profile not found': r'(?i)no profiles for|no provisioning profiles',
+              'Agreement or membership issue': r'(?i)agreement.{0,60}(expired|accept|required)|membership.{0,40}expired',
+          }
+          seen = set()
+          for root in roots:
+              for bundle in root.glob('*.xcdistributionlogs'):
+                  for path in bundle.rglob('*.log'):
+                      if not path.is_file() or path.stat().st_size > 20_000_000:
+                          continue
+                      try:
+                          content = path.read_text(errors='replace')
+                      except OSError:
+                          continue
+                      seen.update(label for label, pattern in patterns.items() if re.search(pattern, content))
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              summary.write('\n### Apple export failed\n')
+              for label in sorted(seen):
+                  summary.write('- ' + label + '\n')
+              if not seen:
+                  summary.write('- No recognized category in accessible distribution logs.\n')
+              summary.write('Check the Apple Team API key role, team, cloud distribution permission, agreements and matching App ID. REST access alone does not establish signing access.\n')
+          PYDIAG
+            echo '::error::Apple export failed. See job summary for signing diagnostics.'
+            exit "$export_status"
+          fi
           echo "Xcode reported successful upload of Spyder Wallet $APP_VERSION ($BUILD_NUMBER)." >> "$GITHUB_STEP_SUMMARY"
           echo 'Apple still needs to process the upload before it appears in TestFlight.' >> "$GITHUB_STEP_SUMMARY"
 
