@@ -61,7 +61,7 @@ struct SpyderCardSurface: ViewModifier {
     var radius: CGFloat = WalletTheme.cornerRadius
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            content.background(WalletTheme.surface, in: ConcentricRectangle(corners: .concentric(minimum: radius), isUniform: true))
+            content.background(WalletTheme.surface, in: ConcentricRectangle(corners: .concentric(minimum: .fixed(radius)), isUniform: true))
                 .containerShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         } else {
             content.background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: radius, style: .continuous))

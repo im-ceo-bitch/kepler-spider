@@ -1,6 +1,8 @@
 """User-approved architecture regression contracts; no SwiftUI runtime claims."""
 from pathlib import Path
 import unittest
+import platform
+import subprocess
 ROOT = Path(__file__).resolve().parents[2]
 def read(p): return (ROOT / p).read_text()
 class ArchitectureCorrectionTests(unittest.TestCase):
@@ -48,6 +50,20 @@ class ArchitectureCorrectionTests(unittest.TestCase):
         theme=read('Console/Design/WalletTheme.swift')
         self.assertIn('cornerRadius: CGFloat = 28',theme)
         self.assertIn('financialCardRadius: CGFloat = 32',theme)
-        self.assertIn('ConcentricRectangle(corners: .concentric(minimum: radius), isUniform: true)',theme)
+        self.assertIn('ConcentricRectangle(corners: .concentric(minimum: .fixed(radius)), isUniform: true)',theme)
         self.assertIn('if #available(iOS 26.0, *)',theme)
+    @unittest.skipUnless(platform.system() == "Darwin", "Apple iOS SDK unavailable on this host")
+    def test_theme_typechecks_against_apple_ios_sdk(self):
+        # The file is self-contained; check the actual SwiftUI/UIKit declarations
+        # against the selected Xcode, not a mocked SDK or a syntax-only parse.
+        sdk = subprocess.check_output(
+            ["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True, timeout=30
+        ).strip()
+        result = subprocess.run(
+            ["xcrun", "--sdk", "iphoneos", "swiftc", "-swift-version", "5",
+             "-target", "arm64-apple-ios17.0", "-sdk", sdk, "-typecheck",
+             str(ROOT / "Console/Design/WalletTheme.swift")],
+            capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 if __name__ == '__main__': unittest.main()
