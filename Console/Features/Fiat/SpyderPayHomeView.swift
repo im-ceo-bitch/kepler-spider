@@ -86,7 +86,7 @@ struct SpyderPayHomeView: View {
                     .navigationTitle("QR-счёт")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {ToolbarItem(placement:.cancellationAction){Button("Закрыть"){camera=false}}}
-            }
+            }.spyderNativeSheetChrome()
         }
         #endif
         .onChange(of:model.connected) {_,connected in if !connected {qr="";photo=nil;camera=false;inputNotice=nil;confirmation=nil;transferTarget="";transferAmount="";copied=false}}
@@ -99,7 +99,8 @@ struct SpyderPayHomeView: View {
             }
             Spacer()
             if model.connected {
-                Button {model.lock()} label:{Image(systemName:"rectangle.portrait.and.arrow.right").font(.title3).frame(width:44,height:44).background(WalletTheme.surface,in:Circle())}
+                Button {model.lock()} label:{Image(systemName:"rectangle.portrait.and.arrow.right").font(.title3).frame(width:44,height:44).spyderControlGlass()}
+                    .buttonStyle(.plain)
                     .accessibilityLabel("Выйти из SpyderPay")
                     .disabled(model.busy)
             }

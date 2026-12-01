@@ -43,11 +43,11 @@ enum SpyderIDRepository {
          kSecAttrAccount as String: "encryption-key", kSecAttrAccessGroup as String: try keyGroup()]
     }
     static func hasVault() -> Bool {
-        guard let folder = try? directory() else { return false }
-        return FileManager.default.fileExists(atPath: folder.appendingPathComponent("vault.bin").path)
+        // A read-only status query; SwiftUI may call this repeatedly while rendering.
+        guard let root = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else { return false }
+        return FileManager.default.fileExists(atPath: root.appendingPathComponent("SpyderIDVault/vault.bin").path)
     }
-    static func authenticate() async throws -> LAContext {
-        let context = LAContext()
+    static func authenticate(context: LAContext = LAContext()) async throws -> LAContext {
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { throw SpyderIDFailure.passcode }
         guard try await context.evaluatePolicy(.deviceOwnerAuthentication,
@@ -122,8 +122,8 @@ enum SpyderIDRepository {
     static func initialize(context: LAContext, key: SymmetricKey) throws {
         try locked { url in
             if FileManager.default.fileExists(atPath: url.path) { _ = try read(url, key: key); return }
-            let legacy = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("SpyderIDVault/vault.bin")
+            guard let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { throw SpyderIDFailure.storage }
+            let legacy = support.appendingPathComponent("SpyderIDVault/vault.bin")
             var records: [SpyderIDRecord] = []
             if FileManager.default.fileExists(atPath: legacy.path) {
                 let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,

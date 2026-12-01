@@ -50,9 +50,18 @@ struct SpyderInvitePage: View {
     @State private var connectedPeer: SpyderChatPerson?
     @State private var qrImage: UIImage?
     @State private var showingTouch = false
+    @State private var touchContact: WalletContact?
     @State private var showMyInvite = false
     @State private var showCodeEntry = false
     @State private var showRecentConnections = false
+
+    private var localContacts: [SpyderChatPerson] {
+        let term = lookup.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "@"))
+        return chat.contacts.filter { person in
+            chat.contactPreferences[person.id]?.hidden != true &&
+                (term.isEmpty || person.name.localizedCaseInsensitiveContains(term) || (person.username ?? "").localizedCaseInsensitiveContains(term))
+        }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
 
     var body: some View {
         NavigationStack {
@@ -65,9 +74,9 @@ struct SpyderInvitePage: View {
                             .font(.subheadline)
                             .foregroundStyle(WalletTheme.secondary)
                     }
-                    if lookup.isEmpty && !chat.contacts.isEmpty {
+                    if !localContacts.isEmpty {
                         Text("Контакты").font(.headline)
-                        ForEach(chat.contacts.filter { chat.contactPreferences[$0.id]?.hidden != true }) { person in
+                        ForEach(localContacts) { person in
                             Button { open(person) } label: {
                                 HStack(spacing: 12) {
                                     SpyderProfileAvatarView(motion: person.avatar?.motion ?? .quiet, accent: person.avatar?.color ?? .blue, diameter: 44, animate: false, seed: person.avatar?.seed ?? person.id)
@@ -78,7 +87,11 @@ struct SpyderInvitePage: View {
                         }
                     }
                     if chat.searching { ProgressView("Ищем пользователей…") }
-                    ForEach(chat.searchResults) { person in
+                    if !lookup.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !chat.searching && localContacts.isEmpty && chat.searchResults.isEmpty {
+                        Text("Контакты не найдены. Проверь @username или воспользуйся приглашением.")
+                            .font(.footnote).foregroundStyle(WalletTheme.secondary)
+                    }
+                    ForEach(chat.searchResults.filter { result in !chat.contacts.contains(where: { $0.id == result.id }) }) { person in
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(person.name).font(.headline)
@@ -235,10 +248,12 @@ struct SpyderInvitePage: View {
             .navigationTitle("Новый чат")
             .navigationBarTitleDisplayMode(.large)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
-            .fullScreenCover(isPresented: $showingTouch) {
+            .fullScreenCover(isPresented: $showingTouch, onDismiss: {
+                if let contact = touchContact { touchContact = nil; onOpen(contact) }
+            }) {
                 WalletTouchView(onConnect: { contact in
+                    touchContact = contact
                     showingTouch = false
-                    onOpen(contact)
                 }, onAlternative: {
                     showingTouch = false
                     showCodeEntry = true

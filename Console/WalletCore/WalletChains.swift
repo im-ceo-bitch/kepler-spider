@@ -171,6 +171,9 @@ final class WalletChainStore: ObservableObject {
         }
     }
 
+    /// Scope for public read-only snapshots; never authorizes receiving or signing.
+    var publicAddressWalletID: String { activeID }
+
     func address(for chain: SpyderChain) -> String? {
         addresses.first(where: { $0.chain == chain })?.value
     }

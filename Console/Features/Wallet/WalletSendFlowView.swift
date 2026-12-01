@@ -430,10 +430,10 @@ struct WalletSendFlowView: View {
                 recipient = entry.address
                 amount = ""
             })
-            }
+            }.spyderNativeSheetChrome()
         }
         .sheet(isPresented: $showSaveRecipient) {
-            WalletAddressBookAddView(chain: selected, address: normalizedRecipient)
+            WalletAddressBookAddView(chain: selected, address: normalizedRecipient).spyderNativeSheetChrome()
         }
     }
     private func sendUSDT() {

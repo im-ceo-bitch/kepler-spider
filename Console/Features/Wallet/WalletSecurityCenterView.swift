@@ -18,9 +18,9 @@ struct WalletSecurityCenterView: View {
                         .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Безопасность кошелька")
-                            .font(.system(size: 25, weight: .bold))
+                            .font(.title2.bold())
                         Text(access.activeAccountName)
-                            .font(.system(size: 13))
+                            .font(.footnote)
                             .foregroundStyle(WalletTheme.secondary)
                     }
                 }
@@ -52,7 +52,7 @@ struct WalletSecurityCenterView: View {
                             .foregroundStyle(WalletTheme.secondary)
                     }
                     .padding(18)
-                    .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
+                    .modifier(SpyderCardSurface())
                 }
                 .buttonStyle(.plain)
                 }
@@ -68,7 +68,7 @@ struct WalletSecurityCenterView: View {
                     .font(.footnote).foregroundStyle(WalletTheme.secondary)
             }
             .foregroundStyle(WalletTheme.ink)
-            .padding(20)
+            .padding(WalletTheme.pageInset)
         }
         .background(WalletTheme.canvas.ignoresSafeArea())
         .navigationTitle("Безопасность")

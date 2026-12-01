@@ -28,19 +28,24 @@ struct WalletSettingsView: View {
         List {
             if let identitySections { identitySections }
             if !centerSecurityOnly { Section {
-                NavigationLink {
-                    WalletAccountsView(embedded: true)
-                } label: {
-                    Label("Управление кошельками", systemImage: "wallet.bifold")
+                if identitySections == nil {
+                    NavigationLink { WalletAccountsView(embedded: true) } label: { Label("Управление кошельками", systemImage: "wallet.bifold") }
                 }
-                if identitySections == nil { NavigationLink { WalletSecurityCenterView(showsRecoveryLink: false) } label: { Label("Защита операций", systemImage: "lock.shield") }
-                NavigationLink { WalletAddressBookView() } label: { Label("Адресная книга", systemImage: "person.crop.rectangle.stack") }
+                NavigationLink { WalletSecurityCenterView(showsRecoveryLink: false).toolbar(.hidden, for: .tabBar) } label: { Label("Защита операций", systemImage: "lock.shield") }
+                if identitySections != nil {
+                    NavigationLink { WalletSettingsView(centerSecurityOnly: true).toolbar(.hidden, for: .tabBar) } label: {
+                        Label("Восстановление и резервные копии", systemImage: "key.horizontal")
+                    }
+                }
+                NavigationLink { WalletAddressBookView().toolbar(.hidden, for: .tabBar) } label: { Label("Адресная книга", systemImage: "person.crop.rectangle.stack") }
+                if let onOpenCards {
+                    Button(action: onOpenCards) { Label("SpyderPay · тестовые карты", systemImage: "creditcard") }
+                }
                 Toggle(isOn: Binding(get: { access.appLockEnabled }, set: { access.setAppLockEnabled($0) })) {
                     Label("Блокировка приложения", systemImage: "faceid")
                 }
                 Text("По умолчанию выключена. Доступ к секретной фразе и подпись операций остаются защищены.")
                     .font(.footnote).foregroundStyle(WalletTheme.secondary)
-                }
             } header: {
                 Text("Кошелёк и безопасность")
             }.listRowBackground(WalletTheme.surface) }
@@ -126,11 +131,11 @@ struct WalletSettingsView: View {
         .onDisappear { clearRecovery() }
         .sheet(isPresented: $showDevnetSettings) {
             SpiderDevnetSettingsView()
-                .presentationDragIndicator(.visible)
+                .spyderNativeSheetChrome()
         }
         .sheet(isPresented: $showBackup, onDismiss: { backupWords.removeAll() }) {
             WalletRecoverySheet(words: backupWords)
-                .presentationDragIndicator(.visible)
+                .spyderNativeSheetChrome()
         }
         .confirmationDialog("Сохранить фразу в iCloud Keychain?", isPresented: $confirmingCloudBackup, titleVisibility: .visible) {
             Button("Сохранить в iCloud Keychain") { saveCloudBackup() }

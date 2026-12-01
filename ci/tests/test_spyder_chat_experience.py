@@ -26,8 +26,11 @@ class SpyderChatExperienceTests(unittest.TestCase):
     def test_local_reactions_never_pretend_to_sync(self):
         view = read('Console/Features/Chats/ChatDetailView.swift')
         appearance = read('Console/Features/Chats/SpyderChatExperience.swift')
-        self.assertNotIn('SpyderLocalChatReactions.toggle', view)
-        self.assertNotIn('ForEach(SpyderLocalChatReactions', view)
+        self.assertIn('SpyderLocalChatReactions.toggle', view)
+        self.assertIn('Только у вас', view)
+        self.assertIn('Собеседник её не видит', view)
+        self.assertIn('reactionScope', view)
+        self.assertIn('message.verified && !message.text.hasPrefix', view)
         self.assertIn('local-only', appearance)
         self.assertNotIn('sendReaction(', view)
         self.assertNotIn('sendMessage(to: contact.id, text: emoji)', view)

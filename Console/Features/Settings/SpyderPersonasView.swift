@@ -16,8 +16,7 @@ struct SpyderPersonasView: View {
             VStack(alignment: .leading, spacing: 20) {
                 Text("Разные стороны тебя").font(.title.bold())
                 Text("Каждая личность имеет отдельный аккаунт, контакты, историю и E2EE-ключи. Переключение не переносит существующие переписки.").font(.subheadline).foregroundStyle(WalletTheme.secondary)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
+                SpyderPreviewCarousel(previewID: $previewID) {
                         ForEach(chat.personaIDs, id: \.self) { id in
                             if let item = chat.personaSummary(id) {
                                 Button { previewID = id } label: {
@@ -30,13 +29,12 @@ struct SpyderPersonasView: View {
                                         else { Text("Независимая личность").font(.caption).foregroundStyle(WalletTheme.secondary) }
                                     }.padding(20).frame(maxWidth: .infinity)
                                 }.buttonStyle(SpyderChoiceButtonStyle(selected: previewID == id))
-                                    .containerRelativeFrame(.horizontal) { length, _ in length * 0.88 }.id(id)
+                                    .modifier(SpyderPreviewCardWidth()).id(id)
                                     .accessibilityAddTraits(chat.activePersonaID == id ? .isSelected : [])
                             }
                         }
-                    }.scrollTargetLayout()
-                }.scrollTargetBehavior(.viewAligned).scrollPosition(id: $previewID)
-                if let id = previewID, id != chat.activePersonaID {
+                }
+                if let id = previewID, id != chat.activePersonaID, chat.personaIDs.contains(id) {
                     Button(switching ? "Переключаем…" : "Переключиться на личность") {
                         switching = true
                         Task {
@@ -53,6 +51,7 @@ struct SpyderPersonasView: View {
         }.background(WalletTheme.canvas).foregroundStyle(WalletTheme.ink)
         .navigationTitle("Мои личности").navigationBarTitleDisplayMode(.inline)
         .onAppear { previewID = chat.activePersonaID }
+        .onChange(of: chat.activePersonaID) { _, id in previewID = id }
         .alert("Новая приватная личность", isPresented: $showCreate) {
             TextField("Имя", text: $newName)
             Button("Отмена", role: .cancel) {}

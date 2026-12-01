@@ -17,18 +17,31 @@ final class SpyderIDStore: ObservableObject {
         guard !busy else { return }
         error = nil; busy = true
         let token = generation
-        defer { if token == generation { busy = false } }
+        let auth = LAContext()
+        context = auth // lock() can invalidate even while the system prompt is open.
+        defer {
+            auth.invalidate()
+            if token == generation { context = nil; busy = false }
+        }
         do {
-            let auth = try await SpyderIDRepository.authenticate()
-            guard token == generation else { auth.invalidate(); return }
-            context = auth
-            let secret = try SpyderIDRepository.key(context: auth, allowCreate: true)
-            try SpyderIDRepository.initialize(context: auth, key: secret)
-            let decoded = try SpyderIDRepository.load(key: secret)
+            _ = try await SpyderIDRepository.authenticate(context: auth)
+            guard token == generation, !Task.isCancelled else { return }
+            // Keychain, file locks, encryption and migration must not block the UI thread.
+            let worker = Task.detached(priority: .userInitiated) {
+                try Task.checkCancellation()
+                let secret = try SpyderIDRepository.key(context: auth, allowCreate: true)
+                try Task.checkCancellation()
+                try SpyderIDRepository.initialize(context: auth, key: secret)
+                try Task.checkCancellation()
+                return (secret, try SpyderIDRepository.load(key: secret))
+            }
+            let (secret, decoded) = try await withTaskCancellationHandler(operation: {
+                try await worker.value
+            }, onCancel: { worker.cancel(); auth.invalidate() })
+            guard token == generation, !Task.isCancelled else { return }
             key = secret; records = decoded; unlocked = true
-
         } catch {
-            guard token == generation else { return }
+            guard token == generation, !Task.isCancelled else { return }
             self.error = (error as? SpyderIDFailure)?.localizedDescription ?? sidText("Не удалось открыть сейф. Данные не изменены.", "Could not open vault. Data was not changed.")
         }
     }

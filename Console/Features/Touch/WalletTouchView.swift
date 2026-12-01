@@ -25,6 +25,7 @@ struct WalletTouchView: View {
     @State private var promptReady = false
     @State private var peerAvatar: SpyderPersonaAvatar?
     @State private var completionRoute: Task<Void, Never>?
+    @State private var connectionTask: Task<Void, Never>?
     @State private var opened = false
     @State private var attempt = UUID()
 
@@ -33,7 +34,7 @@ struct WalletTouchView: View {
         guard let error = touch.error?.lowercased() else { return false }
         return error.contains("локальн") || error.contains("разрешен") || error.contains("разреши")
     }
-    private var unavailableOnDevice: Bool { touch.error?.contains("UWB") == true }
+    private var unavailableOnDevice: Bool { touch.unsupportedHardware }
     private var visualStage: SpyderTouchConnectionVisual.Stage {
         if connected != nil { return .connected }
         if connecting || [.request, .waiting, .exchanged].contains(touch.phase) { return .encounter }
@@ -94,7 +95,9 @@ struct WalletTouchView: View {
                                 if touch.networkWaiting {
                                     Text("Ожидаем доступ к локальной сети…")
                                 } else if touch.nearestDistance != nil {
-                                    Text("Измеряем расстояние до устройства…")
+                                    Text("Расстояние до iPhone: \(Int(min(touch.nearestDistance ?? 0, 100) * 100)) см. Поднесите ближе, до 35 см.")
+                                } else if touch.rangingCount > 0 {
+                                    Text("Защищённое соединение установлено. Ожидаем измерения UWB…")
                                 } else if touch.discoveredCount > 0 || touch.phase == .ranging {
                                     Text("Устройство найдено. Проверяем соединение…")
                                 } else {
@@ -118,7 +121,7 @@ struct WalletTouchView: View {
                             }
                             .buttonStyle(SpyderActionButtonStyle(.secondary))
                         }
-                        if connected == nil && !connecting && [.idle, .failed, .exchanged].contains(touch.phase) && !unavailableOnDevice {
+                        if connected == nil && !connecting && !unavailableOnDevice && ([.idle, .failed, .exchanged].contains(touch.phase) || touch.lastPeerError != nil) {
                             Button("Повторить поиск") { start() }
                                 .buttonStyle(SpyderActionButtonStyle(.primary))
                         }
@@ -166,6 +169,8 @@ struct WalletTouchView: View {
         .onChange(of: scenePhase) { _, phase in
             touch.setActive(phase == .active)
             if phase != .active { completionRoute?.cancel(); completionRoute = nil }
+            else if connected != nil { routeToChat() }
+            else if let code = touch.receivedCode, !connecting { connect(code) }
             if phase == .background {
                 cancel()
                 if connected == nil { notice = "Поиск остановлен. Вернувшись, нажми «Повторить поиск»." }
@@ -238,6 +243,7 @@ struct WalletTouchView: View {
     }
     private func cancel() {
         attempt = UUID(); completionRoute?.cancel(); completionRoute = nil
+        connectionTask?.cancel(); connectionTask = nil
         touch.stop(); connecting = false; promptReady = false
     }
     private func contextChanged() {
@@ -246,17 +252,21 @@ struct WalletTouchView: View {
     private func connect(_ code: String) {
         guard visible, scenePhase == .active, !connecting, connected == nil,
               chat.activePersonaID == owner, chat.inviteCode == ownCode,
-              SpyderChatEndpoint.normalized(chat.serverAddress) == server,
-              code != ownCode else { return }
+              SpyderChatEndpoint.normalized(chat.serverAddress) == server else { return }
+        guard code != ownCode else {
+            notice = "Оба iPhone используют одну личность. Выбери другую личность на одном устройстве."
+            touch.stop()
+            return
+        }
         connecting = true
         let run = attempt
-        Task { @MainActor in
-            let success = await chat.invite(code)
-            guard visible, scenePhase == .active, run == attempt,
+        connectionTask = Task { @MainActor in
+            let person = await chat.connectInvite(code)
+            guard visible, run == attempt, !Task.isCancelled,
                   chat.activePersonaID == owner,
                   SpyderChatEndpoint.normalized(chat.serverAddress) == server else { return }
             connecting = false
-            guard success, let person = chat.lastConnectedPerson else {
+            guard let person else {
                 notice = chat.errorMessage ?? "Не удалось создать чат. Проверь интернет и повтори подключение."
                 return
             }
@@ -270,7 +280,6 @@ struct WalletTouchView: View {
                       chat.activePersonaID == owner else { return }
                 routeToChat()
             }
-            await chat.loadInviteSettings()
         }
     }
 }

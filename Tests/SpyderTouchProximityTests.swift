@@ -22,7 +22,7 @@ final class SpyderTouchProximityTests: XCTestCase {
         XCTAssertFalse(gate.isFresh(at: 11.5))
         gate.update(distance: 0.25, at: 10.6)
         XCTAssertTrue(gate.isFresh(at: 10.6))
-        gate.update(distance: 0.4, at: 10.7)
+        gate.update(distance: 0.51, at: 10.7)
         XCTAssertFalse(gate.isFresh(at: 10.7))
     }
     func testOnlyOnePhysicalCandidateCanBeSelected() {

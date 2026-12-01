@@ -7,7 +7,8 @@ def test_chat_has_no_runtime_wallpaper_or_sticker_renderer():
     detail=src('Console/Features/Chats/ChatDetailView.swift')
     for retired in ('SpyderLayeredChatBackdrop(', 'SpyderOriginalView(', 'SpyderOriginalsPicker(', 'SpyderChatAppearanceStore.load('):
         assert retired not in detail
-    assert '.background(Color.white.ignoresSafeArea())' in detail
+    assert '.background(WalletTheme.canvas.ignoresSafeArea())' in detail
+    assert '.background(Color.white.ignoresSafeArea())' not in detail
 
 def test_composer_is_keyboard_aware_and_payment_action_is_accessible():
     detail=src('Console/Features/Chats/ChatDetailView.swift')
@@ -41,7 +42,7 @@ def test_profile_navigation_and_real_read_receipts_preserved():
     detail=src('Console/Features/Chats/ChatDetailView.swift')
     session=src('Console/Features/Chats/SpyderConversationSession.swift')
     assert 'SpyderReadViewport.visibleIDs' in detail
-    assert 'await chat.markRead(peer: contact.id, visibleIDs: ids)' in detail
+    assert 'await chat.markRead(peer: contact.id, visibleIDs: ids.union(events))' in detail
     assert 'SpyderReceiptMark' in detail
     assert 'SpyderContactProfilePage(contact: contact' in session
     assert '.navigationBarBackButtonHidden(true)' not in detail

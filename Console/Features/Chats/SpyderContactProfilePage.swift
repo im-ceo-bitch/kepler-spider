@@ -9,8 +9,9 @@ struct SpyderContactProfilePage: View {
     let contact: WalletContact
     let onOpenChat: () -> Void
     let onBlocked: () -> Void
+    var onStartPayment: (() -> Void)? = nil
     @State private var confirmBlock = false
-    @State private var loadingKey = false
+    @State private var changingMute = false
 
     private var peer: SpyderChatPerson? { chat.contacts.first(where: { $0.id == contact.id }) }
     private var accent: Color {
@@ -35,11 +36,23 @@ struct SpyderContactProfilePage: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 22)
 
-                Button(action: onOpenChat) {
-                    Label("Написать сообщение", systemImage: "message")
-                        .spyderPrimaryButton()
+                HStack(spacing: 12) {
+                    profileAction("Написать", symbol: "message", action: onOpenChat)
+                    if let onStartPayment { profileAction("Перевод", symbol: "arrow.up.right", action: onStartPayment) }
                 }
-                .buttonStyle(.plain)
+                if let preferences = chat.contactPreferences[contact.id] {
+                    Button {
+                        changingMute = true
+                        Task {
+                            await chat.setContactPreferences(peer: contact.id, muted: !preferences.muted, hidden: preferences.hidden)
+                            changingMute = false
+                        }
+                    } label: {
+                        Label(preferences.muted ? "Включить уведомления" : "Выключить уведомления",
+                              systemImage: preferences.muted ? "bell" : "bell.slash")
+                            .frame(maxWidth: .infinity, alignment: .leading).frame(minHeight: 44)
+                    }.buttonStyle(.plain).disabled(changingMute)
+                }
 
                 VStack(alignment: .leading, spacing: 13) {
                     Label("Spyder Network", systemImage: "person.crop.circle")
@@ -94,6 +107,10 @@ struct SpyderContactProfilePage: View {
         .foregroundStyle(WalletTheme.ink)
         .background(WalletTheme.canvas.ignoresSafeArea())
         .navigationTitle("Профиль контакта")
+        .navigationBarTitleDisplayMode(.inline)
+        .alert("Spyder", isPresented: Binding(get: { chat.errorMessage != nil }, set: { if !$0 { chat.errorMessage = nil } })) {
+            Button("Закрыть", role: .cancel) { chat.errorMessage = nil }
+        } message: { Text(chat.errorMessage ?? "") }
         .confirmationDialog("Заблокировать контакт?", isPresented: $confirmBlock) {
             Button("Заблокировать", role: .destructive) {
                 Task { if await chat.block(contact.id) { onBlocked() } }
@@ -101,6 +118,16 @@ struct SpyderContactProfilePage: View {
         } message: {
             Text("Контакт будет удалён из доступных переписок. Криптографические ключи кошелька не изменятся.")
         }
+    }
+
+    private func profileAction(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 7) {
+                Image(systemName: symbol).font(.title3.weight(.medium))
+                Text(title).font(.subheadline.weight(.medium)).multilineTextAlignment(.center)
+            }.frame(maxWidth: .infinity).frame(minHeight: 62).padding(.vertical, 5)
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).spyderControlGlass()
     }
 
     private func infoRow(_ title: String, text: String) -> some View {

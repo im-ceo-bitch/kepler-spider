@@ -28,7 +28,10 @@ class SPDConnectionChecks(unittest.TestCase):
         self.assertIn('func selectAccount(_ id: String)', s)
         app = read('Console/ConsoleApp.swift')
         self.assertIn('spiderDevnet.selectAccount(id)', app)
-        self.assertIn('if !unlocked { spiderDevnet.clear() }', app)
+        lock = app.split('.onChange(of: walletAccess.unlocked)', 1)[1].split('.onChange(of: scenePhase)', 1)[0]
+        self.assertIn('if !unlocked {', lock)
+        self.assertIn('spiderDevnet.clear()', lock)
+        self.assertIn('walletChains.clear()', lock)
     def test_transfer_needs_exact_amount_and_global_pending_guard(self):
         s = read('Console/Features/Wallet/WalletTransferView.swift')
         self.assertIn('units.addingReportingOverflow(fee)', s)

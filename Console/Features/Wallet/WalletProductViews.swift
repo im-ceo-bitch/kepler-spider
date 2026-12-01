@@ -5,7 +5,6 @@ import UIKit
 /// Each account's BIP-39 phrase is stored independently in access-controlled Keychain.
 struct WalletAccountsView: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var access: WalletAccess
     @EnvironmentObject private var chains: WalletChainStore
     @EnvironmentObject private var assets: WalletPublicAssetsStore
@@ -45,10 +44,10 @@ struct WalletAccountsView: View {
                         Button { showingNew = true } label: {
                             Label("Добавить", systemImage: "plus").font(.subheadline.weight(.semibold))
                                 .frame(minHeight: 44)
-                        }.foregroundStyle(WalletTheme.accentText)
+                        }.buttonStyle(.plain).foregroundStyle(WalletTheme.ink)
+                            .padding(.horizontal, 12).spyderControlGlass()
                     }
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 12) {
+                    SpyderPreviewCarousel(previewID: $previewID) {
                             ForEach(Array(access.accounts.enumerated()), id: \.element.id) { index, account in
                                 Button { previewID = account.id } label: {
                                     VStack(alignment: .leading, spacing: 9) {
@@ -75,31 +74,27 @@ struct WalletAccountsView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityAddTraits(account.id == access.activeWalletID ? .isSelected : [])
-                                .containerRelativeFrame(.horizontal) { length, _ in length * 0.92 }
+                                .modifier(SpyderPreviewCardWidth())
                                 .id(account.id)
                             }
-                        }.scrollTargetLayout()
                     }
-                    .scrollTargetBehavior(.viewAligned)
-                    .contentMargins(.trailing, 20, for: .scrollContent)
-                    .scrollPosition(id: $previewID)
                     if let previewID, previewID != access.activeWalletID, let account = access.accounts.first(where: { $0.id == previewID }) {
                         Button("Выбрать: " + account.name) {
-                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
-                                access.switchAccount(account.id)
-                                chains.selectAccount(account.id)
-                                assets.resetForAccountChange()
-                                history.clear()
-                            }
-                        }.buttonStyle(SpyderActionButtonStyle())
+                            guard access.unlocked else { return }
+                            // Clear the old account's financial snapshot before changing the visible identity.
+                            assets.resetForAccountChange()
+                            history.clear()
+                            chains.selectAccount(account.id)
+                            access.switchAccount(account.id)
+                        }.buttonStyle(SpyderActionButtonStyle()).disabled(!access.unlocked)
                         Text("Карточка в предпросмотре. Данные ниже относятся к активному кошельку.").font(.footnote).foregroundStyle(WalletTheme.secondary)
                     }
                     HStack {
-                        Text("Активный: " + access.activeAccountName).font(.headline)
+                        Label("Активный: " + access.activeAccountName, systemImage: "checkmark.circle").font(.headline)
                         Spacer()
                         Button { rename = access.activeAccountName; showingRename = true } label: {
                             Image(systemName: "pencil").frame(width: 44, height: 44)
-                        }.buttonStyle(.plain).accessibilityLabel("Переименовать активный кошелёк")
+                        }.buttonStyle(.plain).spyderControlGlass().accessibilityLabel("Переименовать активный кошелёк")
                     }
                     SpyderWalletIdentityContent().id(access.activeWalletID)
                     Text("Адреса сетей").font(.title3.bold())
@@ -148,6 +143,7 @@ struct WalletAccountsView: View {
             .onAppear { previewID = access.activeWalletID }
             .onChange(of: access.activeWalletID) { _, id in previewID = id }
             .navigationTitle("Мои кошельки").navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .tabBar)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { if !embedded { Button("Готово") { dismiss() } } } }
             .alert("Название кошелька", isPresented: $showingRename) {
                 TextField("Название", text: $rename)

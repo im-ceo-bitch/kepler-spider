@@ -67,8 +67,8 @@ struct WalletHomeView: View {
                     }
 
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 5)
+                .padding(.horizontal, WalletTheme.pageInset)
+                .padding(.top, 8)
                 .padding(.bottom, 18)
                 .frame(maxWidth: 700)
                 .frame(maxWidth: .infinity)
@@ -95,18 +95,21 @@ struct WalletHomeView: View {
             Button("Отмена", role: .cancel) {}
         }
         .sheet(item: $spdSheet) { route in
+            Group {
             switch route {
             case .settings: SpiderDevnetSettingsView()
             case .details: spdDetails
             case .receive: WalletReceiveView(spd: true)
             case .send: WalletTransferView(isRequest: false, contact: WalletContact(id: "", name: "", handle: "", letter: "", preview: "", time: ""))
             }
+            }.spyderNativeSheetChrome()
         }
         .sheet(isPresented: $showNetworkPortfolio) {
             if access.unlocked, let address = chains.address(for: .ethereum), chains.verifiedForReceiving,
                chains.verifiedWalletID == access.activeWalletID {
                 WalletNetworkPortfolioView(address: address, privacyHidden: privacyHidden, walletID: access.activeWalletID, solanaAddress: chains.address(for: .solana), bitcoinAddress: chains.address(for: .bitcoin), initialRoutePreview: networkPreviewFirst)
                     .id(access.activeWalletID)
+                    .spyderNativeSheetChrome()
             }
         }
         .sheet(item: $selectedToken) { token in
@@ -115,7 +118,7 @@ struct WalletHomeView: View {
                 .environmentObject(publicAssets)
                 .environmentObject(history)
                 .environmentObject(spider)
-                .presentationDragIndicator(.visible)
+                .spyderNativeSheetChrome()
         }
         .task(id: isActive && scenePhase == .active) {
             // The wallet stays mounted behind the other tabs; do not poll while hidden.
@@ -174,10 +177,16 @@ struct WalletHomeView: View {
     }
 
     private func refreshWallet() async {
+        guard !Task.isCancelled, access.unlocked, scenePhase == .active, isActive else { return }
+        let walletID = access.activeWalletID
         if spider.address != nil && spider.hasConfiguration { await spider.refresh() }
-        guard !chains.addresses.isEmpty else { return }
-        async let balances: Void = publicAssets.refresh(addresses: chains.addresses)
-        async let activity: Void = history.refresh(addresses: chains.addresses)
+        guard !Task.isCancelled, access.unlocked, scenePhase == .active, isActive,
+              walletID == access.activeWalletID, chains.publicAddressWalletID == walletID, !chains.addresses.isEmpty else { return }
+        let addresses = chains.addresses
+        let balanceGeneration = publicAssets.snapshotGeneration
+        let activityGeneration = history.snapshotGeneration
+        async let balances: Void = publicAssets.refresh(addresses: addresses, expectedGeneration: balanceGeneration)
+        async let activity: Void = history.refresh(addresses: addresses, expectedGeneration: activityGeneration)
         _ = await (balances, activity)
     }
 
@@ -287,25 +296,36 @@ struct WalletHomeView: View {
 
     private var quickActions: some View {
         let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: dynamicTypeSize.isAccessibilitySize ? 2 : 4)
-        return LazyVGrid(columns: columns, spacing: 14) {
-            actionButton("Отправить", symbol: "arrow.up.right", primary: true) { chooseSendAsset = true }
-            actionButton("Получить", symbol: "arrow.down.left", primary: false) { onAction(.receive) }
-            actionButton("Обмен · расчёт", symbol: "arrow.left.arrow.right", primary: false) { openNetworks(preview: true) }
-                .disabled(chains.isLoading)
-                .accessibilityHint("Только расчёт маршрута, без отправки средств")
-            actionButton("История", symbol: "clock.arrow.circlepath", primary: false, action: onActivity)
+        return SpyderNativeControlGroup(spacing: 8) {
+            LazyVGrid(columns: columns, spacing: 14) {
+                actionButton("Отправить", symbol: "arrow.up.right", primary: true) { chooseSendAsset = true }
+                actionButton("Получить", symbol: "arrow.down.left", primary: false) { onAction(.receive) }
+                actionButton("Обмен · расчёт", symbol: "arrow.left.arrow.right", primary: false) { openNetworks(preview: true) }
+                    .disabled(chains.isLoading)
+                    .accessibilityHint("Только расчёт маршрута, без отправки средств")
+                actionButton("История", symbol: "clock.arrow.circlepath", primary: false, action: onActivity)
+            }
         }
     }
 
     private func actionButton(_ title: String, symbol: String, primary: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 6) {
-                Image(systemName: symbol)
-                    .font(.title3.weight(.medium))
-                    .frame(width: 50, height: 50)
-                    .foregroundStyle(primary ? WalletTheme.contrast : WalletTheme.ink)
-                    .background(primary ? WalletTheme.accent : WalletTheme.surface, in: Circle())
-                    .accessibilityHidden(true)
+                if primary {
+                    Image(systemName: symbol)
+                        .font(.title3.weight(.medium))
+                        .frame(width: 50, height: 50)
+                        .foregroundStyle(WalletTheme.contrast)
+                        .background(WalletTheme.accent, in: Circle())
+                        .accessibilityHidden(true)
+                } else {
+                    Image(systemName: symbol)
+                        .font(.title3.weight(.medium))
+                        .frame(width: 50, height: 50)
+                        .foregroundStyle(WalletTheme.ink)
+                        .spyderControlGlass()
+                        .accessibilityHidden(true)
+                }
                 Text(LocalizedStringKey(title)).font(.caption.weight(.medium))
                     .foregroundStyle(WalletTheme.ink)
                     .multilineTextAlignment(.center)

@@ -1,4 +1,5 @@
 import {apnsConfigured, sendAPNs} from './apns.mjs';
+import {mediaRoute,cleanupMedia} from './chat-media.mjs';
 // Spyder Chat Devnet v2: authenticated contacts and encrypted-envelope relay.
 // E2EE is implemented on devices. The server never accepts or stores new cleartext messages.
 // Historical v1 plaintext is not migrated or deleted automatically; handle it separately.
@@ -218,6 +219,7 @@ export class ChatHub {
     }
     return null;
   }
+  async alarm() { await cleanupMedia(this); }
   async fetch(request) {
     const url=new URL(request.url), method=request.method, path=url.pathname;
     if(method==='GET' && path==='/health')return json({status:'ok',service:'spyder-chat-devnet',version:2,e2ee:true});
@@ -241,6 +243,7 @@ export class ChatHub {
     }
     const me=await this.read(request);
     if(!me)return bad('unauthorized',401);
+    if(path.startsWith('/v4/media/')) { const response=await mediaRoute(this,request,me,url); if(response)return response; }
     if(path.startsWith('/v3/')) {
       const result=await this.conversationRoutes(request,me,url);
       if(result)return result;

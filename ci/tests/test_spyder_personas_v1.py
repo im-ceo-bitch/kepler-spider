@@ -13,7 +13,7 @@ class PersonaV1Safety(unittest.TestCase):
         self.assertIn('id == primaryID ? SpyderChatKeychain.account : "persona:" + id',s)
         self.assertIn('clearDecryptedCache()',s)
         self.assertIn('resetPersonaCaches()',s)
-        self.assertIn('guard own.id == identity?.id',s)
+        self.assertIn('guard !Task.isCancelled, own.id == identity?.id, cacheEpoch == epoch',s)
 
     def test_crypto_keys_are_persona_scoped(self):
         crypto=source('Console/Security/SpyderMessageCrypto.swift')

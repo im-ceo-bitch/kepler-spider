@@ -53,8 +53,7 @@ struct SpyderVaultChatView: View {
         }
         .background(WalletTheme.canvas)
         .safeAreaInset(edge: .bottom) {
-            if #available(iOS 26.0, *) { GlassEffectContainer(spacing: 10) { composer } }
-            else { composer.background(.bar) }
+            SpyderNativeComposer { composer }
         }
         .navigationTitle("Spyder Vault").navigationBarTitleDisplayMode(.inline)
         .sheet(item: $editor) { SIDEditView(initial: $0).environmentObject(store) }
@@ -66,16 +65,16 @@ struct SpyderVaultChatView: View {
             HStack(spacing: 10) {
                 Button { editor = SpyderIDRecord(kind: .passwords) } label: {
                     Image(systemName: "plus").font(.headline).frame(width: 44, height: 44)
-                }.buttonStyle(.plain).modifier(SpyderComposerGlass(interactive: true)).accessibilityLabel(sidText("Сохранить аккаунт", "Save an account"))
+                }.buttonStyle(.plain).spyderControlGlass().accessibilityLabel(sidText("Сохранить аккаунт", "Save an account"))
                 TextField(sidText("Найти аккаунт…", "Find account…"), text: $draft)
                     .autocorrectionDisabled().submitLabel(.search).onSubmit(search)
-                    .padding(12).modifier(SpyderComposerGlass(interactive: false))
+                    .padding(12).frame(minHeight: 44).spyderControlGlass(interactive: false)
                 Button(action: search) {
                     Image(systemName: "arrow.up").font(.headline).foregroundStyle(WalletTheme.contrast)
                         .frame(width: 44, height: 44).background(WalletTheme.accent, in: Circle())
                 }.disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityLabel(sidText("Найти", "Search"))
-            }.padding(.horizontal, WalletTheme.pageInset).padding(.vertical, 8)
+            }
     }
     private func search() { query = draft.trimmingCharacters(in: .whitespacesAndNewlines); draft = "" }
     private func clear() { draft = ""; query = ""; editor = nil }

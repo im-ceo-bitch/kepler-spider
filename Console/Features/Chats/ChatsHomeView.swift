@@ -15,6 +15,11 @@ struct SpyderDevnetChatsHomeView: View {
     @State private var pendingDelete: SpyderChatPerson?
     @State private var pendingBlock: SpyderChatPerson?
     @State private var search = ""
+    @State private var filter: SpyderMessengerFilter = .all
+    @State private var folders: [SpyderMessengerFolder] = []
+    @State private var showingFolders = false
+    @State private var folderScope: String?
+    @State private var editingFolderScope: String?
     @State private var name = ""
     @State private var username = ""
     @State private var visibleInSearch = true
@@ -32,6 +37,8 @@ struct SpyderDevnetChatsHomeView: View {
         chat.conversations.filter { item in
             (showHidden || !item.preferences.hidden) &&
             (item.preferences.archived == true) == archived &&
+            (archived || !search.isEmpty || filter.includes(peer: item.id, unread: item.unread_count,
+                pinned: item.preferences.pinned == true, folders: folders)) &&
             (search.isEmpty || item.peer.name.localizedCaseInsensitiveContains(search) ||
              (item.peer.username ?? "").localizedCaseInsensitiveContains(search))
         }.sorted { left, right in
@@ -56,6 +63,7 @@ struct SpyderDevnetChatsHomeView: View {
                 if chat.hasIdentity && !archived {
                     Menu {
                         Button { archived = true; search = "" } label: { Label("Архив", systemImage: "archivebox") }
+                        Button { openFolders() } label: { Label("Папки чатов", systemImage: "folder") }
                         if chat.contactPreferences.values.contains(where: { $0.hidden }) {
                             Button(showHidden ? "Скрыть скрытые" : "Показать скрытые") { showHidden.toggle() }
                         }
@@ -68,6 +76,17 @@ struct SpyderDevnetChatsHomeView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 if chat.hasIdentity && !archived { Button(action: onAdd) { Image(systemName: "square.and.pencil") }.accessibilityLabel("Новый чат") }
             }
+        }
+        .onAppear(perform: reloadFolders)
+        .onChange(of: chat.activePersonaID) { _, _ in reloadFolders() }
+        .onChange(of: chat.serverAddress) { _, _ in reloadFolders() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { showingFolders = false; editingFolderScope = nil }
+        }
+        .sheet(isPresented: $showingFolders) {
+            let expectedScope = editingFolderScope
+            SpyderMessengerFolderEditor(contacts: chat.contacts.filter { chat.contactPreferences[$0.id]?.hidden != true },
+                onSave: { saveFolders($0, expectedScope: expectedScope) }, folders: folders)
         }
         .task(id: "\(isActive)-\(scenePhase == .active)") {
             guard isActive, scenePhase == .active else { return }
@@ -133,6 +152,10 @@ struct SpyderDevnetChatsHomeView: View {
                 if let status = chat.serverStatus, !status.isEmpty {
                     HStack { Text(status).font(.footnote); Spacer(); Button("Повторить") { Task { await chat.refresh() } } }
                 }
+                if !archived && search.isEmpty {
+                    folderBar.listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 4, trailing: 16))
+                        .listRowSeparator(.hidden).listRowBackground(Color.clear)
+                }
                 if archiveRevealed && !archived && search.isEmpty {
                     Button { archived = true } label: { Label("Архив", systemImage: "archivebox") }
                 }
@@ -150,10 +173,10 @@ struct SpyderDevnetChatsHomeView: View {
         Section {
             if filtered.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(!search.isEmpty ? "Переписки не найдены" : archived ? "Архив пуст" : "Пока нет переписок").font(.headline)
-                    Text(!search.isEmpty ? "Попробуй другое имя или username." : archived ? "Здесь появятся архивированные чаты." : "Пригласи контакт, чтобы начать общение.")
+                    Text(!search.isEmpty ? "Переписки не найдены" : archived ? "Архив пуст" : filter != .all ? "В этой папке пока нет чатов" : "Пока нет переписок").font(.headline)
+                    Text(!search.isEmpty ? "Попробуй другое имя или username." : archived ? "Здесь появятся архивированные чаты." : filter != .all ? "Выбери другую папку или измени её состав." : "Пригласи контакт, чтобы начать общение.")
                         .font(.caption).foregroundStyle(WalletTheme.secondary)
-                    if !archived && search.isEmpty {
+                    if !archived && search.isEmpty && filter == .all {
                         Button("Новый чат", action: onAdd)
                             .buttonStyle(SpyderActionButtonStyle(.secondary))
                     }
@@ -161,7 +184,8 @@ struct SpyderDevnetChatsHomeView: View {
             }
             ForEach(filtered) { item in
                 conversationRow(item)
-                    .listRowInsets(EdgeInsets(top: 5, leading: 20, bottom: 5, trailing: 20))
+                    .listRowInsets(EdgeInsets(top: 1, leading: 16, bottom: 1, trailing: 16))
+                    .alignmentGuide(.listRowSeparatorLeading) { _ in 65 }
                     .listRowBackground(Color.clear)
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button(role: .destructive) { pendingDelete = item.peer } label: {
@@ -188,6 +212,14 @@ struct SpyderDevnetChatsHomeView: View {
                     }
                     .contextMenu {
                         Button("Открыть и выбрать личность") { open(item.peer) }
+                        Button(item.preferences.pinned == true ? "Открепить" : "Закрепить") {
+                            Task { await chat.conversationAction(peer: item.id, action: item.preferences.pinned == true ? "unpin" : "pin") }
+                        }
+                        Button(item.preferences.archived == true ? "Вернуть из архива" : "В архив") {
+                            Task { await chat.conversationAction(peer: item.id, action: item.preferences.archived == true ? "unarchive" : "archive") }
+                        }
+                        if item.unread_count > 0 { Button("Прочитать") { markConversationRead(item) } }
+                        Button("Удалить у меня", role: .destructive) { pendingDelete = item.peer }
                         Button(item.preferences.muted ? "Включить уведомления" : "Выключить уведомления") { toggleMute(item) }
                         Button(item.preferences.hidden ? "Показать чат" : "Скрыть чат") {
                             Task { await chat.setContactPreferences(peer: item.id,
@@ -197,6 +229,53 @@ struct SpyderDevnetChatsHomeView: View {
                     }
             }
         }
+    }
+
+    private var folderBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                filterButton("Все", .all)
+                filterButton("Непрочитанные", .unread)
+                filterButton("Закреплённые", .pinned)
+                ForEach(folders) { folder in filterButton(folder.name, .folder(folder.id)) }
+                Button { openFolders() } label: {
+                    Image(systemName: "plus").frame(width: 44, height: 44)
+                }.buttonStyle(.plain).spyderControlGlass().disabled(folderScope == nil).accessibilityLabel("Управление папками")
+            }.padding(.vertical, 4)
+        }
+    }
+
+    private func filterButton(_ title: String, _ value: SpyderMessengerFilter) -> some View {
+        Button { filter = value } label: {
+            Text(title).font(.subheadline.weight(filter == value ? .semibold : .regular))
+                .padding(.horizontal, 14).frame(minHeight: 44)
+                .foregroundStyle(filter == value ? WalletTheme.onInk : WalletTheme.ink)
+                .background(filter == value ? WalletTheme.ink : WalletTheme.surface, in: Capsule())
+        }.buttonStyle(.plain).accessibilityAddTraits(filter == value ? .isSelected : [])
+    }
+
+    private func openFolders() {
+        guard let folderScope else { return }
+        editingFolderScope = folderScope
+        showingFolders = true
+    }
+
+    private func reloadFolders() {
+        let nextScope = SpyderMessengerFolderStore.key(persona: chat.activePersonaID, server: chat.serverAddress)
+        guard nextScope != folderScope else { return }
+        showingFolders = false; editingFolderScope = nil
+        filter = .all; search = ""; showHidden = false; archived = false; archiveRevealed = false
+        pendingDelete = nil; pendingBlock = nil
+        folderScope = nextScope
+        folders = SpyderMessengerFolderStore.load(persona: chat.activePersonaID, server: chat.serverAddress)
+    }
+
+    private func saveFolders(_ value: [SpyderMessengerFolder], expectedScope: String?) -> Bool {
+        guard scenePhase == .active, let folderScope, expectedScope == editingFolderScope, expectedScope == folderScope, folderScope == SpyderMessengerFolderStore.key(persona: chat.activePersonaID, server: chat.serverAddress),
+              SpyderMessengerFolderStore.save(value, persona: chat.activePersonaID, server: chat.serverAddress) else { return false }
+        folders = value
+        if case .folder(let id) = filter, !value.contains(where: { $0.id == id }) { filter = .all }
+        return true
     }
 
     private func open(_ person: SpyderChatPerson) {
@@ -209,8 +288,12 @@ struct SpyderDevnetChatsHomeView: View {
         Task {
             await chat.loadMessages(peer: item.id)
             guard owner == chat.activePersonaID, scenePhase == .active, isActive else { return }
-            let ids = Set((chat.messageByPeer[item.id] ?? []).map(\.id))
-            await chat.markRead(peer: item.id, visibleIDs: ids)
+            let ids = (chat.messageByPeer[item.id] ?? []).filter { $0.verified && $0.recipient_id == owner && $0.read_at == nil }.map(\.id)
+            // The existing server acknowledgement accepts at most 100 IDs.
+            for start in stride(from: 0, to: ids.count, by: 100) {
+                guard owner == chat.activePersonaID, scenePhase == .active, isActive else { return }
+                await chat.markRead(peer: item.id, visibleIDs: Set(ids[start..<min(start + 100, ids.count)]))
+            }
             await chat.refresh()
         }
     }
@@ -269,7 +352,7 @@ struct SpyderDevnetChatsHomeView: View {
                     }
                 }
             }
-            .foregroundStyle(WalletTheme.ink).padding(.vertical, 8)
+            .foregroundStyle(WalletTheme.ink).padding(.vertical, 8).frame(minHeight: 64).contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
 

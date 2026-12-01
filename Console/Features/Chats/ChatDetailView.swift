@@ -14,6 +14,7 @@ private enum SpyderChatClock {
 /// Conversation is a financial contact context. Decorations never enter the message renderer.
 struct ChatDetailView: View {
     @EnvironmentObject private var chat: SpyderChatStore
+    @EnvironmentObject private var spider: SpiderDevnetStore
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.spyderChatSectionActive) private var sectionActive
     let contact: WalletContact
@@ -22,6 +23,7 @@ struct ChatDetailView: View {
     let onOpenActivity: () -> Void
     var onOpenContact: () -> Void = {}
     var isVisible = true
+    var externalPaymentRequest: Binding<Bool> = .constant(false)
     @State private var pageVisible = false
     @State private var draft = ""
     @State private var sending = false
@@ -31,23 +33,44 @@ struct ChatDetailView: View {
     @State private var paymentRequest: SpyderPaymentEnvelope?
     @State private var paymentAsset = SpyderPaymentAsset.usdtEthereum
     @State private var showingSecurity = false
+    @State private var showingSearch = false
+    @State private var showingMediaComposer = false
+    @State private var showingSPDShare = false
+    @State private var spdRecipient: SpyderSPDChatAddress?
+    @State private var mediaMessage: SpyderServerMessage?
+    @State private var searchTarget: String?
+    @State private var bottomFrame = CGRect.zero
+    @State private var didInitialScroll = false
+    @State private var loadedOnce = false
+    @State private var localReactions: [String: String] = [:]
     @State private var messageFrames: [String: CGRect] = [:]
     @State private var viewport = CGRect.zero
     @State private var lastTypingAt = Date.distantPast
     @FocusState private var composerFocused: Bool
 
-    private var messages: [SpyderServerMessage] { chat.messageByPeer[contact.id] ?? [] }
+    private var allMessages: [SpyderServerMessage] { chat.messageByPeer[contact.id] ?? [] }
+    private var messages: [SpyderServerMessage] { allMessages.filter { !$0.verified || !($0.text.hasPrefix(SpyderChatReaction.prefix)) } }
+    private var syncedReactions: [String: [String: String]] { SpyderChatReaction.state(allMessages) }
+    @State private var sendingReaction = false
     private var peerAvatar: SpyderPersonaAvatar? { chat.contacts.first(where: { $0.id == contact.id })?.avatar }
     private var summary: SpyderConversationSummary? { chat.conversations.first(where: { $0.id == contact.id }) }
-    private var canSend: Bool { chat.encryptionReady && !sending && !changingPersona && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    private var readable: Bool { sectionActive && pageVisible && scenePhase == .active && isVisible && !showingPayment && !choosingPersona && !showingSecurity }
+    private var cleanDraft: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var draftFits: Bool { cleanDraft.count <= 2000 && cleanDraft.utf8.count <= 10000 }
+    private var canSend: Bool { chat.encryptionReady && !sending && !changingPersona && !cleanDraft.isEmpty && draftFits }
+    private var reactionScope: String? { SpyderMessengerFolderStore.key(persona: chat.activePersonaID, server: chat.serverAddress) }
+    private var atBottom: Bool { !bottomFrame.isEmpty && !viewport.isEmpty && bottomFrame.minY <= viewport.maxY + 60 && bottomFrame.maxY >= viewport.minY - 60 }
+    private var readable: Bool { sectionActive && pageVisible && scenePhase == .active && isVisible && !showingPayment && !choosingPersona && !showingSecurity && !showingSearch && !showingMediaComposer && mediaMessage == nil && !showingSPDShare && spdRecipient == nil }
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(spacing: 10) {
-                        if messages.isEmpty {
+                    LazyVStack(spacing: 5) {
+                        if !loadedOnce && messages.isEmpty {
+                            ProgressView("Загружаем переписку…").padding(32)
+                        } else if messages.isEmpty && !chat.connected {
+                            ContentUnavailableView("Нет соединения", systemImage: "wifi.slash", description: Text("История появится после подключения к Spyder."))
+                        } else if messages.isEmpty {
                             VStack(spacing: 10) {
                                 Image(systemName: "bubble.left.and.bubble.right")
                                     .font(.title2.weight(.medium)).frame(width: 56, height: 56)
@@ -62,9 +85,18 @@ struct ChatDetailView: View {
                                 }.buttonStyle(.plain)
                             }.padding(.vertical, 45).padding(.horizontal, 25)
                         }
-                        ForEach(messages) { message in
+                        ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                            if let day = SpyderMessengerTimeline.day(message.created_at),
+                               index == 0 || day != SpyderMessengerTimeline.day(messages[index - 1].created_at) {
+                                dayHeader(day)
+                            }
                             messageRow(message).id(message.id)
                         }
+                        Color.clear.frame(height: 1)
+                            .id(SpyderTimelineAnchor.bottom)
+                            .background(GeometryReader { geometry in
+                                Color.clear.preference(key: SpyderChatBottomKey.self, value: geometry.frame(in: .global))
+                            }).accessibilityHidden(true)
                     }.frame(maxWidth: .infinity).padding(.horizontal, 14).padding(.vertical, 12)
                 }
                 .background(GeometryReader { geometry in
@@ -73,8 +105,39 @@ struct ChatDetailView: View {
                 .onPreferenceChange(SpyderChatViewportKey.self) { viewport = $0; acknowledgeVisible() }
                 .onPreferenceChange(SpyderChatMessageFramesKey.self) { messageFrames = $0; acknowledgeVisible() }
                 .scrollDismissesKeyboard(.interactively)
+                .onPreferenceChange(SpyderChatBottomKey.self) { bottomFrame = $0 }
+                .onAppear {
+                    if !didInitialScroll, !messages.isEmpty {
+                        proxy.scrollTo(SpyderTimelineAnchor.bottom, anchor: .bottom)
+                        didInitialScroll = true
+                    }
+                }
                 .onChange(of: messages.last?.id) { _, id in
-                    if let id { proxy.scrollTo(id, anchor: .bottom) }
+                    guard id != nil else { didInitialScroll = false; return }
+                    if !didInitialScroll || (readable && (atBottom || sending)) {
+                        proxy.scrollTo(SpyderTimelineAnchor.bottom, anchor: .bottom)
+                        didInitialScroll = true
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if didInitialScroll && !atBottom && !messages.isEmpty {
+                        Button {
+                            proxy.scrollTo(SpyderTimelineAnchor.bottom, anchor: .bottom)
+                        } label: {
+                            Image(systemName: "chevron.down").font(.body.weight(.semibold))
+                                .frame(width: 44, height: 44)
+                        }.buttonStyle(.plain).spyderControlGlass()
+                            .accessibilityLabel("К последним сообщениям")
+                            .padding(12)
+                    }
+                }
+                .sheet(isPresented: $showingSearch, onDismiss: {
+                    if let target = searchTarget, messages.contains(where: { $0.id == target && $0.verified }) {
+                        proxy.scrollTo(target, anchor: .center)
+                    }
+                    searchTarget = nil
+                }) {
+                    SpyderMessengerHistoryView(peerID: contact.id, onSelect: { searchTarget = $0 })
                 }
             }
         }
@@ -90,11 +153,16 @@ struct ChatDetailView: View {
                             seed: peerAvatar?.seed ?? "")
                         VStack(alignment: .leading, spacing: 2) {
                             Text(contact.name).font(.subheadline.bold()).lineLimit(1)
-                            Text(summary?.typing == true ? "печатает…" : (chat.encryptionReady ? "Защищённый чат" : "Подготовка ключей"))
+                            Text(summary?.typing == true ? "печатает…" : (summary?.online == true ? "В сети" : (chat.encryptionReady ? "Защищённый чат" : "Подготовка ключей")))
                                 .font(.caption2).foregroundStyle(.secondary)
                         }
                     }.foregroundStyle(WalletTheme.ink)
                 }.buttonStyle(.plain)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { openSearch() } label: {
+                    Image(systemName: "magnifyingglass").frame(minWidth: 44, minHeight: 44)
+                }.accessibilityLabel("Поиск в переписке")
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { openPayment() } label: {
@@ -109,12 +177,22 @@ struct ChatDetailView: View {
         .sheet(isPresented: $showingPayment) {
             SpyderChatPaymentView(contact: contact, incomingRequest: paymentRequest, initialAsset: paymentAsset)
         }
+        .sheet(isPresented: $showingSPDShare) { SpyderSPDChatShare(peer: contact.id) }
+        .sheet(item: $spdRecipient) { item in
+            WalletTransferView(isRequest: false, contact: contact, initialRecipient: item.address, expectedGenesis: item.genesis)
+        }
+        .sheet(isPresented: $showingMediaComposer) { SpyderChatMediaComposer(peer: contact.id) }
+        .sheet(item: $mediaMessage) { message in
+            if let item = SpyderChatAttachment.decode(message.text), message.verified { SpyderChatMediaPreview(item: item, message: message, peer: contact.id) }
+        }
         .sheet(isPresented: $choosingPersona) { personaPicker }
         .sheet(isPresented: $showingSecurity) { securitySheet }
         .task(id: "\(chat.activePersonaID ?? "")-\(scenePhase == .active)-\(isVisible)-\(pageVisible)-\(sectionActive)") {
             guard sectionActive, pageVisible, scenePhase == .active, isVisible else { return }
             chat.resumeDecryption()
             await chat.loadMessages(peer: contact.id)
+            guard !Task.isCancelled else { return }
+            loadedOnce = true
             await chat.loadConversationSummaries()
             acknowledgeVisible()
             while !Task.isCancelled {
@@ -134,46 +212,60 @@ struct ChatDetailView: View {
                 Task { await chat.updateTyping(peer: contact.id, active: !value.isEmpty) }
             }
         }
+        .onChange(of: showingSearch) { _, active in if active { stopTyping() } }
         .onChange(of: showingPayment) { _, active in
             if active { Task { await chat.updateTyping(peer: contact.id, active: false) } }
         }
-        .onAppear { pageVisible = true }
+        .onAppear { pageVisible = true; reloadLocalReactions(); consumeExternalPaymentRequest() }
+        .onChange(of: reactionScope) { _, _ in reloadLocalReactions() }
+        .onChange(of: externalPaymentRequest.wrappedValue) { _, _ in consumeExternalPaymentRequest() }
         .onDisappear { pageVisible = false; stopTyping() }
-        .onChange(of: scenePhase) { _, phase in if phase != .active { stopTyping() } }
-        .onChange(of: sectionActive) { _, active in if !active { stopTyping() } }
-        .onChange(of: isVisible) { _, active in if !active { stopTyping() } }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { stopTyping(); showingSearch = false; searchTarget = nil; localReactions = [:]; mediaMessage = nil; spdRecipient = nil }
+            else { reloadLocalReactions() }
+        }
+        .onChange(of: sectionActive) { _, active in if !active { stopTyping(); mediaMessage = nil; spdRecipient = nil; showingMediaComposer = false; showingSPDShare = false } }
+        .onChange(of: isVisible) { _, active in
+            if !active { stopTyping() } else { consumeExternalPaymentRequest() }
+        }
         .alert("Spyder", isPresented: Binding(get: { chat.errorMessage != nil }, set: { if !$0 { chat.errorMessage = nil } })) {
             Button("Закрыть", role: .cancel) { chat.errorMessage = nil }
         } message: { Text(chat.errorMessage ?? "") }
     }
 
-    @ViewBuilder
     private var composer: some View {
-        if #available(iOS 26.0, *) {
-            GlassEffectContainer(spacing: 9) { composerContent }
-                .padding(.horizontal, 12).padding(.vertical, 8)
-        } else {
-            composerContent.padding(.horizontal, 12).padding(.vertical, 8)
-                .background(.bar)
+        VStack(spacing: 0) {
+            if !draftFits {
+                Text("Сообщение слишком длинное: максимум 2000 символов и 10 КБ текста.")
+                    .font(.caption).foregroundStyle(WalletTheme.secondary).padding(.horizontal, 12)
+            } else if !chat.encryptionReady {
+                Text("Ожидаем готовность ключей шифрования").font(.caption).foregroundStyle(WalletTheme.secondary)
+            }
+            SpyderNativeComposer(spacing: 9, horizontalInset: 12) { composerContent }
         }
     }
 
     private var composerContent: some View {
         HStack(alignment: .bottom, spacing: 9) {
             Menu {
+                Button { composerFocused = false; showingMediaComposer = true } label: { Label("Фото, видео, голосовое, файл", systemImage: "paperclip") }.disabled(!chat.encryptionReady)
+                Button { composerFocused = false; showingSPDShare = true } label: { Label("Поделиться адресом SPD", systemImage: "wallet.bifold") }
+                Button { openPayment() } label: { Label("Перевод / запрос реквизитов", systemImage: "arrow.up.right") }
+                Button { openSearch() } label: { Label("Поиск в переписке", systemImage: "magnifyingglass") }
+                Button(action: onOpenActivity) { Label("История операций", systemImage: "clock") }
                 Button(action: onOpenContact) { Label("Профиль собеседника", systemImage: "person.crop.circle") }
                 Button { choosingPersona = true } label: { Label("Личность: " + chat.myName, systemImage: "person.crop.circle.badge.checkmark") }
                 Button { showingSecurity = true } label: { Label("Проверить ключи", systemImage: "lock.shield") }
             } label: {
                 Image(systemName: "plus").font(.body.weight(.medium)).frame(width: 44, height: 44)
                     
-            }.modifier(SpyderComposerGlass(interactive: true)).accessibilityLabel("Другие действия в чате")
+            }.spyderControlGlass().accessibilityLabel("Другие действия в чате")
             TextField("Сообщение…", text: $draft, axis: .vertical)
                 .font(.body).lineLimit(1...5).focused($composerFocused)
                 .submitLabel(.send).onSubmit(send)
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .frame(minHeight: 44)
-                .modifier(SpyderComposerGlass(interactive: false))
+                .spyderControlGlass(interactive: false)
             Button(action: send) {
                 Group { if sending { ProgressView().tint(.white) } else { Image(systemName: "arrow.up").font(.headline) } }
                     .foregroundStyle(.white).frame(width: 44, height: 44)
@@ -183,13 +275,50 @@ struct ChatDetailView: View {
         .foregroundStyle(WalletTheme.ink)
     }
 
+    private func dayHeader(_ day: Date) -> some View {
+        let title = Calendar.current.isDateInToday(day) ? "Сегодня" : Calendar.current.isDateInYesterday(day) ? "Вчера" : day.formatted(date: .abbreviated, time: .omitted)
+        return Text(title).font(.caption.weight(.semibold))
+            .foregroundStyle(WalletTheme.secondary).padding(.horizontal, 12).padding(.vertical, 6)
+            .background(WalletTheme.surface, in: Capsule())
+            .frame(maxWidth: .infinity).padding(.top, 10).padding(.bottom, 4)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func openSearch() {
+        composerFocused = false; searchTarget = nil; showingSearch = true
+    }
+
+    private func reloadLocalReactions() {
+        guard scenePhase == .active, let reactionScope else { localReactions = [:]; return }
+        localReactions = SpyderLocalChatReactions.load(peer: contact.id, persona: reactionScope)
+    }
+
+    private func canMark(_ message: SpyderServerMessage) -> Bool {
+        message.verified && !message.text.hasPrefix("spyder:")
+    }
+
+    private func mark(_ message: SpyderServerMessage, emoji: String) {
+        guard readable, let reactionScope, canMark(message), messages.contains(message) else { return }
+        localReactions = SpyderLocalChatReactions.toggle(peer: contact.id, messageID: message.id, emoji: emoji, persona: reactionScope)
+    }
+
+    private func publishReaction(_ message: SpyderServerMessage, _ emoji: String) {
+        guard readable, !sendingReaction, message.verified, messages.contains(message), let owner = chat.activePersonaID else { return }
+        let selected = syncedReactions[message.id]?[owner]
+        guard let payload = SpyderChatReaction(target: message.id, emoji: selected == emoji ? nil : emoji).payload else { return }
+        sendingReaction = true
+        Task { _ = await chat.sendMessage(to: contact.id, text: payload); sendingReaction = false }
+    }
+
     private func messageRow(_ message: SpyderServerMessage) -> some View {
         let outgoing = chat.isOutgoing(message)
         let payment = message.verified ? SpyderPaymentEnvelope.decode(message.text) : nil
         let transfer = message.verified ? SpyderTransferEnvelope.decode(message.text) : nil
         let invalidPayment = message.text.hasPrefix(SpyderPaymentEnvelope.prefix) && payment == nil
         let darkBubble = outgoing && payment == nil && transfer == nil && !invalidPayment
-        let bubbleShape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        let bubbleShape = UnevenRoundedRectangle(topLeadingRadius: 19,
+            bottomLeadingRadius: outgoing ? 19 : 6,
+            bottomTrailingRadius: outgoing ? 6 : 19, topTrailingRadius: 19)
         return HStack(alignment: .bottom, spacing: 0) {
             if outgoing { Spacer(minLength: 44) }
             VStack(alignment: .leading, spacing: 7) {
@@ -213,12 +342,37 @@ struct ChatDetailView: View {
                         Button("Выбрать сумму") { openPayment(asset: payment.asset) }.font(.subheadline.weight(.medium))
                     }
                     Text("Средства не переводились").font(.caption2).foregroundStyle(.secondary)
+                } else if message.verified, let address = SpyderSPDChatAddress.decode(message.text) {
+                    Label("Тестовые SPD · Devnet", systemImage: "wallet.bifold").font(.subheadline.weight(.semibold))
+                    Text(address.address).font(.caption.monospaced()).textSelection(.enabled)
+                    Text("Адрес не является доказательством владения. Сверьте его с собеседником.").font(.caption2)
+                    if !outgoing {
+                        Button("Открыть перевод SPD") { guard readable, spider.configuration?.genesisHash.lowercased() == address.genesis else { return }; spdRecipient = address }
+                            .disabled(spider.configuration?.genesisHash.lowercased() != address.genesis)
+                    }
+                } else if message.verified, let attachment = SpyderChatAttachment.decode(message.text) {
+                    Button { guard readable else { return }; mediaMessage = message } label: {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Label(attachment.kind.title, systemImage: attachment.kind.icon).font(.subheadline.weight(.semibold))
+                            Text(attachment.name).lineLimit(2)
+                            Text(ByteCountFormatter.string(fromByteCount: Int64(attachment.count), countStyle: .file)).font(.caption2)
+                        }
+                    }.buttonStyle(.plain).accessibilityLabel("Открыть вложение " + attachment.name)
                 } else if invalidPayment {
                     Label("Платёжные реквизиты", systemImage: "wallet.bifold").font(.subheadline.weight(.semibold))
                     Text("Срок истёк или данные не поддерживаются. Запросите новые реквизиты.").font(.caption).foregroundStyle(WalletTheme.secondary)
                 } else {
                     Text(SpyderPaymentEnvelope.preview(message.text)).font(.body)
                         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                }
+                if canMark(message), let emoji = localReactions[message.id] {
+                    Text(emoji + " · Только у вас").font(.caption2)
+                        .foregroundStyle(darkBubble ? Color.white.opacity(0.85) : WalletTheme.secondary)
+                        .accessibilityLabel("Локальная отметка " + emoji + ". Собеседник её не видит.")
+                }
+                if let reactions = syncedReactions[message.id], !reactions.isEmpty {
+                    Text(reactions.values.sorted().joined(separator: " ")).font(.subheadline)
+                        .accessibilityLabel("Реакции участников: " + reactions.values.sorted().joined(separator: " "))
                 }
                 HStack(spacing: 5) {
                     Text(SpyderChatClock.text(message.created_at)).font(.caption2)
@@ -233,8 +387,28 @@ struct ChatDetailView: View {
             .background(darkBubble ? Color(red: 0.15, green: 0.15, blue: 0.16) : WalletTheme.surface, in: bubbleShape)
             .overlay(bubbleShape.stroke(payment != nil || transfer != nil || invalidPayment ? WalletTheme.divider : Color.clear, lineWidth: 1))
             .contextMenu {
-                Button { UIPasteboard.general.string = SpyderPaymentEnvelope.preview(message.text) } label: {
-                    Label("Копировать", systemImage: "doc.on.doc")
+                if message.verified, chat.activePersonaID != nil {
+                    Menu("Реакция для обоих") {
+                        ForEach(SpyderChatReaction.choices, id: \.self) { emoji in
+                            Button(emoji) { publishReaction(message, emoji) }.disabled(sendingReaction)
+                        }
+                    }
+                }
+                if canMark(message) && reactionScope != nil {
+                    Menu("Моя отметка · локально") {
+                        ForEach(SpyderLocalChatReactions.choices, id: \.self) { emoji in
+                            Button(emoji + (localReactions[message.id] == emoji ? " · снять" : "")) {
+                                mark(message, emoji: emoji)
+                            }
+                        }
+                    }
+                }
+                if message.verified {
+                    Button {
+                        guard readable, messages.contains(message) else { return }
+                        UIPasteboard.general.setItems([["public.utf8-plain-text": SpyderMessengerHistoryView.safePreview(message)]],
+                            options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
+                    } label: { Label("Копировать", systemImage: "doc.on.doc") }
                 }
             }
             if !outgoing { Spacer(minLength: 44) }
@@ -277,6 +451,11 @@ struct ChatDetailView: View {
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showingSecurity = false } } }
         }
     }
+    private func consumeExternalPaymentRequest() {
+        guard pageVisible, scenePhase == .active, sectionActive, isVisible, externalPaymentRequest.wrappedValue else { return }
+        externalPaymentRequest.wrappedValue = false
+        openPayment()
+    }
     private func openPayment(request: SpyderPaymentEnvelope? = nil, asset: SpyderPaymentAsset = .usdtEthereum) {
         composerFocused = false; paymentRequest = request; paymentAsset = asset; showingPayment = true
     }
@@ -284,7 +463,8 @@ struct ChatDetailView: View {
     private func acknowledgeVisible() {
         guard readable, !viewport.isEmpty else { return }
         let ids = SpyderReadViewport.visibleIDs(frames: messageFrames, viewport: viewport)
-        Task { await chat.markRead(peer: contact.id, visibleIDs: ids) }
+        let events = allMessages.filter { $0.verified && SpyderChatReaction.decode($0.text).map { ids.contains($0.target) } == true }.map(\.id)
+        Task { await chat.markRead(peer: contact.id, visibleIDs: ids.union(events)) }
     }
     private func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -308,14 +488,8 @@ private struct SpyderChatViewportKey: PreferenceKey {
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
 }
 
-/// System optical material only on controls, never on messages.
-struct SpyderComposerGlass: ViewModifier {
-    let interactive: Bool
-    @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content.glassEffect(.regular.interactive(interactive), in: .capsule)
-        } else {
-            content.background(WalletTheme.surface, in: Capsule())
-        }
-    }
+private enum SpyderTimelineAnchor: Hashable { case bottom }
+private struct SpyderChatBottomKey: PreferenceKey {
+    static var defaultValue = CGRect.zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
 }

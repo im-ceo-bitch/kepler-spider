@@ -78,6 +78,9 @@ struct SpyderPaymentEnvelope: Codable, Equatable {
             return payment.kind == .request ? "Запрос реквизитов · " + payment.asset.ticker : "Реквизиты · " + payment.asset.ticker
         }
         if text.hasPrefix(prefix) { return "Реквизиты · требуют обновления" }
+        if text.hasPrefix(SpyderSPDChatAddress.prefix) { return "Адрес SPD · Devnet" }
+        if text.hasPrefix(SpyderChatReaction.prefix) { return "Реакция на сообщение" }
+        if text.hasPrefix(SpyderChatAttachment.prefix) { return SpyderChatAttachment.decode(text)?.kind.title ?? "Недоступное вложение" }
         if text.hasPrefix("spyder:originals:") { return "Стикер скрыт" }
         return text
     }

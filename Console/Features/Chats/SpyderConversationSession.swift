@@ -4,6 +4,7 @@ import SwiftUI
 @MainActor
 struct SpyderConversationSession: View {
     @State private var showingContact = false
+    @State private var paymentRequested = false
     @EnvironmentObject private var transfers: WalletUSDTTransferStore
     @StateObject private var session: SpyderChatStore
     @Environment(\.scenePhase) private var scenePhase
@@ -28,17 +29,20 @@ struct SpyderConversationSession: View {
 
     var body: some View {
         ChatDetailView(contact: contact, onBack: onBack,
-            onAction: onAction, onOpenActivity: onOpenActivity, onOpenContact: { showingContact = true })
+            onAction: onAction, onOpenActivity: onOpenActivity, onOpenContact: { showingContact = true },
+            isVisible: !showingContact, externalPaymentRequest: $paymentRequested)
             .id(session.activePersonaID ?? "")
             .environmentObject(session)
             .navigationDestination(isPresented: $showingContact) {
                 SpyderContactProfilePage(contact: contact,
-                    onOpenChat: { showingContact = false }, onBlocked: onBack)
+                    onOpenChat: { showingContact = false }, onBlocked: onBack,
+                    onStartPayment: { paymentRequested = true; showingContact = false })
                     .environmentObject(session)
             }
             .task { await session.refresh() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background || (phase == .inactive && !transfers.busy) {
+                    paymentRequested = false
                     session.clearDecryptedCache()
                     Task { await session.updatePresence(active: false) }
                 }

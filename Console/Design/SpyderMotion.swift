@@ -36,9 +36,10 @@ struct SpyderNavigationButton: View {
     let symbol: String
     let label: String
     let action: () -> Void
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        if #available(iOS 26.0, *) {
+        if #available(iOS 26.0, *), !reduceTransparency {
             coreButton
                 .buttonStyle(.glass)
         } else {

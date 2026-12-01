@@ -7,7 +7,10 @@ class UIUX3Tests(unittest.TestCase):
     def test_wallet_carousel_requires_explicit_activation(self):
         s=read('Console/Features/Wallet/WalletProductViews.swift').split('struct WalletAssetMark')[0]
         self.assertIn('Button { previewID = account.id }',s)
-        self.assertIn('.scrollPosition(id: $previewID)',s)
+        self.assertIn('SpyderPreviewCarousel(previewID: $previewID)',s)
+        shared=read('Console/Design/SpyderNativeExperience.swift')
+        self.assertIn('.scrollPosition(id: $previewID)',shared)
+        self.assertNotIn('switchAccount',shared)
         self.assertIn('Button("Выбрать: " + account.name)',s)
         for token in ('access.switchAccount(account.id)','chains.selectAccount(account.id)','assets.resetForAccountChange()','history.clear()','chains.verifiedWalletID == access.activeWalletID','SpyderWalletIdentityContent().id(access.activeWalletID)'):
             self.assertIn(token,s)

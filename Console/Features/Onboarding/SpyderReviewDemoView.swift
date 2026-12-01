@@ -28,6 +28,7 @@ struct SpyderReviewDemoView: View {
             demoPage { identity }
                 .tabItem { Label("Spyder ID", systemImage: "person.crop.circle") }.tag(3)
         }
+            .modifier(SpyderNativeTabPolicy())
             .onChange(of: tab) { _, _ in notice = ""; revealed = nil }
             .sheet(item: $editing) { entry in
                 SpyderReviewEntryEditor(entry: entry) { value in

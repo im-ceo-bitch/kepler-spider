@@ -828,24 +828,44 @@ final class SpyderChatStore: ObservableObject {
     }
 
     func invite(_ code: String) async -> Bool {
+        guard await connectInvite(code) != nil else { return false }
+        await refresh()
+        return true
+    }
+
+    /// Return the authenticated server response immediately; the contact refresh
+    /// must never delay or replace the result of this particular Touch exchange.
+    func connectInvite(_ code: String) async -> SpyderChatPerson? {
         let expected = identity?.id
+        let origin = serverAddress
+        let epoch = cacheEpoch
+        func current() -> Bool { expected != nil && expected == identity?.id && origin == serverAddress && epoch == cacheEpoch && !Task.isCancelled }
+        guard current() else { return nil }
+        lastConnectedPerson = nil
+        errorMessage = nil
         guard let parsed = SpyderInviteLink.code(from: code) else {
             errorMessage = "Нужен код из 24 символов или ссылка Spyder"
-            return false
+            return nil
         }
         do {
             struct Payload: Encodable { let code: String }
             struct Ack: Decodable { let status: String; let peer: SpyderChatPerson? }
             let ack: Ack = try await perform("/v3/contacts/connect", method: "POST", payload: JSONEncoder().encode(Payload(code: parsed)))
-            guard expected == identity?.id else { return false }
-            guard ["connected", "already_connected"].contains(ack.status) else {
-                errorMessage = "Обнови сервер Spyder Chat для мгновенного подключения"
-                return false
+            guard current() else { return nil }
+            guard ["connected", "already_connected"].contains(ack.status), let peer = ack.peer,
+                  !peer.id.isEmpty, peer.id != expected else {
+                errorMessage = "Сервер не подтвердил личность собеседника. Проверь версию Spyder Chat."
+                return nil
             }
-            lastConnectedPerson = ack.peer
-            await refresh()
-            return true
-        } catch { errorMessage = error.localizedDescription; return false }
+            lastConnectedPerson = peer
+            contacts.removeAll { $0.id == peer.id }
+            contacts.append(peer)
+            contacts.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            return peer
+        } catch {
+            if current() { errorMessage = error.localizedDescription }
+            return nil
+        }
     }
 
     func setContactPreferences(peer: String, muted: Bool, hidden: Bool) async {
@@ -945,23 +965,82 @@ final class SpyderChatStore: ObservableObject {
         }
     }
 
-    func sendMessage(to peer: String, text: String, clientID: String = UUID().uuidString.lowercased()) async -> Bool {
-        let clean = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2000))
+    // Media is bound to the current verified conversation; never upload the file key.
+    private func mediaRequest(_ path: String, method: String, body: Data? = nil) throws -> URLRequest {
+        guard let own = identity, decryptionAllowed,
+              SpyderChatEndpoint.normalized(own.server ?? serverAddress) == SpyderChatEndpoint.normalized(serverAddress) else { throw SpyderChatAttachment.Error.stale }
+        var request = URLRequest(url: try endpoint(path)); request.httpMethod = method
+        request.timeoutInterval = 60; request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("Bearer \(own.token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
+        if let body { request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type"); request.httpBody = body }
+        return request
+    }
+
+    func mediaSupported() async -> Bool {
+        struct Capabilities: Decodable { let version: Int; let max_bytes: Int; let retention_days: Int }
+        let expected = identity?.id, origin = serverAddress
+        guard let caps: Capabilities = try? await perform("/v4/media/capabilities"), expected != nil,
+              identity?.id == expected, serverAddress == origin, !Task.isCancelled else { return false }
+        return caps.version == 1 && caps.max_bytes >= SpyderChatAttachment.maxBytes && caps.retention_days >= 7
+    }
+
+    func sendAttachment(to peer: String, data: Data, kind: SpyderChatAttachment.Kind, name: String) async throws {
+        guard let owner = identity?.id, decryptionAllowed else { throw SpyderChatAttachment.Error.stale }
+        let epoch = cacheEpoch
+        let (item, encrypted) = try SpyderChatAttachment.prepare(data, kind: kind, name: name)
+        guard let payload = item.payload else { throw SpyderChatAttachment.Error.invalid }
+        try await activateEncryption()
+        guard owner == identity?.id, epoch == cacheEpoch, decryptionAllowed, !Task.isCancelled else { throw SpyderChatAttachment.Error.stale }
+        _ = try await fetchPeerKeys(peer)
+        guard owner == identity?.id, epoch == cacheEpoch, decryptionAllowed, !Task.isCancelled else { throw SpyderChatAttachment.Error.stale }
+        let path = "/v4/media/blob?id=\(item.id.uuidString.lowercased())&owner=\(owner)&peer=\(peer)"
+        let (_, response) = try await URLSession.shared.data(for: mediaRequest(path, method: "POST", body: encrypted))
+        guard (response as? HTTPURLResponse)?.statusCode == 201 else { throw SpyderChatAttachment.Error.unavailable }
+        guard owner == identity?.id, epoch == cacheEpoch, decryptionAllowed, !Task.isCancelled else { throw SpyderChatAttachment.Error.stale }
+        guard await sendMessage(to: peer, text: payload, requiredEpoch: epoch) else { throw SpyderChatAttachment.Error.unavailable }
+    }
+
+    func downloadAttachment(_ item: SpyderChatAttachment, message: SpyderServerMessage, peer: String) async throws -> Data {
+        guard let own = identity?.id, decryptionAllowed, message.verified,
+              messageByPeer[peer]?.contains(where: { $0.id == message.id && $0.verified && $0.text == message.text && $0.sender_id == message.sender_id && $0.recipient_id == message.recipient_id }) == true, SpyderChatAttachment.decode(message.text) == item,
+              (message.sender_id == own && message.recipient_id == peer) || (message.sender_id == peer && message.recipient_id == own) else { throw SpyderChatAttachment.Error.stale }
+        let epoch = cacheEpoch
+        let path = "/v4/media/blob?id=\(item.id.uuidString.lowercased())&owner=\(message.sender_id)&peer=\(message.recipient_id)"
+        let (bytes, response) = try await URLSession.shared.bytes(for: mediaRequest(path, method: "GET"))
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SpyderChatAttachment.Error.unavailable }
+        var encrypted = Data(); encrypted.reserveCapacity(item.count + 28)
+        for try await byte in bytes { guard encrypted.count < item.count + 28 else { throw SpyderChatAttachment.Error.invalid }; encrypted.append(byte) }
+        guard own == identity?.id, epoch == cacheEpoch, decryptionAllowed, !Task.isCancelled else { throw SpyderChatAttachment.Error.stale }
+        return try item.open(encrypted)
+    }
+
+    func sendMessage(to peer: String, text: String, clientID: String = UUID().uuidString.lowercased(), requiredEpoch: Int? = nil) async -> Bool {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty, let own = identity else { return false }
+        guard clean.count <= 2000, clean.utf8.count <= 10000 else {
+            errorMessage = "Сообщение превышает допустимый размер."
+            return false
+        }
+        let origin = serverAddress
+        let epoch = cacheEpoch
+        func sameContext() -> Bool { own.id == identity?.id && origin == serverAddress && epoch == cacheEpoch && !Task.isCancelled && (requiredEpoch == nil || (requiredEpoch == cacheEpoch && decryptionAllowed)) }
+        guard sameContext() else { return false }
         do {
             try await activateEncryption()
-            guard own.id == identity?.id else { return false }
+            guard sameContext() else { return false }
             let keys = try await fetchPeerKeys(peer)
-            guard own.id == identity?.id else { return false }
+            guard sameContext() else { return false }
             let cipher = try SpyderMessageCrypto.seal(clean, sender: own.id, recipient: peer,
                                                        peerKeys: keys, clientID: clientID, personaID: own.id)
             struct Ack: Decodable { let status: String }
             let result: Ack = try await perform("/v2/messages", method: "POST", payload: JSONEncoder().encode(cipher))
             guard result.status == "sent" || result.status == "already_sent" else { throw SpyderChatNetworkError.invalidResponse }
-            guard identity?.id == own.id else { return false }
-            await loadMessages(peer: peer)
+            // A confirmed server acknowledgement must not be treated as a failed send
+            // merely because the user left the conversation while it was in flight.
+            if sameContext() { await loadMessages(peer: peer) }
             return true
-        } catch { errorMessage = error.localizedDescription; return false }
+        } catch { if sameContext() { errorMessage = error.localizedDescription }; return false }
     }
 
     func loadConversationSummaries() async {

@@ -36,7 +36,7 @@ class SpyderTouchTests(unittest.TestCase):
         self.assertIn('WalletTouchView', invite)
         self.assertNotIn('WalletContact.samples', view)
         self.assertNotIn('simulationActive', view)
-        self.assertIn('await chat.invite(code)', view)
+        self.assertIn('await chat.connectInvite(code)', view)
         self.assertNotIn('touch.connect(device)', view)
 
     def test_release_proximity_gate_swift5(self):

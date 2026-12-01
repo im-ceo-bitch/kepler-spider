@@ -21,6 +21,9 @@ struct WalletRootView: View {
     @EnvironmentObject private var chat: SpyderChatStore
     @State private var showingLinkInvite = false
     @State private var inviteAfterTouch = false
+    @State private var pendingChatRoute: WalletContact?
+    @State private var pendingChatOwner: String?
+    @State private var pendingChatServer: String?
     @State private var selectedTab: WalletTab = .wallet
     @State private var walletPath: [SpyderWalletPage] = []
     @State private var networkPath: [SpyderNetworkPage] = []
@@ -61,32 +64,33 @@ struct WalletRootView: View {
             .tabItem { Label("Spyder ID", systemImage: "person.crop.circle") }
             .tag(WalletTab.identity)
         }
-        .tint(WalletTheme.accentText)
+        .modifier(SpyderNativeTabPolicy(allowsMinimization:
+            selectedTab == .chats && networkPath.isEmpty && presented == nil && !showingLinkInvite))
+        .tint(WalletTheme.ink)
         .sheet(item: Binding(get: { presented == .touch ? nil : presented }, set: { value in
             if presented != .touch { presented = value }
         })) { modal in
             modalView(modal)
-                .presentationDragIndicator(.visible)
+                .spyderNativeSheetChrome()
         }
         .fullScreenCover(isPresented: Binding(get: { presented == .touch }, set: { value in
             if !value && presented == .touch { presented = nil }
         }), onDismiss: {
             if inviteAfterTouch { inviteAfterTouch = false; showingLinkInvite = true }
+            else { openPendingChatRoute() }
         }) {
             WalletTouchView(onConnect: { contact in
+                queueChatRoute(contact)
                 presented = nil
-                selectedTab = .chats
-                networkPath.append(.chat(contact))
             }, onAlternative: {
                 inviteAfterTouch = true
                 presented = nil
             })
         }
-        .sheet(isPresented: $showingLinkInvite) {
+        .sheet(isPresented: $showingLinkInvite, onDismiss: { openPendingChatRoute() }) {
             SpyderInvitePage(onOpen: { person in
+                queueChatRoute(person)
                 showingLinkInvite = false
-                selectedTab = .chats
-                networkPath.append(.chat(person))
             })
         }
         .onChange(of: chat.pendingInviteCode) { _, code in
@@ -126,6 +130,22 @@ struct WalletRootView: View {
         }
         .onDisappear { fiat.lock() }
         .background(WalletTheme.canvas.ignoresSafeArea())
+    }
+
+    private func queueChatRoute(_ contact: WalletContact) {
+        pendingChatRoute = contact
+        pendingChatOwner = chat.activePersonaID
+        pendingChatServer = SpyderChatEndpoint.normalized(chat.serverAddress)
+    }
+
+    private func openPendingChatRoute() {
+        guard let contact = pendingChatRoute else { return }
+        let owner = pendingChatOwner, server = pendingChatServer
+        pendingChatRoute = nil; pendingChatOwner = nil; pendingChatServer = nil
+        guard owner != nil, owner == chat.activePersonaID,
+              server == SpyderChatEndpoint.normalized(chat.serverAddress) else { return }
+        selectedTab = .chats
+        networkPath = [.chat(contact)]
     }
 
     private func openRequestedCards() {

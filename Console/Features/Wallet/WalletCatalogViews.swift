@@ -217,7 +217,7 @@ struct WalletCatalogSection: View {
             WalletCatalogDetailView(coin: coin, catalog: catalog)
                 .environmentObject(market)
                 .environmentObject(live)
-                .presentationDragIndicator(.visible)
+                .spyderNativeSheetChrome()
                 .presentationCornerRadius(28)
         }
         .task(id: scenePhase) {

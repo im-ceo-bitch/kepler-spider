@@ -112,11 +112,19 @@ struct ConsoleApp: App {
             }
             .onChange(of: walletAccess.activeWalletID) { _, id in
                 transfers.cancelAuthorization()
+                publicAssets.resetForAccountChange()
+                walletHistory.clear()
+                walletChains.selectAccount(id)
                 spiderDevnet.selectAccount(id)
                 addressBook.selectWallet(id)
             }
             .onChange(of: walletAccess.unlocked) { _, unlocked in
-                if !unlocked { spiderDevnet.clear() }
+                if !unlocked {
+                    walletChains.clear()
+                    publicAssets.resetForAccountChange()
+                    walletHistory.clear()
+                    spiderDevnet.clear()
+                }
                 if !unlocked { walletPush.clearEvents() }
             }
             .onChange(of: scenePhase) { _, phase in
@@ -133,6 +141,7 @@ struct ConsoleApp: App {
                     transfers.cancelAuthorization()
                     walletAccess.suspendForBackground()
                     walletChains.clear()
+                    publicAssets.resetForAccountChange()
                     walletHistory.clear()
                     spyderChat.clearDecryptedCache()
                     spiderDevnet.clear()

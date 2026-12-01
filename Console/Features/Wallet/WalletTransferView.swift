@@ -8,6 +8,9 @@ struct WalletTransferView: View {
     @EnvironmentObject private var spdAccess: WalletAccess
     let isRequest: Bool
     let contact: WalletContact
+    var initialRecipient: String? = nil
+    var expectedGenesis: String? = nil
+    @State private var appliedInitialRecipient = false
     @State private var amount = ""
     @State private var recipient = ""
     @State private var note = ""
@@ -27,7 +30,7 @@ struct WalletTransferView: View {
         recipient.trimmingCharacters(in: .whitespacesAndNewlines) != spider.address
     }
     private var canContinue: Bool {
-        guard amountIsValid else { return false }
+        guard amountIsValid, expectedGenesis == nil || expectedGenesis == spider.configuration?.genesisHash.lowercased() else { return false }
         if isRequest { return true }
         guard let units = try? SpiderProtocolV1.amountUnits(amount),
               let balance = spider.balanceAtomic else { return false }
@@ -60,7 +63,7 @@ struct WalletTransferView: View {
                         Text(isRequest ? "Запросить SPD" : "Отправить тестовые SPD")
                             .font(.system(size: 26, weight: .bold))
                         if !contact.id.isEmpty {
-                            Text("Контакт: \(contact.name) · адрес нужно ввести отдельно")
+                            Text(initialRecipient == nil ? "Контакт: \(contact.name) · адрес нужно ввести отдельно" : "Контакт: \(contact.name) · самостоятельно сверьте адрес и сеть")
                                 .font(.footnote).foregroundStyle(WalletTheme.secondary)
                         }
                     }
@@ -216,6 +219,8 @@ struct WalletTransferView: View {
             .padding(.bottom, 25)
         }
         .background(WalletTheme.canvas.ignoresSafeArea())
+        .onAppear { if !appliedInitialRecipient { appliedInitialRecipient = true; if let initialRecipient { recipient = initialRecipient } } }
+        .onChange(of: spider.configuration?.genesisHash) { _, hash in if let expectedGenesis, hash?.lowercased() != expectedGenesis { isReview = false; dismiss() } }
         .interactiveDismissDisabled(isSubmitting || spider.sending)
         .onChange(of: spdAccess.activeWalletID) { _, _ in isReview = false; dismiss() }
         .onChange(of: spdAccess.unlocked) { _, unlocked in if !unlocked { isReview = false; dismiss() } }

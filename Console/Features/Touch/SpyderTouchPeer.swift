@@ -26,6 +26,10 @@ final class SpyderTouchPeer: NSObject, NISessionDelegate {
     private var pendingInvite: SpyderTouchHandshake.Packet?
     private var decodedCode: String?
     private var acknowledged = false
+    private var acknowledgementSent = false
+    private var transportReady = false
+    private var measurementWatchdog = SpyderTouchMeasurementWatchdog()
+    var isRanging: Bool { peerToken != nil }
     private var stopped = false
     private var exchanged = false
     private var timeout: Task<Void, Never>?
@@ -43,6 +47,8 @@ final class SpyderTouchPeer: NSObject, NISessionDelegate {
                 guard let self, !self.stopped else { return }
                 switch state {
                 case .ready:
+                    guard !self.transportReady else { return }
+                    self.transportReady = true
                     self.send(.init("identify", Data(self.localLabel.utf8)))
                     if let packet = self.handshake?.commitment() { self.send(packet) }
                     self.receive()
@@ -55,7 +61,7 @@ final class SpyderTouchPeer: NSObject, NISessionDelegate {
         connection.start(queue: .main)
         timeout = Task { [weak self] in
             do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return }
-            self?.fail("Не удалось согласовать измерение расстояния.")
+            self?.fail("Не удалось установить защищённое локальное соединение.")
         }
     }
     func approve(code: String) throws {
@@ -72,9 +78,11 @@ final class SpyderTouchPeer: NSObject, NISessionDelegate {
                 do {
                     if let data { for packet in try self.frames.append(data) { try self.process(packet) } }
                     if complete || error != nil {
-                        if !self.exchanged { self.fail("Устройство отключилось.") }
+                        if !self.exchanged && !(self.acknowledged && self.hasMutualConsent && error == nil) { self.fail("Устройство отключилось.") }
                     } else if !self.stopped && !self.exchanged { self.receive() }
-                } catch { self.fail("Проверка устройства не пройдена.") }
+                } catch SpyderTouchHandshake.Failure.mismatch {
+                    self.fail("Не совпала проверка соединения. Убедись, что оба iPhone подключены к одному серверу Spyder.")
+                } catch { self.fail("Проверка устройства не пройдена. Повтори поиск на обоих iPhone.") }
             }
         }
     }
@@ -94,7 +102,9 @@ final class SpyderTouchPeer: NSObject, NISessionDelegate {
         case "commit": send(try handshake.receiveCommit(packet))
         case "reveal":
             try handshake.receiveReveal(packet)
-            guard let token = ni.discoveryToken else { throw SpyderTouchHandshake.Failure.invalid }
+            guard let token = ni.discoveryToken else {
+                fail("iPhone не выдал токен UWB. Проверь разрешение взаимодействия поблизости."); return
+            }
             let archive = try NSKeyedArchiver.archivedData(withRootObject: token, requiringSecureCoding: true)
             send(try handshake.sealToken(archive))
         case "uwb-token":
@@ -104,6 +114,7 @@ final class SpyderTouchPeer: NSObject, NISessionDelegate {
             peerToken = token
             ni.run(NINearbyPeerConfiguration(peerToken: token))
             timeout?.cancel(); timeout = nil
+            measurementWatchdog.start(at: ProcessInfo.processInfo.systemUptime)
             onUpdate?(self)
         case "invite":
             guard peerToken != nil, pendingInvite == nil else { throw SpyderTouchHandshake.Failure.order }
@@ -118,23 +129,27 @@ final class SpyderTouchPeer: NSObject, NISessionDelegate {
     private func acceptInvite(_ packet: SpyderTouchHandshake.Packet) throws {
         guard let handshake else { throw SpyderTouchHandshake.Failure.order }
         decodedCode = try handshake.receiveInvite(packet)
-        send(try handshake.acknowledgement())
+        send(try handshake.acknowledgement()) { [weak self] in
+            guard let self, !self.stopped else { return }
+            self.acknowledgementSent = true
+            self.finishIfReady()
+        }
         finishIfReady()
     }
     private func finishIfReady() {
-        guard !exchanged, acknowledged, let decodedCode else { return }
+        guard !exchanged, acknowledged, acknowledgementSent, let decodedCode else { return }
         exchanged = true
         onExchange?(self, decodedCode)
     }
-    private func send(_ packet: SpyderTouchHandshake.Packet) {
+    private func send(_ packet: SpyderTouchHandshake.Packet, onSent: (() -> Void)? = nil) {
         guard !stopped else { return }
         do {
             let data = try SpyderTouchFrame.encode(JSONEncoder().encode(packet))
             connection.send(content: data, completion: .contentProcessed { [weak self] error in
-                guard error != nil else { return }
                 Task { @MainActor in
                     guard let self, !self.stopped, !self.exchanged else { return }
-                    self.fail("Не удалось передать данные устройству.")
+                    if error != nil { self.fail("Не удалось передать данные устройству.") }
+                    else { onSent?() }
                 }
             })
         } catch { fail("Не удалось подготовить данные соединения.") }
@@ -154,18 +169,26 @@ final class SpyderTouchPeer: NSObject, NISessionDelegate {
         gate.reset(); distance = nil
     }
     func resetProximity() { gate.reset(); distance = nil }
+    func checkMeasurement(at now: TimeInterval) {
+        guard !stopped, !exchanged, !hasMutualConsent else { return }
+        if measurementWatchdog.expired(at: now) { fail("iPhone найден, но UWB не передаёт расстояние. Повторяем соединение.") }
+    }
     nonisolated func session(_ session: NISession, didUpdate nearbyObjects: [NINearbyObject]) {
         Task { @MainActor [weak self] in
             guard let self, !self.stopped, session === self.ni, let token = self.peerToken else { return }
-            let distance = nearbyObjects.first(where: { $0.discoveryToken == token })?.distance
+            guard let object = nearbyObjects.first(where: { $0.discoveryToken == token }) else { return }
+            let distance = object.distance
+            let now = ProcessInfo.processInfo.systemUptime
             self.distance = distance
-            self.gate.update(distance: distance, at: ProcessInfo.processInfo.systemUptime)
+            self.measurementWatchdog.observe(distance, at: now)
+            self.gate.update(distance: distance, at: now)
             self.onUpdate?(self)
         }
     }
     nonisolated func session(_ session: NISession, didRemove nearbyObjects: [NINearbyObject], reason: NINearbyObject.RemovalReason) {
         Task { @MainActor [weak self] in
-            guard let self, !self.stopped, session === self.ni else { return }
+            guard let self, !self.stopped, session === self.ni, let token = self.peerToken,
+                  nearbyObjects.contains(where: { $0.discoveryToken == token }) else { return }
             // Both users already approved and exchanged invitations. Allow the final
             // TCP acknowledgement to drain if the other device closes its NI session.
             guard !self.hasMutualConsent else { return }
@@ -177,13 +200,14 @@ final class SpyderTouchPeer: NSObject, NISessionDelegate {
     nonisolated func sessionWasSuspended(_ session: NISession) {
         Task { @MainActor [weak self] in
             guard let self, !self.stopped, session === self.ni else { return }
-            self.gate.reset(); self.distance = nil; self.onUpdate?(self)
+            self.gate.reset(); self.distance = nil; self.measurementWatchdog.reset(); self.onUpdate?(self)
         }
     }
     nonisolated func sessionSuspensionEnded(_ session: NISession) {
         Task { @MainActor [weak self] in
             guard let self, !self.stopped, session === self.ni, let token = self.peerToken else { return }
             self.gate.reset()
+            self.measurementWatchdog.start(at: ProcessInfo.processInfo.systemUptime)
             self.ni.run(NINearbyPeerConfiguration(peerToken: token))
         }
     }

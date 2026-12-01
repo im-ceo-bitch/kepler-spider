@@ -72,7 +72,7 @@ struct WalletOnboardingView: View {
             }
             .foregroundStyle(WalletTheme.ink)
             .frame(minHeight: 48)
-            .padding(.horizontal, 20)
+            .padding(.horizontal, WalletTheme.pageInset)
             Divider()
 
             GeometryReader { viewport in
@@ -88,7 +88,7 @@ struct WalletOnboardingView: View {
                     }
                     .frame(minHeight: step == .start ? max(0, viewport.size.height - 48) : nil, alignment: .top)
                     .frame(maxWidth: 540)
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, WalletTheme.pageInset)
                     .padding(.vertical, 24)
                     .frame(maxWidth: .infinity, minHeight: viewport.size.height, alignment: .top)
                 }
@@ -152,7 +152,7 @@ struct WalletOnboardingView: View {
             Text(verbatim: "spyder.").font(.largeTitle.weight(.semibold))
             Text("Всё твоё. Только твоё.").font(.title2.weight(.semibold))
                 .multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
-            Text("Твои активы, цифровая личность и личные данные в одном месте.")
+            Text(isAddingAccount ? "Создай отдельный кошелёк или восстанови существующий. Ключи других кошельков останутся на устройстве." : "Твои активы, цифровая личность и личные данные в одном месте.")
                 .font(.body).foregroundStyle(WalletTheme.secondary).multilineTextAlignment(.center)
             Spacer(minLength: 32)
             Button("Создать кошелёк") { create() }.buttonStyle(SpyderActionButtonStyle())

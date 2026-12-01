@@ -10,7 +10,7 @@ class HotfixTests(unittest.TestCase):
     def test_identity_compact_buttons(self):
         s=source('Console/Features/Settings/SpyderIdentityHubView.swift')
         actions=s.split('private var shareActions:',1)[1].split('private var noIdentityHint:',1)[0]
-        for x in ('HStack(spacing: 8) { shareQR; shareInvite }','VStack(spacing: 8) { shareQR; shareInvite }','Text(title)','Image(systemName: symbol)','frame(height: dynamicTypeSize.isAccessibilitySize ? 64 : 48)','compactAction("Мой QR"','compactAction("Поделиться"','ShareLink(item: SpyderInviteLink.url(code: chat.inviteCode)'):
+        for x in ('HStack(spacing: 8) { shareQR; shareInvite }','VStack(spacing: 8) { shareQR; shareInvite }','Text(title)','Image(systemName: symbol)','frame(minHeight: dynamicTypeSize.isAccessibilitySize ? 64 : 48)','compactAction("Мой QR"','compactAction("Поделиться"','ShareLink(item: SpyderInviteLink.url(code: chat.inviteCode)'):
             self.assertIn(x,actions)
         self.assertNotIn('ViewThatFits',actions); self.assertNotIn('NavigationLink',actions)
         self.assertIn('.navigationDestination(isPresented: $showingQR)',s)
@@ -24,12 +24,14 @@ class HotfixTests(unittest.TestCase):
         s=source('Console/Features/SpyderID/SpyderIDVisualPreview.swift').split('private struct SIDVaultCatalog',1)[0]
         self.assertIn('SIDPage {\n                if store.unlocked',s)
         self.assertNotIn('vault.searchable',s)
-        self.assertIn('TextField("Поиск в хранилище", text: $query)',s)
+        self.assertIn('SpyderVaultSearchField(query: $query',s)
+        self.assertNotIn('.searchable(',s)
+        self.assertIn('struct SpyderVaultSearchField: View',source('Console/Design/SpyderNativeExperience.swift'))
         self.assertIn('Task { await store.unlock() }',s)
         self.assertIn('.privacySensitive().modifier(SIDPrivacyShield())',s)
         self.assertIn('if phase == .background { reset() }',s)
         self.assertIn('.onDisappear { store.lock() }',s)
         store=source('Console/Features/SpyderID/SpyderIDStore.swift')
-        for x in ('try await SpyderIDRepository.authenticate()','try SpyderIDRepository.key(context: auth, allowCreate: true)','try SpyderIDRepository.initialize(context: auth, key: secret)','guard token == generation'):
+        for x in ('try await SpyderIDRepository.authenticate(context: auth)','try SpyderIDRepository.key(context: auth, allowCreate: true)','try SpyderIDRepository.initialize(context: auth, key: secret)','guard token == generation'):
             self.assertIn(x,store)
 if __name__=='__main__': unittest.main()

@@ -37,7 +37,7 @@ class NativeNavigationTests(unittest.TestCase):
         self.assertIn('self.phase == .waiting, self.selected == candidate.id',s)
         self.assertIn('now - self.began > 120',s)
         v=read('Console/Features/Touch/WalletTouchView.swift')
-        self.assertIn('await chat.invite(code)',v)
+        self.assertIn('await chat.connectInvite(code)',v)
         self.assertIn('if let onAlternative { onAlternative() }',v)
         self.assertIn('touch.networkWaiting',v)
     def test_search_and_poll_cancellation_not_false_errors(self):

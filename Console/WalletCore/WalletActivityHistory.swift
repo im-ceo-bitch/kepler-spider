@@ -198,12 +198,15 @@ final class WalletActivityStore: ObservableObject {
     @Published private(set) var loading: Set<SpyderChain> = []
     private var generation = UUID()
 
+    var snapshotGeneration: UUID { generation }
+
     func clear() {
         generation = UUID()
         activity = [:]; errors = [:]; updatedAt = [:]; loading = []
     }
 
-    func refresh(addresses: [SpyderAddress]) async {
+    func refresh(addresses: [SpyderAddress], expectedGeneration: UUID? = nil) async {
+        guard !Task.isCancelled, expectedGeneration == nil || expectedGeneration == generation else { return }
         let id = generation
         await withTaskGroup(of: (SpyderChain, Result<[WalletChainActivity], Error>).self) { group in
             for address in addresses where !loading.contains(address.chain) {

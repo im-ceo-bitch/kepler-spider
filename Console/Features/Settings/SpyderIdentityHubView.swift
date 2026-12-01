@@ -4,6 +4,7 @@ import CoreImage.CIFilterBuiltins
 /// Canonical identity navigation. Messaging credentials remain independent of wallet keys.
 struct SpyderIdentityHubView: View {
     @EnvironmentObject private var chat: SpyderChatStore
+    @EnvironmentObject private var wallet: WalletAccess
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var showingViewer = false
@@ -53,6 +54,21 @@ struct SpyderIdentityHubView: View {
             } header: { Text("Учётная запись") } footer: {
                 Text(sidText("Профиль переписки и криптографический ID кошелька пока имеют независимые ключи.", "Messaging profile and cryptographic wallet ID currently use independent keys."))
             }.listRowBackground(WalletTheme.surface)
+            Section("Кошельки и личности") {
+                NavigationLink { WalletAccountsView(embedded: true) } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("Мои кошельки", systemImage: "wallet.bifold")
+                        Text(wallet.activeAccountName).font(.caption).foregroundStyle(WalletTheme.secondary)
+                    }
+                }
+                NavigationLink { SpyderPersonasView().toolbar(.hidden, for: .tabBar) } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("Мои личности", systemImage: "person.2.crop.square.stack")
+                        Text(chat.hasIdentity ? (chat.myName.isEmpty ? "Spyder ID" : chat.myName) : "Профиль не создан")
+                            .font(.caption).foregroundStyle(WalletTheme.secondary)
+                    }
+                }
+            }.listRowBackground(WalletTheme.surface)
             Section("Сервисы Spyder") { servicesGroup }.listRowBackground(WalletTheme.surface)
             Section("Общение и приватность") { preferencesGroup }.listRowBackground(WalletTheme.surface)
         }
@@ -91,9 +107,9 @@ struct SpyderIdentityHubView: View {
         // A Button avoids List's automatic disclosure indicator and row-wide link style.
         Button { showingAvatarEditor = true } label: {
             SpyderProfileAvatarView(motion: chat.myAvatar?.motion ?? .pulse,
-                accent: chat.myAvatar?.color ?? .blue, diameter: 88,
+                accent: chat.myAvatar?.color ?? .blue, diameter: 108,
                 animate: motionEnabled && !reduceMotion, seed: chat.myAvatar?.seed ?? "",
-                cornerRadius: 44, ringStyle: chat.personaStyle.ring)
+                cornerRadius: 54, ringStyle: chat.personaStyle.ring)
         }.buttonStyle(.plain).disabled(!chat.hasIdentity)
             .accessibilityLabel("Настроить аватар")
     }
@@ -113,7 +129,7 @@ struct SpyderIdentityHubView: View {
     }
 
     private var shareActions: some View {
-        Group {
+        SpyderNativeControlGroup(spacing: 8) {
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(spacing: 8) { shareQR; shareInvite }
             } else {
@@ -126,12 +142,12 @@ struct SpyderIdentityHubView: View {
     private func compactAction(_ title: LocalizedStringKey, symbol: String) -> some View {
         HStack(spacing: 6) {
             Image(systemName: symbol).font(.body.weight(.medium))
-            Text(title).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
+            Text(title).font(.subheadline.weight(.semibold)).lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.75)
         }
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity)
-        .frame(height: dynamicTypeSize.isAccessibilitySize ? 64 : 48)
-        .background(WalletTheme.surface, in: Capsule())
+        .frame(minHeight: dynamicTypeSize.isAccessibilitySize ? 64 : 48)
+        .spyderControlGlass()
         .contentShape(Capsule())
         .foregroundStyle(WalletTheme.ink)
     }
@@ -158,7 +174,6 @@ struct SpyderIdentityHubView: View {
         Group {
             NavigationLink { SpyderProfileEditView() } label: { Label("Личные данные", systemImage: "person.crop.circle") }.disabled(!chat.hasIdentity)
             NavigationLink { SpyderPersonaStyleView() } label: { Label("Аватар", systemImage: "paintpalette") }.disabled(!chat.hasIdentity)
-            NavigationLink { SpyderPersonasView().toolbar(.hidden, for: .tabBar) } label: { Label("Мои личности", systemImage: "person.2.crop.square.stack") }
             
             Button { showingViewer = true } label: { Label("Карточка личности", systemImage: "person.text.rectangle") }.disabled(!chat.hasIdentity)
             NavigationLink { SpyderIdentityPrivacyView().toolbar(.hidden, for: .tabBar) } label: { Label("Приватность", systemImage: "eye.slash") }.disabled(!chat.hasIdentity)

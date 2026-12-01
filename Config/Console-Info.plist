@@ -48,6 +48,8 @@
 	<array>
 		<string>_spyder-touch2._tcp</string>
 	</array>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Spyder использует микрофон только для записи голосовых сообщений по вашему запросу.</string>
     <key>NSCameraUsageDescription</key>
     <string>Камера используется только для считывания QR-счёта SpyderPay по вашему запросу.</string>
     <key>SpyderPayAPIOrigin</key><string>$(SPYDERPAY_API_ORIGIN)</string>

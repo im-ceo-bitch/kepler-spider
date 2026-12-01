@@ -15,6 +15,8 @@ final class SpyderTouchService: ObservableObject {
     @Published private(set) var ambiguous = false
     @Published private(set) var networkWaiting = false
     @Published private(set) var discoveredCount = 0
+    @Published private(set) var rangingCount = 0
+    @Published private(set) var unsupportedHardware = false
     @Published private(set) var lastPeerError: String?
     private var listenerWaiting = false
     private var browserWaiting = false
@@ -28,6 +30,7 @@ final class SpyderTouchService: ObservableObject {
     private var endpoints: [String: NWEndpoint] = [:]
     private var cooldown: [String: TimeInterval] = [:]
     private var rejected: Set<UUID> = []
+    private var failureCounts: [String: Int] = [:]
     private var selected: UUID?
     private var label = ""
     private var code = ""
@@ -45,7 +48,7 @@ final class SpyderTouchService: ObservableObject {
     func start(server: String, code: String) {
         stop()
         guard NISession.deviceCapabilities.supportsPreciseDistanceMeasurement else {
-            fail("На этом устройстве недоступно измерение UWB. Подключись по QR или ссылке."); return
+            fail("На этом устройстве недоступно измерение UWB. Подключись по QR или ссылке."); unsupportedHardware = true; return
         }
         guard SpyderChatEndpoint.normalized(server) == server,
               code.range(of: "^[A-F0-9]{24}$", options: .regularExpression) != nil else {
@@ -120,6 +123,9 @@ final class SpyderTouchService: ObservableObject {
                     if now - self.began > 120 {
                         self.fail("Время поиска истекло. Повтори поиск или используй QR."); return
                     }
+                    for peer in Array(self.peers.values) {
+                        if self.appActive { peer.checkMeasurement(at: now) }
+                    }
                     self.evaluate(); self.connectCandidates()
                 }
             }
@@ -141,7 +147,6 @@ final class SpyderTouchService: ObservableObject {
     private func attach(_ connection: NWConnection, expected: String?) {
         let peer = SpyderTouchPeer(connection: connection, localLabel: label, expectedLabel: expected, server: server)
         peers[peer.id] = peer
-        lastPeerError = nil
         let run = epoch
         peer.onIdentify = { [weak self] candidate, name in
             guard let self, self.epoch == run, self.peers[candidate.id] === candidate else { return false }
@@ -152,13 +157,19 @@ final class SpyderTouchService: ObservableObject {
         }
         peer.onFailure = { [weak self] candidate, message, fatal in
             guard let self, self.epoch == run else { return }
-            if let name = candidate.remoteLabel ?? candidate.expectedLabel {
+            let name = candidate.remoteLabel ?? candidate.expectedLabel
+            if let name {
                 self.cooldown[name] = ProcessInfo.processInfo.systemUptime + 5
+                self.failureCounts[name, default: 0] += 1
             }
             self.peers.removeValue(forKey: candidate.id)
             self.lastPeerError = message
-            if fatal || self.selected == candidate.id { self.fail(message) }
-            else { self.evaluate() }
+            if fatal || (self.selected == candidate.id && self.phase == .waiting) {
+                self.fail(message)
+            } else if let name, self.failureCounts[name, default: 0] >= 3,
+                      self.peers.isEmpty && self.endpoints.count <= 1 {
+                self.fail(message + " Используй QR или повтори поиск.")
+            } else { self.evaluate() }
         }
         peer.onExchange = { [weak self] candidate, code in
             guard let self, self.epoch == run, self.phase == .waiting, self.selected == candidate.id else { return }
@@ -178,6 +189,7 @@ final class SpyderTouchService: ObservableObject {
         let close = peers.values.filter { $0.comparison != nil && $0.gate.isFresh(at: now) }
         let measured = peers.values.compactMap(\.distance).filter { $0.isFinite && $0 >= 0 }
         nearestDistance = measured.min()
+        rangingCount = peers.values.filter(\.isRanging).count
         // A declined peer must move away before it can trigger another request.
         rejected = rejected.intersection(Set(close.map(\.id)))
         let gates = peers.filter { $0.value.comparison != nil }.mapValues(\.gate)
@@ -195,6 +207,7 @@ final class SpyderTouchService: ObservableObject {
             phase = peers.isEmpty ? .searching : .ranging
             return
         }
+        lastPeerError = nil
         selected = candidate.id; comparison = candidate.comparison; phase = .request
     }
     func approve() {
@@ -224,10 +237,10 @@ final class SpyderTouchService: ObservableObject {
         browser?.cancel(); browser = nil
         listener?.cancel(); listener = nil
         for peer in peers.values { peer.stop() }
-        peers = [:]; endpoints = [:]; cooldown = [:]; rejected = []
+        peers = [:]; endpoints = [:]; cooldown = [:]; rejected = []; failureCounts = [:]
         selected = nil; comparison = nil; receivedCode = nil; nearestDistance = nil
         networkWaiting = false; listenerWaiting = false; browserWaiting = false
-        discoveredCount = 0; lastPeerError = nil
+        discoveredCount = 0; rangingCount = 0; unsupportedHardware = false; lastPeerError = nil
         ambiguous = false; code = ""; server = ""; approvalBegan = nil; error = nil; phase = .idle
     }
 }

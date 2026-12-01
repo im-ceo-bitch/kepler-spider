@@ -170,6 +170,8 @@ final class WalletPublicAssetsStore: ObservableObject {
     @Published private(set) var bitcoinPendingDelta: Decimal?
     private var refreshGeneration = UUID()
 
+    var snapshotGeneration: UUID { refreshGeneration }
+
     func resetForAccountChange() {
         refreshGeneration = UUID()
         balances = [:]
@@ -228,8 +230,9 @@ final class WalletPublicAssetsStore: ObservableObject {
         return format.string(from: NSDecimalNumber(decimal: value)) ?? "—"
     }
 
-    func refresh(addresses: [SpyderAddress]) async {
-        guard !loading, !addresses.isEmpty else { return }
+    func refresh(addresses: [SpyderAddress], expectedGeneration: UUID? = nil) async {
+        guard !Task.isCancelled, !loading, !addresses.isEmpty,
+              expectedGeneration == nil || expectedGeneration == refreshGeneration else { return }
         let generation = refreshGeneration
         loading = true
         defer { if generation == refreshGeneration { loading = false } }

@@ -2,8 +2,8 @@ import Foundation
 
 /// UWB distance is an estimate, not a physical contact sensor. Uses monotonic time.
 struct SpyderTouchProximityGate {
-    static let enterDistance: Float = 0.20
-    static let leaveDistance: Float = 0.30
+    static let enterDistance: Float = 0.35
+    static let leaveDistance: Float = 0.50
     static let maximumAge: TimeInterval = 1.0
     private var firstClose: TimeInterval?
     private var latest: TimeInterval?
@@ -38,4 +38,23 @@ enum SpyderTouchProximitySelection: Equatable {
         guard let id = close.keys.first, !rejected.contains(id) else { return .none }
         return .request(id)
     }
+}
+
+/// No infinite "device found" state after the encrypted UWB token exchange.
+/// This watchdog never grants proximity; the separate gate still requires real samples.
+struct SpyderTouchMeasurementWatchdog {
+    private var started: TimeInterval?
+    private var lastValid: TimeInterval?
+    mutating func start(at now: TimeInterval) { started = now; lastValid = nil }
+    mutating func observe(_ distance: Float?, at now: TimeInterval) {
+        guard let started, now.isFinite, now >= started, let distance,
+              distance.isFinite, distance >= 0, now >= (lastValid ?? started) else { return }
+        lastValid = now
+    }
+    func expired(at now: TimeInterval) -> Bool {
+        guard let started, now.isFinite, now >= started else { return false }
+        if let lastValid { return now - lastValid >= 12 }
+        return now - started >= 20
+    }
+    mutating func reset() { started = nil; lastValid = nil }
 }
