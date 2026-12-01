@@ -142,13 +142,14 @@ struct SpyderPreviewCardWidth: ViewModifier {
 struct SpyderVaultSearchField: View {
     @Binding var query: String
     let prompt: String
+    let clearAccessibilityLabel: String
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").foregroundStyle(WalletTheme.secondary)
             TextField(prompt, text: $query).autocorrectionDisabled()
             if !query.isEmpty {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(WalletTheme.secondary).frame(minWidth: 44, minHeight: 44) }
-                    .buttonStyle(.plain).accessibilityLabel(sidText("Очистить поиск", "Clear search"))
+                    .buttonStyle(.plain).accessibilityLabel(clearAccessibilityLabel)
             }
         }
         .padding(.horizontal, 12).frame(minHeight: 44)

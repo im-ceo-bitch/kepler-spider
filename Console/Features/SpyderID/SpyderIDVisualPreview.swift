@@ -139,7 +139,8 @@ struct SpyderIDVisualPreview: View {
     }
     private var vault: some View {
         Group {
-            SpyderVaultSearchField(query: $query, prompt: sidText("Поиск в хранилище", "Search vault"))
+            SpyderVaultSearchField(query: $query, prompt: sidText("Поиск в хранилище", "Search vault"),
+                    clearAccessibilityLabel: sidText("Очистить поиск", "Clear search"))
             Label(sidText("Локальное зашифрованное хранилище", "Local encrypted vault"), systemImage: "checkmark.shield")
                 .font(.subheadline).foregroundStyle(WalletTheme.secondary)
             if !searching {
@@ -213,7 +214,8 @@ private struct SIDCatalogPage: View {
     var body: some View {
         SIDPage {
             if store.unlocked {
-                SpyderVaultSearchField(query: $query, prompt: sidText("Поиск в хранилище", "Search vault"))
+                SpyderVaultSearchField(query: $query, prompt: sidText("Поиск в хранилище", "Search vault"),
+                    clearAccessibilityLabel: sidText("Очистить поиск", "Clear search"))
                 if passkeysOnly {
                     Label(sidText("Существующие ключи. Создание через системное расширение пока недоступно.", "Existing keys. Creation through the system extension is currently unavailable."), systemImage: "info.circle")
                         .font(.footnote).foregroundStyle(WalletTheme.secondary)

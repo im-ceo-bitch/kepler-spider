@@ -68,6 +68,14 @@ class NativeExperienceBlock01(unittest.TestCase):
         self.assertIn('deploymentTarget: "17.0"', read("project.yml"))
         self.assertIn('PRODUCT_BUNDLE_IDENTIFIER: com.spyder.wallet', read("project.yml"))
 
+    def test_vault_search_localization_is_supplied_by_feature(self):
+        design = read("Console/Design/SpyderNativeExperience.swift")
+        self.assertNotIn("sidText(", design)
+        self.assertIn("let clearAccessibilityLabel: String", design)
+        self.assertIn(".accessibilityLabel(clearAccessibilityLabel)", design)
+        vault = read("Console/Features/SpyderID/SpyderIDVisualPreview.swift")
+        self.assertEqual(vault.count('clearAccessibilityLabel: sidText("Очистить поиск", "Clear search")'), 2)
+
     @unittest.skipUnless(platform.system() == "Darwin", "Apple iOS SDK unavailable on this host")
     def test_foundation_against_apple_sdk(self):
         sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True, timeout=30).strip()
