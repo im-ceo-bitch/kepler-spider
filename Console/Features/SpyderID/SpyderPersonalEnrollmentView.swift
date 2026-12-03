@@ -32,11 +32,11 @@ struct SpyderPersonalEnrollmentView: View {
                         .onChange(of: pairingRequest) { _, _ in pairingCheck = ""; pairingOffer = nil }
                     TextField("Проверочный код из Kelvin", text: $pairingCheck).textFieldStyle(.roundedBorder).autocorrectionDisabled().textInputAutocapitalization(.characters)
                     Button("Подтвердить и создать ответ") { issuePairing(certificate) }.buttonStyle(SpyderActionButtonStyle(.secondary)).disabled(busy || pairingRequest.isEmpty || pairingCheck.count != 16 || !testOnly)
-                    if let pairingOffer {
+                    if let offer = pairingOffer {
                         Text("Передайте зашифрованный ответ в Kelvin. Код действует в пределах пяти минут от создания запроса.").font(.footnote)
-                        PersonalPairingCodeView(code: pairingOffer.code)
-                        Text(pairingOffer.confirmationCode).font(.title3.monospaced()).textSelection(.enabled)
-                        Button("Очистить ответ") { pairingOffer = nil; pairingRequest = ""; pairingCheck = "" }
+                        PersonalPairingCodeView(code: offer.code)
+                        Text(offer.confirmationCode).font(.title3.monospaced()).textSelection(.enabled)
+                        Button("Очистить ответ") { self.pairingOffer = nil; pairingRequest = ""; pairingCheck = "" }
                     }
                 }
             }
