@@ -253,12 +253,12 @@ struct SpyderWalletAccount: Codable, Identifiable, Hashable {
 
 @MainActor
 final class WalletAccess: ObservableObject {
-    @Published private(set) var hasWallet: Bool
+    @Published private(set) var hasWallet = false
     @Published private(set) var unlocked = false
     @Published private(set) var finishingSetup = false
     @Published private(set) var appLockEnabled = UserDefaults.standard.bool(forKey: WalletAppLockPreference.key)
     @Published private(set) var accounts: [SpyderWalletAccount] = []
-    @Published private(set) var activeWalletID = WalletVault.legacyID
+    @Published private(set) var activeWalletID = ""
     @Published var errorMessage: String?
 
     private var resumeWithoutPrompt = false
@@ -268,23 +268,78 @@ final class WalletAccess: ObservableObject {
     private static let accountsKey = "spyder.wallet.accountMetadata.v2"
     private static let selectionKey = "spyder.wallet.selectedAccount.v2"
 
+    @Published private(set) var recoverableWalletIDs: [String] = []
+    @Published private(set) var recoveringStoredWallet = false
+    private var recoveryAttempt: UUID?
+    private var recoveryContext: LAContext?
+
+    var sessionReady: Bool { hasWallet && !finishingSetup }
+
     init() {
-        let saved = (UserDefaults.standard.data(forKey: Self.accountsKey)).flatMap {
+        let defaults = UserDefaults.standard
+        let saved = defaults.data(forKey: Self.accountsKey).flatMap {
             try? JSONDecoder().decode([SpyderWalletAccount].self, from: $0)
         } ?? []
+        let wanted = defaults.string(forKey: Self.selectionKey)
+        let available = Set((WalletVault.accountIDs() + saved.map(\.id)).filter { WalletVault.exists(id: $0) })
+        let session = defaults.object(forKey: WalletSessionPolicy.key) as? Bool
+        let authorized = Set(WalletSessionPolicy.authorizedIDs(session: session, savedIDs: saved.map(\.id), selectedID: wanted, availableIDs: available))
         var seen = Set<String>()
-        var resolved = saved.filter { WalletVault.exists(id: $0.id) && seen.insert($0.id).inserted }
-        for id in WalletVault.accountIDs() where WalletVault.exists(id: id) {
-            if !resolved.contains(where: { $0.id == id }) {
-                resolved.append(.init(id: id, name: id == WalletVault.legacyID ? "Основной кошелёк" : "Восстановленный аккаунт"))
-            }
-        }
-        accounts = resolved
-        hasWallet = !resolved.isEmpty
-        let wanted = UserDefaults.standard.string(forKey: Self.selectionKey)
-        activeWalletID = resolved.first(where: { $0.id == wanted })?.id ?? resolved.first?.id ?? WalletVault.legacyID
+        accounts = saved.filter { authorized.contains($0.id) && seen.insert($0.id).inserted }
+        recoverableWalletIDs = available.subtracting(authorized).sorted()
+        hasWallet = !accounts.isEmpty
+        activeWalletID = accounts.first(where: { $0.id == wanted })?.id ?? accounts.first?.id ?? ""
         unlocked = WalletAppLockPreference.initiallyUnlocked(hasWallet: hasWallet, enabled: appLockEnabled)
-        persistAccounts()
+        // Never persist discovered accounts or create an authorization marker at first launch.
+        if hasWallet { persistAccounts() }
+        else { defaults.set(false, forKey: WalletSessionPolicy.key) }
+    }
+
+    func refreshRecoveryOptions() {
+        recoverableWalletIDs = WalletVault.accountIDs().filter { id in
+            WalletVault.exists(id: id) && !accounts.contains(where: { $0.id == id })
+        }
+    }
+
+    func cancelStoredRecovery() {
+        recoveryAttempt = nil
+        recoveryContext?.invalidate()
+        recoveryContext = nil
+        recoveringStoredWallet = false
+    }
+
+    /// Explicit selection + authenticated read of the specific saved seed. Never activate
+    /// all the other Keychain records as a side effect of restoring one account.
+    func restoreStoredAccount(_ id: String) async -> Bool {
+        guard !recoveringStoredWallet, recoverableWalletIDs.contains(id) else { return false }
+        let attempt = UUID()
+        let context = LAContext()
+        recoveryAttempt = attempt
+        recoveryContext = context
+        recoveringStoredWallet = true
+        defer { if recoveryAttempt == attempt { cancelStoredRecovery() } }
+        do {
+            _ = try await Task.detached(priority: .userInitiated) {
+                try WalletVault.revealForSigning(id: id, reason: "Восстановить кошелёк из Keychain", context: context).count
+            }.value
+            guard !Task.isCancelled, recoveryAttempt == attempt, recoverableWalletIDs.contains(id) else { return false }
+            activateAccount(id, name: id == WalletVault.legacyID ? "Основной кошелёк" : "Восстановленный кошелёк")
+            return true
+        } catch {
+            if recoveryAttempt == attempt, !Task.isCancelled { errorMessage = error.localizedDescription }
+            return false
+        }
+    }
+
+    private func activateAccount(_ id: String, name: String) {
+        let first = !hasWallet
+        accounts.append(.init(id: id, name: name))
+        activeWalletID = id
+        recoverableWalletIDs.removeAll { $0 == id }
+        finishingSetup = first
+        hasWallet = true
+        unlocked = true
+        if !first { persistAccounts() }
     }
 
     func setAppLockEnabled(_ enabled: Bool) {
@@ -295,22 +350,21 @@ final class WalletAccess: ObservableObject {
     }
 
     private func persistAccounts() {
+        guard sessionReady else { return }
         if let bytes = try? JSONEncoder().encode(accounts) {
             UserDefaults.standard.set(bytes, forKey: Self.accountsKey)
         }
         UserDefaults.standard.set(activeWalletID, forKey: Self.selectionKey)
+        UserDefaults.standard.set(true, forKey: WalletSessionPolicy.key)
     }
 
     func savePhrase(_ phrase: String) -> Bool {
         do {
-            let id = hasWallet ? UUID().uuidString : WalletVault.legacyID
+            // A fresh installation may still contain an old primary seed. Always allocate
+            // a new ID rather than overwrite it or accidentally authorize it.
+            let id = (!hasWallet && !WalletVault.exists(id: WalletVault.legacyID)) ? WalletVault.legacyID : UUID().uuidString
             try WalletVault.save(phrase, id: id)
-            accounts.append(.init(id: id, name: hasWallet ? "Кошелёк \(accounts.count + 1)" : "Основной кошелёк"))
-            activeWalletID = id
-            persistAccounts()
-            finishingSetup = !hasWallet
-            unlocked = true
-            hasWallet = true
+            activateAccount(id, name: hasWallet ? "Кошелёк \(accounts.count + 1)" : "Основной кошелёк")
             return true
         } catch {
             errorMessage = error.localizedDescription
@@ -345,7 +399,11 @@ final class WalletAccess: ObservableObject {
         persistAccounts()
     }
 
-    func finishSetup() { finishingSetup = false }
+    func finishSetup() {
+        guard hasWallet else { return }
+        finishingSetup = false
+        persistAccounts()
+    }
     /// Tear down sensitive UI on background even when the presentation lock is off.
     /// Only resume a session that was open before backgrounding; a manual lock stays locked.
     func suspendForBackground() {
@@ -363,6 +421,7 @@ final class WalletAccess: ObservableObject {
     func lock() {
         resumeWithoutPrompt = false
         // A system-auth callback may arrive after the app has been backgrounded.
+        cancelStoredRecovery()
         unlockGate.cancel()
         unlockContext?.invalidate()
         unlockContext = nil

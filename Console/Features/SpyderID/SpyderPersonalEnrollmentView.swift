@@ -54,13 +54,22 @@ struct SpyderPersonalEnrollmentView: View {
     }
     private func reset() { job?.cancel(); job = nil; busy = false; testOnly = false; certificate = nil; status = ""; pairingRequest = ""; pairingCheck = ""; pairingOffer = nil }
     private func unlock() {
+        guard wallet.unlocked else { return }
+        let account = wallet.activeWalletID
         busy = true; status = ""
         job = Task { @MainActor in
             defer { if !Task.isCancelled { busy = false } }
             do {
                 let value = try await Task.detached { try PersonalIdentityStore.unlock(role: .wallet) }.value
-                guard !Task.isCancelled else { return }; certificate = value
-                if value == nil { status = "На этом устройстве Spyder ID ещё не подключён." }
+                guard !Task.isCancelled, wallet.unlocked, wallet.activeWalletID == account else { return }
+                if let value {
+                    let expected = try await Task.detached {
+                        try SpyderSeedRecovery.withWallet(account) { try PersonalIdentity.identityID($0) }
+                    }.value
+                    guard !Task.isCancelled, wallet.unlocked, wallet.activeWalletID == account else { return }
+                    guard value.identityID == expected else { throw PersonalIdentityError.alreadyEnrolled }
+                    certificate = value
+                } else { status = "На этом устройстве Spyder ID ещё не подключён." }
             } catch { if !Task.isCancelled { status = error.localizedDescription } }
         }
     }

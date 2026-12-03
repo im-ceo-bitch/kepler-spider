@@ -16,7 +16,7 @@ import AVFoundation
 /// the independently displayed confirmation code before any credential is installed.
 public enum PersonalPairingTransport {
     public static func accepts(_ raw: String, prefix: String) -> Bool {
-        guard prefix == "SPP1-REQ:" || prefix == "SPP1-RES:", raw.utf8.count <= 8192,
+        guard ["SPP1-REQ:", "SPP1-RES:", "SPW1-REQ:", "SPW1-RES:"].contains(prefix), raw.utf8.count <= 8192,
               raw.hasPrefix(prefix), let decoded = Data(base64Encoded: String(raw.dropFirst(prefix.count))),
               !decoded.isEmpty, decoded.count <= 6144 else { return false }
         return true
@@ -35,7 +35,7 @@ public struct PersonalPairingCodeView: View {
     let code: String
     public init(code: String) { self.code = code }
     private func image() -> CGImage? {
-        guard PersonalPairingTransport.accepts(code, prefix: "SPP1-REQ:") || PersonalPairingTransport.accepts(code, prefix: "SPP1-RES:") else { return nil }
+        guard ["SPP1-REQ:", "SPP1-RES:", "SPW1-REQ:", "SPW1-RES:"].contains(where: { PersonalPairingTransport.accepts(code, prefix: $0) }) else { return nil }
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(code.utf8); filter.correctionLevel = "M"
         guard let output = filter.outputImage else { return nil }

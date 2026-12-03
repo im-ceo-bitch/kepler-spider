@@ -56,6 +56,10 @@ struct WalletSecurityCenterView: View {
                 }
                 .buttonStyle(.plain)
                 }
+                NavigationLink { WalletQRSendView() } label: {
+                    Label("Перенос кошелька по QR", systemImage: "qrcode")
+                        .padding(18).modifier(SpyderCardSurface())
+                }.buttonStyle(.plain).disabled(!access.unlocked)
                 Button {
                     dismiss()
                     access.lock()

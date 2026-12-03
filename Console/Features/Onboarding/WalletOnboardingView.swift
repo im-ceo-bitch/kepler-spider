@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 import WalletCore
 import SpyderCore
 
-private enum SetupStep { case start, backup, verify, importWallet, complete }
+private enum SetupStep { case start, backup, verify, importWallet, keychain, qr, complete }
 
 struct WalletOnboardingView: View {
     @EnvironmentObject private var access: WalletAccess
@@ -87,6 +87,8 @@ struct WalletOnboardingView: View {
                         case .backup: backup
                         case .verify: verification
                         case .importWallet: importFlow
+                        case .keychain: keychainRecovery
+                        case .qr: WalletQRReceiveView(onRecovered: { identityCandidate in finishLocalSetup(identityCandidate: identityCandidate) })
                         case .complete: completion
                         }
                     }
@@ -105,14 +107,16 @@ struct WalletOnboardingView: View {
         .fullScreenCover(isPresented: $showingReviewDemo) { SpyderReviewDemoView() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
+                access.cancelStoredRecovery()
                 identityJob?.cancel(); identityJob = nil; identityBusy = false
                 reveal = false; focusedImport = nil; showCopyWarning = false; showImportedWords = false
                 if step == .backup || step == .verify { answers = ["", "", ""]; step = .backup }
                 if step == .importWallet { recovery.reset(count: recovery.count); importIssue = nil; testPhraseOnly = false }
+                if step == .keychain { testPhraseOnly = false }
                 if cloudBusy { cloudAttempt = UUID(); cloudBusy = false }
             }
         }
-        .onDisappear { identityJob?.cancel() }
+        .onDisappear { identityJob?.cancel(); access.cancelStoredRecovery() }
         .alert("Безопасность кошелька", isPresented: Binding(
             get: { access.errorMessage != nil },
             set: { if !$0 { access.errorMessage = nil } }
@@ -133,7 +137,7 @@ struct WalletOnboardingView: View {
             Button("Понятно", role: .cancel) { cloudFailure = nil }
         } message: { Text(cloudFailure ?? "") }
         .overlay {
-            if scenePhase != .active && (step == .backup || step == .verify || step == .importWallet) {
+            if scenePhase != .active && (step == .backup || step == .verify || step == .importWallet || step == .keychain || step == .qr) {
                 WalletTheme.canvas.ignoresSafeArea()
             }
         }
@@ -154,8 +158,12 @@ struct WalletOnboardingView: View {
             Text(isAddingAccount ? "Создай отдельный кошелёк или восстанови существующий. Ключи других кошельков останутся на устройстве." : "Твои активы, цифровая личность и личные данные в одном месте.")
                 .font(.body).foregroundStyle(WalletTheme.secondary).multilineTextAlignment(.center)
             Spacer(minLength: 32)
-            Button("Создать кошелёк") { create() }.buttonStyle(SpyderActionButtonStyle())
-            Button("Continue with Spyder ID") { identityImport = true; recovery.reset(count: 24); step = .importWallet }
+            Button("Создать новый кошелёк") { create() }.buttonStyle(SpyderActionButtonStyle())
+            Button("Восстановить из Keychain") { access.refreshRecoveryOptions(); step = .keychain }
+                .buttonStyle(SpyderActionButtonStyle(.secondary))
+            Button("Восстановить по QR-коду") { step = .qr }
+                .buttonStyle(SpyderActionButtonStyle(.secondary))
+            Button("Восстановить Spyder ID · 24 слова") { identityImport = true; recovery.reset(count: 24); step = .importWallet }
                 .buttonStyle(SpyderActionButtonStyle(.secondary))
             Button("Импорт отдельного кошелька") { identityImport = false; recovery.reset(count: 12); step = .importWallet }
                 .buttonStyle(SpyderActionButtonStyle(.tertiary))
@@ -166,6 +174,35 @@ struct WalletOnboardingView: View {
             Label("Ключи хранятся на устройстве", systemImage: "lock")
                 .font(.footnote).foregroundStyle(WalletTheme.secondary)
         }.foregroundStyle(WalletTheme.ink).frame(maxWidth: .infinity)
+    }
+
+    private var keychainRecovery: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            heading("Восстановление из Keychain", subtitle: "Выбери сохранённый ключ. Вход выполнится только после Face ID или кода iPhone.")
+            if access.recoverableWalletIDs.isEmpty {
+                Text("Локальные ключи не найдены. Используй фразу восстановления или iCloud Keychain.")
+                    .foregroundStyle(WalletTheme.secondary)
+            }
+            ForEach(Array(access.recoverableWalletIDs.enumerated()), id: \.element) { index, id in
+                Button {
+                    Task { @MainActor in
+                        if await access.restoreStoredAccount(id), step == .keychain { finishLocalSetup() }
+                    }
+                } label: {
+                    Label(id == WalletVault.legacyID ? "Основной кошелёк" : "Сохранённый кошелёк \(index + 1) · \(id.prefix(6))", systemImage: "key.horizontal")
+                }.buttonStyle(SpyderActionButtonStyle(.secondary)).disabled(access.recoveringStoredWallet || cloudBusy)
+            }
+            if access.recoveringStoredWallet { ProgressView() }
+            Button("Обновить список") { access.refreshRecoveryOptions() }
+                .buttonStyle(SpyderActionButtonStyle(.tertiary)).disabled(access.recoveringStoredWallet || cloudBusy)
+            Button { testPhraseOnly.toggle() } label: {
+                Label("Подтверждаю: тестовый кошелёк без реальных средств", systemImage: testPhraseOnly ? "checkmark.square.fill" : "square")
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }.buttonStyle(.plain).disabled(cloudBusy || access.recoveringStoredWallet)
+                .accessibilityValue(testPhraseOnly ? "Подтверждено" : "Не подтверждено")
+            Button("Восстановить из iCloud Keychain") { restoreFromICloud() }
+                .buttonStyle(SpyderActionButtonStyle(.secondary)).disabled(!testPhraseOnly || cloudBusy || access.recoveringStoredWallet)
+        }.foregroundStyle(WalletTheme.ink)
     }
 
     private var backup: some View {
@@ -523,7 +560,7 @@ struct WalletOnboardingView: View {
                 await MainActor.run {
                     guard cloudAttempt == attempt else { return }
                     cloudBusy = false
-                    guard step == .importWallet, testPhraseOnly else { return }
+                    guard (step == .importWallet || step == .keychain), testPhraseOnly else { return }
                     if access.savePhrase(recovered) { finishLocalSetup() }
                 }
             } catch {
@@ -564,6 +601,8 @@ struct WalletOnboardingView: View {
             recovery.reset(); importIssue = nil; focusedImport = nil; showImportedWords = false
             testPhraseOnly = false
             step = .start
+        case .keychain, .qr:
+            access.cancelStoredRecovery(); testPhraseOnly = false; step = .start
         case .start, .complete: break
         }
     }
