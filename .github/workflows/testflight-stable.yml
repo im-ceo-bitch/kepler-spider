@@ -7,6 +7,14 @@ on:
         description: 'Validate signing certificate, profile and Apple API (no archive or upload)'
         type: boolean
         default: false
+      use_intel:
+        description: 'Use Intel runner only for compatibility troubleshooting'
+        type: boolean
+        default: false
+      clean_build:
+        description: 'Ignore all workflow caches and disable compilation caching'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -20,7 +28,7 @@ concurrency:
 jobs:
   testflight:
     name: Archive and upload Spyder Wallet to TestFlight
-    runs-on: macos-26-intel
+    runs-on: ${{ inputs.use_intel && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 110
     defaults:
       run:
@@ -36,10 +44,13 @@ jobs:
       - name: Check out Spyder Wallet
         uses: actions/checkout@v4
 
-      - name: Select Xcode 26.6 on Intel
+      - name: Select Xcode 26.6 and identify cache toolchain
+        id: toolchain
+        env:
+          EXPECTED_ARCH: ${{ inputs.use_intel && 'x86_64' || 'arm64' }}
         run: |
           set -euo pipefail
-          test "$(uname -m)" = x86_64 || { echo '::error::Expected an Intel macOS runner'; exit 1; }
+          test "$(uname -m)" = "$EXPECTED_ARCH" || { echo '::error::Unexpected macOS runner architecture'; exit 1; }
           XCODE_APP=/Applications/Xcode_26.6.app
           test -d "$XCODE_APP/Contents/Developer" || { echo '::error::Xcode 26.6 is not installed'; exit 1; }
           export DEVELOPER_DIR="$XCODE_APP/Contents/Developer"
@@ -47,7 +58,13 @@ jobs:
           XCODE_VERSION="$(xcodebuild -version)"
           printf '%s\n' "$XCODE_VERSION"
           grep -Fx 'Xcode 26.6' <<< "$XCODE_VERSION"
-          xcrun --sdk iphoneos --show-sdk-version
+          SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
+          SDK_BUILD="$(xcrun --sdk iphoneos --show-sdk-build-version)"
+          XCODE_BUILD="$(awk '/^Build version / {print $3}' <<< "$XCODE_VERSION")"
+          OS_BUILD="$(sw_vers -buildVersion)"
+          test -n "$XCODE_BUILD" && test -n "$SDK_BUILD" && test -n "$OS_BUILD"
+          echo "cache_id=${XCODE_BUILD}-${SDK_VERSION}-${SDK_BUILD}-${OS_BUILD}" >> "$GITHUB_OUTPUT"
+          echo "Runner: $(uname -m), CPUs: $(sysctl -n hw.ncpu), SDK: $SDK_VERSION ($SDK_BUILD)"
 
       - name: Read manually managed marketing version
         run: |
@@ -277,13 +294,35 @@ jobs:
             node --test MessageChain/tests/*.test.mjs
           fi
 
+      # Cache only public SwiftPM dependencies and Xcode's content-addressed
+      # compilation cache; never cache a signed .app, archive, keychain or profile.
+      # Exact toolchain/SDK/OS/architecture boundaries; no stale cross-toolchain fallback.
+      - name: Cache Swift package dependencies
+        if: ${{ !inputs.preflight_only && !inputs.clean_build }}
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/SpyderSourcePackages
+          key: spyder-spm-v2-${{ runner.arch }}-${{ steps.toolchain.outputs.cache_id }}-${{ hashFiles('project.yml', 'Packages/**/Package.swift', '**/Package.resolved') }}
+
+      - name: Cache Xcode compilation results
+        if: ${{ !inputs.preflight_only && !inputs.clean_build }}
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/SpyderDerivedData/CompilationCache.noindex
+          key: spyder-cas-v2-${{ runner.arch }}-${{ steps.toolchain.outputs.cache_id }}-${{ hashFiles('project.yml', 'Packages/**/Package.swift', '**/Package.resolved') }}-${{ github.sha }}
+          restore-keys: |
+            spyder-cas-v2-${{ runner.arch }}-${{ steps.toolchain.outputs.cache_id }}-${{ hashFiles('project.yml', 'Packages/**/Package.swift', '**/Package.resolved') }}-
+
       - name: Generate Xcode project
         if: ${{ !inputs.preflight_only }}
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
-          if ! command -v xcodegen >/dev/null 2>&1; then brew install xcodegen; fi
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          fi
+          xcodegen --version
           # Apply signing settings only to Console, not Swift package targets.
           python3 - <<'PYTARGET'
           import os, re
@@ -308,6 +347,7 @@ jobs:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           SPYDER_CHAT_SERVER_URL: ${{ secrets.SPYDER_CHAT_SERVER_URL }}
+          SPYDER_COMPILATION_CACHE: ${{ inputs.clean_build && 'NO' || 'YES' }}
         run: |
           set -euo pipefail
           # Chat server URL is public. It is injected into Info.plist at build time,
@@ -325,7 +365,11 @@ jobs:
             -configuration Release -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/SpyderWallet.xcarchive" \
             -derivedDataPath "$RUNNER_TEMP/SpyderDerivedData" \
-            -jobs 2 \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SpyderSourcePackages" \
+            -showBuildTimingSummary \
+            COMPILATION_CACHE_ENABLE_CACHING="$SPYDER_COMPILATION_CACHE" \
+            COMPILATION_CACHE_CAS_PATH="$RUNNER_TEMP/SpyderDerivedData/CompilationCache.noindex" \
+            COMPILER_INDEX_STORE_ENABLE=NO \
             MARKETING_VERSION="$APP_VERSION" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             SPYDER_CHAT_SERVER_URL="${SPYDER_CHAT_SERVER_URL:-}" \
