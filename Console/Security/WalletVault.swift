@@ -88,7 +88,7 @@ enum WalletVault {
         try writeAccountIDs(try readAccountIDs().filter { $0 != id })
     }
 
-    static func makeNewPhrase(wordCount: Int = 12) throws -> String {
+    static func makeNewPhrase(wordCount: Int = 24) throws -> String {
         guard wordCount == 12 || wordCount == 24 else { throw VaultError.invalidPhrase }
         return try BIP39.generate(strength: wordCount == 24 ? .bits256 : .bits128).phrase
     }
@@ -316,6 +316,17 @@ final class WalletAccess: ObservableObject {
             errorMessage = error.localizedDescription
             return false
         }
+    }
+
+    /// Add-only restoration of a legacy account after explicit identity and duplicate checks.
+    /// The selected root wallet is unchanged; the old wallet derivation is untouched.
+    func addMigratedLegacyPhrase(_ phrase: String, label: String) throws {
+        let canonical = try WalletVault.canonicalPhrase(phrase)
+        guard canonical.split(separator: " ").count == 12, unlocked, hasWallet else { throw WalletVault.VaultError.invalidPhrase }
+        let id = UUID().uuidString
+        try WalletVault.save(canonical, id: id)
+        accounts.append(.init(id: id, name: String(label.prefix(40))))
+        persistAccounts()
     }
 
     var activeAccountName: String { accounts.first(where: { $0.id == activeWalletID })?.name ?? "Кошелёк" }

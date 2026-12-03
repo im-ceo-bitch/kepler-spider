@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import SpyderCore
 import LocalAuthentication
 
 // v1 uses the validated canonical BIP39 mnemonic as high-entropy input.
@@ -14,7 +15,9 @@ enum SpyderSeedRecovery {
         try derive(phrase, purpose: "vault-recovery.v1")
     }
     static func identity(_ phrase: String) throws -> String {
-        let key = try derive(phrase, purpose: "identity-signing.v1")
+        let canonical = try WalletVault.canonicalPhrase(phrase)
+        if canonical.split(separator: " ").count == 24 { return try PersonalIdentity.identityID(canonical) }
+        let key = try derive(canonical, purpose: "identity-signing.v1")
         let signing = try Curve25519.Signing.PrivateKey(rawRepresentation: key.withUnsafeBytes { Data($0) })
         return signing.publicKey.rawRepresentation.map { String(format: "%02x", $0) }.joined()
     }

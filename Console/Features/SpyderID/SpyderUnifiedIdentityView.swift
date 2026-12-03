@@ -1,3 +1,4 @@
+import SpyderCore
 import SwiftUI
 
 /// Wallet-derived identity, separate from existing messaging credentials.
@@ -56,30 +57,6 @@ struct SpyderWalletIdentityContent: View {
     private func reset() { identity = nil; nickname = ""; status = nil }
 }
 
-struct SpyderAuthPreviewView: View {
-    let nickname: String
-    var body: some View {
-        ScrollView {
-            VStack(spacing: 24) {
-                Text(sidText("Предпросмотр · сервер не подключён", "Preview · server not connected")).font(.caption).foregroundStyle(WalletTheme.secondary)
-                Image(systemName: "fingerprint").font(.largeTitle).foregroundStyle(WalletTheme.contrast)
-                    .frame(width: 72, height: 72).background(WalletTheme.accent, in: Circle())
-                Text("Sign in with Spyder").font(.title.weight(.semibold))
-                Text(nickname.isEmpty ? "Spyder Identity" : "@" + nickname).font(.headline)
-                WalletCard {
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text(sidText("Пример запрашиваемых данных", "Example requested data")).font(.headline)
-                        Label(sidText("Публичное имя", "Public name"), systemImage: "checkmark.circle")
-                        Label(sidText("Идентификатор для приложения", "App-specific identifier"), systemImage: "checkmark.circle")
-                        Label(sidText("Кошелёк и сейф не передаются", "Wallet and vault are not shared"), systemImage: "shield")
-                    }
-                }
-                Text(sidText("Сервер авторизации и SDK ещё не развёрнуты. Вход в стороннее приложение недоступен.", "The authorization server and SDK are not deployed. Third-party sign-in is unavailable.")).font(.footnote).foregroundStyle(WalletTheme.secondary)
-            }.padding(WalletTheme.pageInset).frame(maxWidth: 480).frame(maxWidth: .infinity)
-        }.background(WalletTheme.canvas).navigationTitle("Sign in with Spyder").navigationBarTitleDisplayMode(.inline)
-    }
-}
-
 struct SpyderConnectedAccountsView: View {
     var body: some View {
         List {
@@ -117,6 +94,20 @@ struct SpyderStorageStatusView: View {
                     }
                 }
                 Text(sidText("Для восстановления нужны экспортированный файл и соответствующий ключ или seed-фраза. Автоматическая синхронизация пока недоступна.", "Recovery requires the exported file and its matching key or recovery phrase. Automatic sync is not available.")).font(.footnote).foregroundStyle(WalletTheme.secondary)
+                NavigationLink { PersonalStorageView(role: .wallet, domain: .vault, vaultExporter: {
+                    let context = try await SpyderIDRepository.authenticate(); defer { context.invalidate() }
+                    try Task.checkCancellation()
+                    let key = try SpyderIDRepository.key(context: context, allowCreate: false)
+                    let records = try SpyderIDRepository.load(key: key)
+                    return try records.compactMap { item in
+                        guard item.passkey == nil, item.isDraft != true else { return nil }
+                        switch item.kind {
+                        case .passwords: return try PersonalVaultEntry(id: item.id, title: item.title, login: item.username, secret: item.password, website: item.website, note: item.note)
+                        case .notes: return try PersonalVaultEntry(id: item.id, title: item.title, login: "", secret: item.note)
+                        case .documents: guard let bytes = item.fileData, bytes.starts(with: Data("%PDF-".utf8)), bytes.count <= 3_000_000 else { return nil }; return try PersonalVaultEntry(id: item.id, title: item.title, login: "", secret: "", document: bytes, note: item.note)
+                        }
+                    }
+                }) } label: { Label("Shared Vault · test", systemImage: "lock.shield") }
                 if let onOpenVault {
                     Button(sidText("Открыть Vault", "Open Vault"), action: onOpenVault).buttonStyle(SpyderActionButtonStyle())
                 }

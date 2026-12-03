@@ -182,7 +182,7 @@ struct SpyderIdentityHubView: View {
 
     private var servicesGroup: some View {
         Group {
-            NavigationLink { SpyderAuthPreviewView(nickname: chat.myUsername).toolbar(.hidden, for: .tabBar) } label: { Label("Sign in with Spyder · Preview", systemImage: "fingerprint") }
+            NavigationLink { SpyderPersonalEnrollmentView().toolbar(.hidden, for: .tabBar) } label: { Label("Continue with Spyder ID", systemImage: "fingerprint") }
             NavigationLink { SpyderStorageStatusView(onOpenVault: onOpenVault).toolbar(.hidden, for: .tabBar) } label: { Label("Spyder Storage", systemImage: "externaldrive") }
             NavigationLink { SpyderConnectedAccountsView().toolbar(.hidden, for: .tabBar) } label: { Label("Подключённые аккаунты", systemImage: "link") }
         }

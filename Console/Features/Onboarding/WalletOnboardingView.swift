@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import WalletCore
+import SpyderCore
 
 private enum SetupStep { case start, backup, verify, importWallet, complete }
 
@@ -18,13 +19,16 @@ struct WalletOnboardingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var step: SetupStep = .start
+    @State private var identityImport = false
+    @State private var identityEligible = false
+    @State private var identityConnected = false
+    @State private var identityBusy = false
+    @State private var identityStatus = ""
+    @State private var identityJob: Task<Void, Never>?
     @State private var showingReviewDemo = false
     @State private var phrase = ""
     @State private var recovery = RecoveryInputModel()
     @State private var importIssue: String?
-    @State private var wordCount = 12
-    @State private var pendingWordCount: Int?
-    @State private var confirmRegenerate = false
     @State private var showImportedWords = false
     @State private var challenge: RecoveryChallenge?
     @State private var walletName = ""
@@ -44,7 +48,7 @@ struct WalletOnboardingView: View {
     private var isVerified: Bool { challenge?.verifies(answers, words: words) == true }
     private var isValidImport: Bool {
         guard let phrase = recovery.completePhrase else { return false }
-        return (try? WalletVault.canonicalPhrase(phrase)) != nil
+        return (!identityImport || recovery.count == 24) && (try? WalletVault.canonicalPhrase(phrase)) != nil
     }
     private var suggestions: [String] {
         guard let index = focusedImport, recovery.fields.indices.contains(index) else { return [] }
@@ -101,25 +105,20 @@ struct WalletOnboardingView: View {
         .fullScreenCover(isPresented: $showingReviewDemo) { SpyderReviewDemoView() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
-                reveal = false; focusedImport = nil; showCopyWarning = false; showImportedWords = false; confirmRegenerate = false
+                identityJob?.cancel(); identityJob = nil; identityBusy = false
+                reveal = false; focusedImport = nil; showCopyWarning = false; showImportedWords = false
                 if step == .backup || step == .verify { answers = ["", "", ""]; step = .backup }
                 if step == .importWallet { recovery.reset(count: recovery.count); importIssue = nil; testPhraseOnly = false }
                 if cloudBusy { cloudAttempt = UUID(); cloudBusy = false }
             }
         }
+        .onDisappear { identityJob?.cancel() }
         .alert("Безопасность кошелька", isPresented: Binding(
             get: { access.errorMessage != nil },
             set: { if !$0 { access.errorMessage = nil } }
         )) {
             Button("Понятно", role: .cancel) { access.errorMessage = nil }
         } message: { Text(access.errorMessage ?? "") }
-        .confirmationDialog("Создать новую фразу?", isPresented: $confirmRegenerate, titleVisibility: .visible) {
-            Button("Создать новую фразу", role: .destructive) {
-                if let pendingWordCount { wordCount = pendingWordCount; create() }
-                pendingWordCount = nil
-            }
-            Button("Отмена", role: .cancel) { pendingWordCount = nil }
-        } message: { Text("Текущая ещё не сохранённая фраза будет заменена. Запиши новую фразу.") }
         .confirmationDialog("Копирование секретной фразы", isPresented: $showCopyWarning, titleVisibility: .visible) {
             Button("Скопировать на 45 секунд") {
                 UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: phrase]], options: [
@@ -156,8 +155,10 @@ struct WalletOnboardingView: View {
                 .font(.body).foregroundStyle(WalletTheme.secondary).multilineTextAlignment(.center)
             Spacer(minLength: 32)
             Button("Создать кошелёк") { create() }.buttonStyle(SpyderActionButtonStyle())
-            Button("У меня уже есть кошелёк") { recovery.reset(); step = .importWallet }
+            Button("Continue with Spyder ID") { identityImport = true; recovery.reset(count: 24); step = .importWallet }
                 .buttonStyle(SpyderActionButtonStyle(.secondary))
+            Button("Импорт отдельного кошелька") { identityImport = false; recovery.reset(count: 12); step = .importWallet }
+                .buttonStyle(SpyderActionButtonStyle(.tertiary))
             if !isAddingAccount {
                 Button(sidText("Попробовать демо", "Explore demo")) { showingReviewDemo = true }
                     .buttonStyle(SpyderActionButtonStyle(.tertiary))
@@ -170,11 +171,7 @@ struct WalletOnboardingView: View {
     private var backup: some View {
         VStack(alignment: .leading, spacing: 19) {
             heading("Фраза восстановления", subtitle: "Запиши слова на бумаге в правильном порядке. Они нужны для восстановления кошелька.")
-            Picker("Длина фразы", selection: Binding(get: { wordCount }, set: { value in
-                if value != wordCount { pendingWordCount = value; confirmRegenerate = true }
-            })) {
-                Text("12 слов").tag(12); Text("24 слова").tag(24)
-            }.pickerStyle(.segmented)
+            Label("24 слова · Spyder ID", systemImage: "key.horizontal").font(.subheadline)
             ProgressView(value: 0.5).tint(WalletTheme.accent)
             WalletCard {
                 VStack(spacing: 14) {
@@ -278,7 +275,7 @@ struct WalletOnboardingView: View {
             }
             Button {
                 guard isVerified else { return }
-                if access.savePhrase(phrase) { finishLocalSetup() }
+                if access.savePhrase(phrase) { finishLocalSetup(identityCandidate: !isAddingAccount) }
             } label: { Text("Создать кошелёк") }
                 .buttonStyle(SpyderActionButtonStyle()).disabled(!isVerified)
         }.foregroundStyle(WalletTheme.ink).privacySensitive()
@@ -286,12 +283,15 @@ struct WalletOnboardingView: View {
 
     private var importFlow: some View {
         VStack(alignment: .leading, spacing: 16) {
-            heading("Восстановить кошелёк", subtitle: "Вставь всю фразу или введи слова вручную. Вставленный текст автоматически распределится по полям.")
+            heading(identityImport ? "Восстановить Spyder ID" : "Импорт кошелька", subtitle: "Вставь всю фразу или введи слова вручную. Вставленный текст автоматически распределится по полям.")
+            if !identityImport {
             Picker("Длина фразы", selection: Binding(get: { recovery.count }, set: { value in
                 recovery.reset(count: value); importIssue = nil; focusedImport = nil; showImportedWords = false
             })) {
                 Text("12 слов").tag(12); Text("24 слова").tag(24)
             }.pickerStyle(.segmented)
+            } else { Label("24 слова · Spyder ID", systemImage: "key.horizontal").font(.subheadline) }
+            if recovery.count == 12 { Text("12 слов — импорт старого кошелька, не новый Spyder ID.").font(.footnote).foregroundStyle(WalletTheme.secondary) }
             ProgressView(value: Double(recovery.filled), total: Double(recovery.count))
                 .tint(WalletTheme.accent)
                 .accessibilityLabel("Заполнение фразы восстановления")
@@ -365,18 +365,23 @@ struct WalletOnboardingView: View {
             Button {
                 guard testPhraseOnly, let phrase = recovery.completePhrase, isValidImport else { return }
                 focusedImport = nil
-                if access.savePhrase(phrase) { finishLocalSetup() }
+                if access.savePhrase(phrase) { finishLocalSetup(identityCandidate: identityImport) }
             } label: { Text("Восстановить") }
                 .buttonStyle(SpyderActionButtonStyle()).disabled(!testPhraseOnly || !isValidImport || cloudBusy)
+            if !identityImport {
             Button { restoreFromICloud() } label: {
                 Label(cloudBusy ? "Проверяем iCloud Keychain…" : "Восстановить из iCloud Keychain", systemImage: "icloud.and.arrow.down")
             }.buttonStyle(SpyderActionButtonStyle(.tertiary)).disabled(cloudBusy || !testPhraseOnly)
             Text("Для iCloud требуется тот же Apple Account и включённый iCloud Keychain.")
                 .font(.footnote).foregroundStyle(WalletTheme.secondary)
+            }
         }.foregroundStyle(WalletTheme.ink).privacySensitive()
     }
 
     private func pastePhrase(_ text: String) {
+        if identityImport && RecoveryInputModel.tokens(text).count != 24 {
+            importIssue = "Для Spyder ID нужны все 24 слова."; return
+        }
         guard recovery.paste(text) else {
             importIssue = sidText("Нужно ровно 12 или 24 английских слова без номеров.", "Enter exactly 12 or 24 English words without numbering.")
             return
@@ -397,7 +402,9 @@ struct WalletOnboardingView: View {
         focusedImport = index + 1 < recovery.count ? index + 1 : nil
     }
 
-    private func finishLocalSetup() {
+    private func finishLocalSetup(identityCandidate: Bool = false) {
+        identityEligible = identityCandidate
+        identityStatus = ""; identityConnected = false
         phrase = ""; challenge = nil; answers = ["", "", ""]
         recovery.reset(); focusedImport = nil; showImportedWords = false; walletName = access.activeAccountName
         step = .complete
@@ -426,14 +433,51 @@ struct WalletOnboardingView: View {
                 Text("Необязательно. Настройку можно изменить позже. Секретные ключи остаются защищены.")
                     .font(.footnote).foregroundStyle(WalletTheme.secondary)
             }
+            if identityEligible {
+                WalletCard {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Spyder ID").font(.headline)
+                        Text(identityConnected ? "Личность подключена локально." : "Кошелёк сохранён. Подтвердите привязку 24 слов к единому Spyder ID. Сетевое восстановление пока недоступно.").font(.footnote)
+                        if !identityConnected {
+                            Button(identityBusy ? "Проверка…" : "Подключить Spyder ID") { connectIdentity() }.buttonStyle(SpyderActionButtonStyle(.secondary)).disabled(identityBusy)
+                        }
+                        if !identityStatus.isEmpty { Text(identityStatus).font(.footnote) }
+                    }
+                }
+            }
             Text("Резервное копирование в iCloud Keychain доступно в настройках безопасности.")
                 .font(.footnote).foregroundStyle(WalletTheme.secondary)
             Button("Открыть Spyder Wallet") {
                 access.renameActive(walletName)
                 access.finishSetup()
                 onComplete?()
-            }.buttonStyle(SpyderActionButtonStyle())
+            }.buttonStyle(SpyderActionButtonStyle()).disabled(identityBusy)
         }.frame(maxWidth: .infinity).padding(.vertical, 24).foregroundStyle(WalletTheme.ink)
+    }
+
+    private func connectIdentity() {
+        guard identityEligible, !identityBusy else { return }
+        let account = access.activeWalletID
+        identityBusy = true; identityStatus = ""
+        identityJob = Task { @MainActor in
+            defer { if !Task.isCancelled { identityBusy = false } }
+            do {
+                let root = try await Task.detached { try SpyderSeedRecovery.withWallet(account) { try PersonalIdentity.canonicalPhrase($0) } }.value
+                guard !Task.isCancelled, access.activeWalletID == account else { return }
+                let expected = try PersonalIdentity.identityID(root)
+                let existing = try await Task.detached { try PersonalIdentityStore.unlock(role: .wallet) }.value
+                guard !Task.isCancelled else { return }
+                if let existing {
+                    guard existing.identityID == expected else { throw PersonalIdentityError.alreadyEnrolled }
+                } else {
+                    _ = try await PersonalIdentityStore.enroll(phrase: root, role: .wallet)
+                }
+                guard !Task.isCancelled, access.activeWalletID == account else { return }
+                identityConnected = true
+            } catch {
+                if !Task.isCancelled { identityStatus = "Кошелёк сохранён. Spyder ID: " + error.localizedDescription }
+            }
+        }
     }
 
     @ViewBuilder private func heading(_ title: String, subtitle: String) -> some View {
@@ -490,7 +534,7 @@ struct WalletOnboardingView: View {
 
     private func create() {
         do {
-            let generated = try WalletVault.makeNewPhrase(wordCount: wordCount)
+            let generated = try WalletVault.makeNewPhrase(wordCount: 24)
             let decoys = try WalletVault.makeNewPhrase(wordCount: 24)
             guard let next = RecoveryChallenge(words: RecoveryInputModel.tokens(generated), decoys: RecoveryInputModel.tokens(decoys)) else {
                 access.errorMessage = "Не удалось подготовить проверку. Попробуйте ещё раз."; return
@@ -502,7 +546,6 @@ struct WalletOnboardingView: View {
             reveal = false
             step = .backup
         } catch {
-            if !words.isEmpty { wordCount = words.count }
             access.errorMessage = error.localizedDescription
         }
     }

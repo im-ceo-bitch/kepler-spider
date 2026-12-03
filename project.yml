@@ -9,6 +9,8 @@ settings:
     CURRENT_PROJECT_VERSION: 1
 
 packages:
+  SpyderCore:
+    path: Packages/SpyderCore
   BIP39MnemonicKit:
     url: https://github.com/devdasx/bip39-mnemonic-kit.git
     exactVersion: 2.0.1
@@ -33,6 +35,8 @@ targets:
           - Features/Chats/SpyderTerminalChatContainer.swift
       - path: Shared/SpyderID
     dependencies:
+      - package: SpyderCore
+        product: SpyderCore
       - package: BIP39MnemonicKit
       - package: WalletCore
         product: WalletCore
