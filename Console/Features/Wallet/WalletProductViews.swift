@@ -96,7 +96,7 @@ struct WalletAccountsView: View {
                             Image(systemName: "pencil").frame(width: 44, height: 44)
                         }.buttonStyle(.plain).spyderControlGlass().accessibilityLabel("Переименовать активный кошелёк")
                     }
-                    SpyderWalletIdentityContent().id(access.activeWalletID)
+                    SpyderWalletIdentityContent()
                     Text("Адреса сетей").font(.title3.bold())
                     WalletCard {
                         VStack(alignment: .leading, spacing: 12) {

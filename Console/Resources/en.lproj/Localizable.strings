@@ -881,3 +881,17 @@
 "Реквизиты · требуют обновления" = "Payment details · renewal required";
 "Поиск в хранилище" = "Search vault";
 "Vault Chat" = "Vault Chat";
+
+// Wallet authentication cleanup
+"Создать новый кошелёк" = "Create a new wallet";
+"Восстановить Spyder ID · 24 слова" = "Restore Spyder ID · 24 words";
+"Импорт отдельного кошелька" = "Import a separate wallet";
+"Восстановить из Keychain" = "Restore from Keychain";
+"Восстановить по QR-коду" = "Restore using a QR code";
+"Spyder ID и Vault настраиваются автоматически вместе с первым кошельком." = "Spyder ID and Vault are set up automatically with your first wallet.";
+"Другие способы восстановления" = "Other recovery methods";
+"Предрелизная версия. Не переводите реальные средства до аудита безопасности." = "Pre-release build. Do not transfer real funds until a security audit is complete.";
+"Предрелизная версия не прошла аудит безопасности. Не вводите фразу от кошелька с реальными средствами." = "This pre-release build has not been security audited. Do not enter a recovery phrase holding real funds.";
+"Подтверждаю: не использую фразу с реальными средствами" = "I confirm I am not using a recovery phrase holding real funds";
+"Перенос по QR пока не прошёл аудит безопасности. Не используйте его для кошельков с реальными средствами." = "QR recovery has not been security audited. Do not use it with wallets holding real funds.";
+"Подтверждаю: кошелёк без реальных средств" = "I confirm the wallet holds no real funds";

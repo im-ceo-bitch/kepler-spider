@@ -16,8 +16,8 @@ struct SpyderSeedBackupView: View {
     var body: some View {
         Form {
             Section("Spyder ID") {
-                Label(wallet.activeAccountName, systemImage: "wallet.pass")
-                Text(sidText("Копия всего локального сейфа будет доступна владельцу seed-фразы выбранного кошелька. Любой, кто знает эту фразу, сможет прочитать копию. Не используйте чужую или общую seed-фразу.", "The entire local vault backup will be accessible to the owner of the selected wallet phrase. Anyone knowing that phrase can read the backup. Do not use a shared phrase."))
+                Label("Spyder ID", systemImage: "fingerprint")
+                Text(sidText("Копия защищена 24 словами вашего Spyder ID, независимо от выбранного финансового кошелька. Никому не передавайте эти слова.", "The backup is protected by your Spyder ID’s 24 words, regardless of the selected financial account. Never share these words."))
                 Text(sidText("Нужны и файл, и seed-фраза. Автоматическая синхронизация со Storage Nodes пока недоступна.", "Both the file and seed phrase are required. Automatic Storage Node sync is not available yet."))
             }
             Section(sidText("Экспорт", "Export")) {
@@ -25,16 +25,16 @@ struct SpyderSeedBackupView: View {
                     .disabled(!store.unlocked || !wallet.unlocked)
                 if doc != nil {
                     Button(sidText("Сохранить файл", "Save file")) { exporting = true }
-                        .disabled(!store.unlocked || exportAccount != wallet.activeWalletID)
+                        .disabled(!store.unlocked || exportAccount != store.binding?.accountID)
                 }
             }
             Section(sidText("Восстановление", "Restore")) {
                 Text(sidText("Сначала восстановите кошелёк с той же seed-фразой. Записи из файла добавляются в текущий сейф, а не заменяют его.", "Restore the wallet with the same seed phrase first. File items are merged into the current vault, not replaced."))
                 Button(sidText("Выбрать файл", "Choose file")) { importing = true }.disabled(!store.unlocked || !wallet.unlocked)
                 if pending != nil {
-                    Button(sidText("Восстановить с выбранным кошельком", "Restore with selected wallet")) {
+                    Button(sidText("Восстановить через Spyder ID", "Restore with Spyder ID")) {
                         guard let data = pending, store.unlocked, wallet.unlocked else { return }
-                        do { let count = try store.seedRestore(data, walletID: wallet.activeWalletID); pending = nil; message = "\(count) " + sidText("записей прочитано", "items read") }
+                        do { let count = try store.seedRestore(data); pending = nil; message = "\(count) " + sidText("записей прочитано", "items read") }
                         catch { message = sidText("Неверная фраза или повреждённый файл. Сейф не изменён.", "Wrong phrase or damaged file. Vault unchanged.") }
                     }
                 }
@@ -42,12 +42,12 @@ struct SpyderSeedBackupView: View {
             if let message { Section { Text(message) } }
         }
         .navigationTitle(sidText("Seed-восстановление", "Seed recovery"))
-        .confirmationDialog(sidText("Связать копию с этим кошельком?", "Bind backup to this wallet?"), isPresented: $confirm, titleVisibility: .visible) {
+        .confirmationDialog(sidText("Защитить копию вашим Spyder ID?", "Protect backup with your Spyder ID?"), isPresented: $confirm, titleVisibility: .visible) {
             Button(sidText("Подтвердить", "Confirm")) {
                 guard store.unlocked, wallet.unlocked else { return }
                 do {
-                    let result = try store.seedBackup(walletID: wallet.activeWalletID)
-                    doc = SIDTransferDocument(data: result.data); exportIDs = result.passkeyIDs; exportAccount = wallet.activeWalletID; message = nil
+                    let result = try store.seedBackup()
+                    doc = SIDTransferDocument(data: result.data); exportIDs = result.passkeyIDs; exportAccount = store.binding?.accountID; message = nil
                 } catch { message = error.localizedDescription }
             }
             Button(sidText("Отмена", "Cancel"), role: .cancel) {}
@@ -73,7 +73,7 @@ struct SpyderSeedBackupView: View {
             } catch { pending = nil; message = error.localizedDescription }
         }
         .privacySensitive().modifier(SIDPrivacyShield())
-        .onChange(of: wallet.activeWalletID) { _, _ in reset() }
+        .onChange(of: store.binding?.accountID) { _, _ in reset() }
         .onChange(of: store.unlocked) { _, open in if !open { reset() } }
         .onChange(of: phase) { _, value in if value == .background { reset() } }
     }

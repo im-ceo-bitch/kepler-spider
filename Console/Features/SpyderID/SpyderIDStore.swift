@@ -2,6 +2,7 @@ import Foundation
 import Combine
 import CryptoKit
 import LocalAuthentication
+import SpyderCore
 
 @MainActor
 final class SpyderIDStore: ObservableObject {
@@ -10,10 +11,11 @@ final class SpyderIDStore: ObservableObject {
     @Published private(set) var busy = false
     @Published var error: String?
     private var key: SymmetricKey?
+    @Published private(set) var binding: SpyderPersonalBinding?
     private var context: LAContext?
     private var generation = UUID()
     var hasVault: Bool { SpyderIDRepository.hasVault() }
-    func unlock() async {
+    func unlock(accounts: [String]) async {
         guard !busy else { return }
         error = nil; busy = true
         let token = generation
@@ -24,30 +26,28 @@ final class SpyderIDStore: ObservableObject {
             if token == generation { context = nil; busy = false }
         }
         do {
-            _ = try await SpyderIDRepository.authenticate(context: auth)
+            let result: (SymmetricKey, SpyderPersonalBinding?, [SpyderIDRecord]) = try await withTaskCancellationHandler(operation: {
+                do {
+                    let prepared = try await SpyderPersonalSetup.shared.prepare(accounts: accounts, context: auth)
+                    return (prepared.key, prepared.binding, prepared.records)
+                } catch SpyderIDFailure.legacyIdentity {
+                    let legacy = try await SpyderPersonalSetup.shared.openExistingLegacy(context: auth)
+                    return (legacy.0, nil, legacy.1)
+                }
+            }, onCancel: { auth.invalidate() })
             guard token == generation, !Task.isCancelled else { return }
-            // Keychain, file locks, encryption and migration must not block the UI thread.
-            let worker = Task.detached(priority: .userInitiated) {
-                try Task.checkCancellation()
-                let secret = try SpyderIDRepository.key(context: auth, allowCreate: true)
-                try Task.checkCancellation()
-                try SpyderIDRepository.initialize(context: auth, key: secret)
-                try Task.checkCancellation()
-                return (secret, try SpyderIDRepository.load(key: secret))
-            }
-            let (secret, decoded) = try await withTaskCancellationHandler(operation: {
-                try await worker.value
-            }, onCancel: { worker.cancel(); auth.invalidate() })
-            guard token == generation, !Task.isCancelled else { return }
-            key = secret; records = decoded; unlocked = true
+            key = result.0; binding = result.1; records = result.2; unlocked = true
         } catch {
             guard token == generation, !Task.isCancelled else { return }
-            self.error = (error as? SpyderIDFailure)?.localizedDescription ?? sidText("Не удалось открыть сейф. Данные не изменены.", "Could not open vault. Data was not changed.")
+            if let failure = error as? SpyderIDFailure { self.error = failure.localizedDescription }
+            else if let failure = error as? PersonalIdentityError { self.error = failure.localizedDescription }
+            else if error is LAError { self.error = sidText("Авторизация не завершена. Повторите попытку.", "Authentication was not completed. Try again.") }
+            else { self.error = sidText("Не удалось открыть сейф. Данные не изменены.", "Could not open vault. Data was not changed.") }
         }
     }
     func lock() {
         generation = UUID(); context?.invalidate(); context = nil
-        key = nil; records = []; unlocked = false; busy = false; error = nil
+        key = nil; binding = nil; records = []; unlocked = false; busy = false; error = nil
     }
     // Require fresh user presence for password disclosure; do not reuse the vault-open context.
     func authorizeSensitiveAccess() async throws {
@@ -97,16 +97,20 @@ final class SpyderIDStore: ObservableObject {
         let bytes = recovery.withUnsafeBytes { Data($0) }
         return (try SpyderIDCodec.seal(latest, key: recovery), bytes.base64EncodedString(), latest.filter { $0.passkey != nil }.map(\.id))
     }
-    func seedBackup(walletID: String) throws -> (data: Data, passkeyIDs: [UUID]) {
-        guard let key, unlocked else { throw SpyderIDFailure.locked }
+    func seedBackup() throws -> (data: Data, passkeyIDs: [UUID]) {
+        guard let key, let binding, unlocked else { throw SpyderIDFailure.locked }
         let latest = try SpyderIDRepository.load(key: key)
-        let bytes = try SpyderSeedRecovery.withWallet(walletID) { try SpyderSeedRecovery.seal(latest, phrase: $0) }
+        let bytes = try SpyderSeedRecovery.withWallet(binding.accountID) { phrase in
+            guard try PersonalIdentity.identityID(phrase) == binding.identityID else { throw SpyderIDFailure.identityMismatch }
+            return try SpyderSeedRecovery.seal(latest, phrase: phrase)
+        }
         return (bytes, latest.filter { $0.passkey != nil }.map(\.id))
     }
-    func seedRestore(_ data: Data, walletID: String) throws -> Int {
-        guard unlocked else { throw SpyderIDFailure.locked }
-        return try SpyderSeedRecovery.withWallet(walletID) { phrase in
-            try restore(data, recoveryKey: SpyderSeedRecovery.vaultKey(phrase))
+    func seedRestore(_ data: Data) throws -> Int {
+        guard let binding, unlocked else { throw SpyderIDFailure.locked }
+        return try SpyderSeedRecovery.withWallet(binding.accountID) { phrase in
+            guard try PersonalIdentity.identityID(phrase) == binding.identityID else { throw SpyderIDFailure.identityMismatch }
+            return try restore(data, recoveryKey: SpyderSeedRecovery.vaultKey(phrase))
         }
     }
     func markPasskeysBackedUp(_ ids: [UUID]) throws {

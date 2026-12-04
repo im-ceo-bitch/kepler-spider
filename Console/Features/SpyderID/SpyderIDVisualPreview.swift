@@ -58,6 +58,7 @@ enum SIDVaultRoute: Hashable {
 }
 
 struct SpyderIDVisualPreview: View {
+    @EnvironmentObject private var wallet: WalletAccess
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var store = SpyderIDStore()
@@ -65,6 +66,7 @@ struct SpyderIDVisualPreview: View {
     let tabRoot: Bool
     init(openChat: Bool = false, tabRoot: Bool = false) { self.openChat = openChat; self.tabRoot = tabRoot }
     @State private var chatOpened = false
+    @State private var unlockJob: Task<Void, Never>?
     @State private var query = ""
     @State private var path: [SIDVaultRoute] = []
     @State private var editor: SpyderIDRecord?
@@ -89,7 +91,7 @@ struct SpyderIDVisualPreview: View {
                 }
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
-                        if !tabRoot { Button(sidText("Закрыть", "Close")) { store.lock(); dismiss() } }
+                        if !tabRoot { Button(sidText("Закрыть", "Close")) { reset(); dismiss() } }
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         HStack(spacing: 4) {
@@ -107,8 +109,8 @@ struct SpyderIDVisualPreview: View {
         }
         .tint(WalletTheme.ink)
         .privacySensitive().modifier(SIDPrivacyShield())
-        .sheet(item: $editor) { value in SIDEditView(initial: value).environmentObject(store).spyderNativeSheetChrome() }
-        .sheet(isPresented: $settings) { SIDSettingsView().environmentObject(store).spyderNativeSheetChrome() }
+        .sheet(item: $editor) { value in SIDEditView(initial: value).environmentObject(store).environmentObject(wallet).spyderNativeSheetChrome() }
+        .sheet(isPresented: $settings) { SIDSettingsView().environmentObject(store).environmentObject(wallet).spyderNativeSheetChrome() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { reset() }
             else if phase == .active { store.reload() }
@@ -117,9 +119,10 @@ struct SpyderIDVisualPreview: View {
             if !unlocked { path = []; editor = nil; settings = false; query = ""; chatOpened = false }
             else if openChat && !chatOpened { chatOpened = true; path = [.chat] }
         }
-        .onDisappear { store.lock() }
+        .onDisappear { unlockJob?.cancel(); unlockJob = nil; store.lock() }
+        .onChange(of: wallet.unlocked) { _, open in if !open { reset() } }
     }
-    private func reset() { editor = nil; settings = false; path = []; query = ""; chatOpened = false; store.lock() }
+    private func reset() { unlockJob?.cancel(); unlockJob = nil; editor = nil; settings = false; path = []; query = ""; chatOpened = false; store.lock() }
     private var locked: some View {
         Group {
             VStack(spacing: 20) {
@@ -127,13 +130,17 @@ struct SpyderIDVisualPreview: View {
                 Text(sidText("Личный сейф", "Your personal vault")).font(.largeTitle.weight(.semibold))
                 Text(sidText("Face ID или код-пароль устройства", "Face ID or device passcode"))
                     .foregroundStyle(WalletTheme.secondary)
-                Button { Task { await store.unlock() } } label: {
+                Button {
+                    let accounts = wallet.accounts.map(\.id)
+                    unlockJob?.cancel()
+                    unlockJob = Task { await store.unlock(accounts: accounts) }
+                } label: {
                     if store.busy { ProgressView().tint(WalletTheme.contrast) }
-                    else { Text(store.hasVault ? sidText("Открыть сейф", "Unlock vault") : sidText("Создать локальный сейф", "Create local vault")) }
+                    else { Text(sidText("Открыть сейф", "Unlock vault")) }
                 }.buttonStyle(SpyderActionButtonStyle()).disabled(store.busy)
                 if let error = store.error { Text(error).foregroundStyle(.red).font(.footnote) }
             }.multilineTextAlignment(.center).padding(.vertical, 24)
-            Label(sidText("Данные хранятся на устройстве. Экспортируйте зашифрованную копию: с отдельным ключом или с seed-фразой выбранного кошелька.", "Data stays on this device. Export an encrypted backup using a separate key or the selected wallet recovery phrase."), systemImage: "iphone")
+            Label(sidText("Сейф принадлежит вашему Spyder ID. Для восстановления на другом устройстве сохраните зашифрованную копию.", "Your vault belongs to your Spyder ID. Save an encrypted backup to recover on another device."), systemImage: "iphone")
                 .font(.footnote).foregroundStyle(WalletTheme.secondary)
         }
     }
@@ -141,7 +148,7 @@ struct SpyderIDVisualPreview: View {
         Group {
             SpyderVaultSearchField(query: $query, prompt: sidText("Поиск в хранилище", "Search vault"),
                     clearAccessibilityLabel: sidText("Очистить поиск", "Clear search"))
-            Label(sidText("Локальное зашифрованное хранилище", "Local encrypted vault"), systemImage: "checkmark.shield")
+            Label(store.binding == nil ? sidText("Старый локальный сейф · без Spyder ID", "Legacy local vault · no Spyder ID") : sidText("Зашифрованный Vault вашего Spyder ID", "Encrypted vault of your Spyder ID"), systemImage: "checkmark.shield")
                 .font(.subheadline).foregroundStyle(WalletTheme.secondary)
             if !searching {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 12)], spacing: 12) {
@@ -557,8 +564,10 @@ private struct SIDSettingsView: View {
                         Label(sidText("Зашифрованное хранение на устройстве", "Encrypted on-device storage"), systemImage: "iphone")
                     }
                 }
-                NavigationLink(sidText("Восстановление по seed-фразе", "Seed phrase recovery")) { SpyderSeedBackupView().environmentObject(store) }
-                    .frame(minHeight: 44)
+                if store.binding != nil {
+                    NavigationLink(sidText("Восстановление через Spyder ID", "Spyder ID recovery")) { SpyderSeedBackupView().environmentObject(store) }
+                        .frame(minHeight: 44)
+                }
                 NavigationLink(sidText("Резервная копия и восстановление", "Backup and restore")) { SIDBackupView().environmentObject(store) }
                     .frame(minHeight: 44)
                 NavigationLink(sidText("Помощник для документов", "Document assistant")) { SIDAssistantSettings() }

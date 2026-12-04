@@ -1,5 +1,6 @@
 import SpyderCore
 import SwiftUI
+import LocalAuthentication
 
 /// Wallet-derived identity, separate from existing messaging credentials.
 struct SpyderUnifiedIdentityView: View {
@@ -19,7 +20,7 @@ struct SpyderWalletIdentityContent: View {
         VStack(alignment: .leading, spacing: 12) {
                 Label(sidText("Криптографическая личность", "Cryptographic identity"), systemImage: "fingerprint")
                     .font(.headline)
-                Text(wallet.activeAccountName).font(.subheadline).foregroundStyle(WalletTheme.secondary)
+                Text("Spyder ID").font(.subheadline).foregroundStyle(WalletTheme.secondary)
                 if let identity {
                     VStack(alignment: .leading, spacing: 12) {
                             Text(sidText("Криптографический ID", "Cryptographic ID")).font(.headline)
@@ -37,7 +38,7 @@ struct SpyderWalletIdentityContent: View {
                     Button { unlock() } label: { Label(sidText("Показать ID", "Show ID"), systemImage: "faceid") }
                         .buttonStyle(SpyderActionButtonStyle()).disabled(!wallet.unlocked)
                 }
-                Text(sidText("ID восстанавливается из seed-фразы выбранного кошелька. Публичное имя в чатах пока принадлежит отдельной личности. Локальная метка не является глобальным username.", "The ID derives from the selected wallet recovery phrase. The public chat name currently belongs to a separate identity. The local label is not a global username."))
+                Text(sidText("ID восстанавливается из основной seed-фразы из 24 слов. Публичное имя в чатах пока принадлежит отдельной личности. Локальная метка не является глобальным username.", "The ID derives from the primary 24-word recovery phrase. The public chat name currently belongs to a separate identity. The local label is not a global username."))
                     .font(.footnote).foregroundStyle(WalletTheme.secondary)
                 if let status { Text(status).font(.footnote).foregroundStyle(WalletTheme.secondary) }
         }.padding(18).modifier(SpyderCardSurface()).foregroundStyle(WalletTheme.ink)
@@ -49,11 +50,17 @@ struct SpyderWalletIdentityContent: View {
     }
     private func unlock() {
         guard wallet.unlocked else { return }
-        do {
-            let id = try SpyderSeedRecovery.withWallet(wallet.activeWalletID) { try SpyderSeedRecovery.identity($0) }
-            identity = id; nickname = UserDefaults.standard.string(forKey: "spyder.identity.localname.v1." + id) ?? ""; status = nil
-        } catch { status = sidText("Не удалось открыть ID. Повторите авторизацию.", "Could not unlock ID. Authenticate again.") }
+        Task { @MainActor in
+            let context = LAContext(); defer { context.invalidate() }
+            do {
+                let prepared = try await SpyderPersonalSetup.shared.prepare(accounts: wallet.accounts.map(\.id), context: context)
+                guard wallet.unlocked, phase == .active else { return }
+                let id = prepared.binding.identityID
+                identity = id; nickname = UserDefaults.standard.string(forKey: "spyder.identity.localname.v1." + id) ?? ""; status = nil
+            } catch { status = error.localizedDescription }
+        }
     }
+
     private func reset() { identity = nil; nickname = ""; status = nil }
 }
 
@@ -76,6 +83,7 @@ struct SpyderConnectedAccountsView: View {
 }
 
 struct SpyderStorageStatusView: View {
+    @EnvironmentObject private var wallet: WalletAccess
     var onOpenVault: (() -> Void)? = nil
     var body: some View {
         ScrollView {
@@ -95,10 +103,11 @@ struct SpyderStorageStatusView: View {
                 }
                 Text(sidText("Для восстановления нужны экспортированный файл и соответствующий ключ или seed-фраза. Автоматическая синхронизация пока недоступна.", "Recovery requires the exported file and its matching key or recovery phrase. Automatic sync is not available.")).font(.footnote).foregroundStyle(WalletTheme.secondary)
                 NavigationLink { PersonalStorageView(role: .wallet, domain: .vault, vaultExporter: {
-                    let context = try await SpyderIDRepository.authenticate(); defer { context.invalidate() }
+                    let context = LAContext(); defer { context.invalidate() }
+                    let accounts = await MainActor.run { wallet.accounts.map(\.id) }
+                    let prepared = try await SpyderPersonalSetup.shared.prepare(accounts: accounts, context: context)
                     try Task.checkCancellation()
-                    let key = try SpyderIDRepository.key(context: context, allowCreate: false)
-                    let records = try SpyderIDRepository.load(key: key)
+                    let records = prepared.records
                     return try records.compactMap { item in
                         guard item.passkey == nil, item.isDraft != true else { return nil }
                         switch item.kind {

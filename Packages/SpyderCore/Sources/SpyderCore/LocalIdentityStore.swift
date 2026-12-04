@@ -15,10 +15,10 @@ public enum PersonalIdentityStore {
         return q
     }
     /// Returns nil only for an actual missing item; denial/corruption never acts as absence.
-    public static func unlock(role: PersonalRole) throws -> PersonalDeviceCertificate? {
-        let context = LAContext()
+    public static func unlock(role: PersonalRole, context supplied: LAContext? = nil) throws -> PersonalDeviceCertificate? {
+        let context = supplied ?? LAContext()
         context.localizedReason = "Unlock Spyder ID"
-        defer { context.invalidate() }
+        defer { if supplied == nil { context.invalidate() } }
         var q = query(role)
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne

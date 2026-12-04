@@ -55,10 +55,10 @@ struct SpyderLegacyWalletMigrationView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Резервная копия старого кошелька").font(.headline)
-            Text("Выберите 24-словный кошелёк, связанный с этим Spyder ID, как активный. Старый кошелёк не изменяется. Файл защищён новым Spyder ID; до запуска Spyder Storage его нужно хранить самостоятельно.").font(.footnote)
+            Text("Копия защищается основным Spyder ID независимо от активного кошелька. Старый кошелёк не изменяется. Файл защищён новым Spyder ID; до запуска Spyder Storage его нужно хранить самостоятельно.").font(.footnote)
             Picker("Старый кошелёк (12 слов)", selection: $source) {
                 Text("Выбрать").tag("")
-                ForEach(wallet.accounts.filter { $0.id != wallet.activeWalletID }) { Text($0.name).tag($0.id) }
+                ForEach(wallet.accounts.filter { $0.id != SpyderPersonalBinding.saved?.accountID }) { Text($0.name).tag($0.id) }
             }
             Button("Создать зашифрованную копию") { exportLegacy() }.buttonStyle(.bordered).disabled(busy || source.isEmpty || !wallet.unlocked)
             Button("Импортировать зашифрованную копию") { importing = true }.buttonStyle(.bordered).disabled(busy || !wallet.unlocked)
@@ -75,8 +75,9 @@ struct SpyderLegacyWalletMigrationView: View {
         .onDisappear { job?.cancel(); job = nil; document = nil; busy = false }
     }
     private func exportLegacy() {
-        guard let account = wallet.accounts.first(where: { $0.id == source }), account.id != wallet.activeWalletID else { return }
-        let rootID = wallet.activeWalletID, expected = identity.identityID
+        guard let binding = SpyderPersonalBinding.saved, binding.identityID == identity.identityID,
+              let account = wallet.accounts.first(where: { $0.id == source }), account.id != binding.accountID else { return }
+        let rootID = binding.accountID, expected = identity.identityID
         busy = true; status = ""
         job = Task { @MainActor in
             defer { if !Task.isCancelled { busy = false } }
@@ -88,13 +89,14 @@ struct SpyderLegacyWalletMigrationView: View {
                         }
                     }
                 }.value
-                guard !Task.isCancelled, wallet.unlocked, wallet.activeWalletID == rootID, source == account.id else { return }
+                guard !Task.isCancelled, wallet.unlocked, SpyderPersonalBinding.saved == binding, source == account.id else { return }
                 document = SIDTransferDocument(data: data); exporting = true
             } catch { if !Task.isCancelled { status = error.localizedDescription } }
         }
     }
     private func restoreLegacy(_ url: URL) {
-        let rootID = wallet.activeWalletID, expected = identity.identityID, accounts = wallet.accounts
+        guard let binding = SpyderPersonalBinding.saved, binding.identityID == identity.identityID else { return }
+        let rootID = binding.accountID, expected = identity.identityID, accounts = wallet.accounts
         busy = true; status = ""
         job = Task { @MainActor in
             defer { if !Task.isCancelled { busy = false } }
@@ -109,7 +111,7 @@ struct SpyderLegacyWalletMigrationView: View {
                     }
                     return (value.phrase, value.label, false)
                 }.value
-                guard !Task.isCancelled, wallet.unlocked, wallet.activeWalletID == rootID, wallet.accounts == accounts else { return }
+                guard !Task.isCancelled, wallet.unlocked, SpyderPersonalBinding.saved == binding, wallet.accounts == accounts else { return }
                 if result.duplicate { status = "Этот кошелёк уже существует. Ничего не изменено."; return }
                 // Add-only storage; do not change active root account or any existing key.
                 try wallet.addMigratedLegacyPhrase(result.phrase, label: result.label)

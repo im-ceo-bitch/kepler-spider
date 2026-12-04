@@ -44,9 +44,12 @@ struct SpyderIDPayload: Codable {
 }
 
 enum SpyderIDFailure: LocalizedError {
-    case locked, missingKey, passcode, storage, incompatible, tooLarge, invalidRecord, random, configuration, conflict
+    case locked, missingKey, passcode, storage, incompatible, tooLarge, invalidRecord, random, configuration, conflict, identityMismatch, legacyIdentity, setupBusy
     var errorDescription: String? {
         switch self {
+        case .identityMismatch: return sidText("Spyder ID не совпадает с владельцем сейфа. Данные не изменены.", "Spyder ID does not match the vault owner. Data was not changed.")
+        case .legacyIdentity: return sidText("Этот старый кошелёк использует 12 слов. Для единого Spyder ID нужны 24 слова. Кошелёк и данные сохранены.", "This legacy wallet uses 12 words. A unified Spyder ID requires 24 words. Wallet and data are preserved.")
+        case .setupBusy: return sidText("Защищённая настройка уже выполняется. Повторите попытку.", "Secure setup is already in progress. Try again.")
         case .configuration: return sidText("Общий доступ к сейфу не настроен в подписи приложения. Проверьте App Groups и Keychain Sharing.", "Shared vault access is not configured in app signing. Check App Groups and Keychain Sharing.")
         case .conflict: return sidText("Запись уже изменена. Откройте её снова перед редактированием.", "This item has changed. Reopen it before editing.")
         case .locked: return sidText("Сейф заблокирован. Откройте его снова.", "The vault is locked. Unlock it again.")

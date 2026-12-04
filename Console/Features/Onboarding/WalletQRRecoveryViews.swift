@@ -18,8 +18,9 @@ struct WalletQRReceiveView: View {
             Text("Восстановление по QR").font(.largeTitle.bold())
             Text("На старом iPhone открой Безопасность → Перенос кошелька. Оба устройства должны находиться рядом. Сверь коды на двух экранах, не через сообщения.")
                 .foregroundStyle(WalletTheme.secondary)
+            Text("Перенос по QR пока не прошёл аудит безопасности. Не используйте его для кошельков с реальными средствами.").font(.footnote.weight(.semibold))
             Button { consent.toggle() } label: {
-                Label("Только тестовый кошелёк без реальных средств", systemImage: consent ? "checkmark.square.fill" : "square")
+                Label("Подтверждаю: кошелёк без реальных средств", systemImage: consent ? "checkmark.square.fill" : "square")
                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             }.buttonStyle(.plain).accessibilityValue(consent ? "Подтверждено" : "Не подтверждено")
             if let current = session {
@@ -88,10 +89,11 @@ struct WalletQRSendView: View {
                 Text("Перенос кошелька").font(.title.bold())
                 Text("На новом iPhone создай QR-запрос. Сверь проверочный код лично. Ответ содержит зашифрованную фразу восстановления, которую может открыть только новое устройство.")
                 Text("Перенос даёт новому устройству полный доступ к средствам. Не подтверждай чужой запрос.").font(.footnote.weight(.semibold))
+                Text("Перенос по QR пока не прошёл аудит безопасности. Не используйте его для кошельков с реальными средствами.").font(.footnote.weight(.semibold))
                 Button { consent.toggle() } label: {
-                Label("Только тестовый кошелёк без реальных средств", systemImage: consent ? "checkmark.square.fill" : "square")
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            }.buttonStyle(.plain).accessibilityValue(consent ? "Подтверждено" : "Не подтверждено")
+                    Label("Подтверждаю: кошелёк без реальных средств", systemImage: consent ? "checkmark.square.fill" : "square")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }.buttonStyle(.plain).accessibilityValue(consent ? "Подтверждено" : "Не подтверждено")
                 PersonalPairingImportView(prefix: WalletQRTransfer.requestPrefix) { value in requestCode = value }
                 TextField("Код запроса", text: $requestCode, axis: .vertical).textFieldStyle(.roundedBorder)
                     .autocorrectionDisabled().textInputAutocapitalization(.never)

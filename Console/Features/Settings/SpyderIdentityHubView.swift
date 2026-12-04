@@ -64,7 +64,7 @@ struct SpyderIdentityHubView: View {
                 NavigationLink { SpyderPersonasView().toolbar(.hidden, for: .tabBar) } label: {
                     VStack(alignment: .leading, spacing: 4) {
                         Label("Мои личности", systemImage: "person.2.crop.square.stack")
-                        Text(chat.hasIdentity ? (chat.myName.isEmpty ? "Spyder ID" : chat.myName) : "Профиль не создан")
+                        Text(chat.hasIdentity ? (chat.myName.isEmpty ? "Spyder ID" : chat.myName) : "Профиль чата не создан")
                             .font(.caption).foregroundStyle(WalletTheme.secondary)
                     }
                 }
@@ -165,7 +165,7 @@ struct SpyderIdentityHubView: View {
 
     private var noIdentityHint: some View {
         WalletCard {
-            Text(sidText("Создайте профиль во вкладке «Чаты», чтобы получать приглашения и выбрать публичное имя.", "Create a profile in Chats to receive invitations and choose a public name."))
+            Text(sidText("Профиль чата нужен только для приглашений и публичного имени. Ваш Spyder ID не зависит от него.", "A chat profile is only for invitations and a public name. Your Spyder ID is independent of it."))
                 .font(.subheadline).foregroundStyle(WalletTheme.secondary)
         }
     }
@@ -182,7 +182,7 @@ struct SpyderIdentityHubView: View {
 
     private var servicesGroup: some View {
         Group {
-            NavigationLink { SpyderPersonalEnrollmentView().toolbar(.hidden, for: .tabBar) } label: { Label("Continue with Spyder ID", systemImage: "fingerprint") }
+            NavigationLink { SpyderPersonalEnrollmentView().toolbar(.hidden, for: .tabBar) } label: { Label("Мой Spyder ID и устройства", systemImage: "fingerprint") }
             NavigationLink { SpyderStorageStatusView(onOpenVault: onOpenVault).toolbar(.hidden, for: .tabBar) } label: { Label("Spyder Storage", systemImage: "externaldrive") }
             NavigationLink { SpyderConnectedAccountsView().toolbar(.hidden, for: .tabBar) } label: { Label("Подключённые аккаунты", systemImage: "link") }
         }
