@@ -27,11 +27,17 @@ class HotfixTests(unittest.TestCase):
         self.assertIn('SpyderVaultSearchField(query: $query',s)
         self.assertNotIn('.searchable(',s)
         self.assertIn('struct SpyderVaultSearchField: View',source('Console/Design/SpyderNativeExperience.swift'))
-        self.assertIn('Task { await store.unlock() }',s)
+        self.assertIn('let accounts = wallet.accounts.map(\\.id)',s)
+        self.assertIn('unlockJob = Task { await store.unlock(accounts: accounts) }',s)
+        self.assertIn('unlockJob?.cancel()',s)
         self.assertIn('.privacySensitive().modifier(SIDPrivacyShield())',s)
         self.assertIn('if phase == .background { reset() }',s)
-        self.assertIn('.onDisappear { store.lock() }',s)
+        self.assertIn('.onDisappear { unlockJob?.cancel(); unlockJob = nil; store.lock() }',s)
         store=source('Console/Features/SpyderID/SpyderIDStore.swift')
-        for x in ('try await SpyderIDRepository.authenticate(context: auth)','try SpyderIDRepository.key(context: auth, allowCreate: true)','try SpyderIDRepository.initialize(context: auth, key: secret)','guard token == generation'):
+        for x in ('SpyderPersonalSetup.shared.prepare(accounts: accounts, context: auth)', 'withTaskCancellationHandler', 'onCancel: { auth.invalidate() }', 'guard token == generation, !Task.isCancelled else { return }'):
             self.assertIn(x,store)
+        setup=source('Console/Features/SpyderID/SpyderPersonalSetup.swift')
+        for x in ('try await SpyderIDRepository.authenticate(context: context)', 'try SpyderIDRepository.key(context: context, allowCreate: true)', 'try SpyderIDRepository.initialize(context: context, key: key)', 'try SpyderIDRepository.bindOwner(binding.identityID, key: key)'):
+            self.assertIn(x,setup)
+        self.assertLess(setup.index('try await SpyderIDRepository.authenticate(context: context)'),setup.index('try SpyderIDRepository.key(context: context, allowCreate: true)'))
 if __name__=='__main__': unittest.main()

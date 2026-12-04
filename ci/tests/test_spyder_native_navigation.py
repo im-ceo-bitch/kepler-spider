@@ -17,7 +17,13 @@ class NativeNavigationTests(unittest.TestCase):
         self.assertNotIn('.toolbarBackground(', root)
         self.assertNotIn('UIDesignRequiresCompatibility', plistlib.loads((ROOT/'Config/Console-Info.plist').read_bytes()))
         self.assertIn('if selectedTab == .vault { SpyderIDVisualPreview(tabRoot: true) }', root)
-        self.assertIn('.onDisappear { store.lock() }', read('Console/Features/SpyderID/SpyderIDVisualPreview.swift'))
+        vault = read('Console/Features/SpyderID/SpyderIDVisualPreview.swift')
+        # Leaving the tab must cancel pending authentication before clearing secrets.
+        self.assertIn('.onDisappear { unlockJob?.cancel(); unlockJob = nil; store.lock() }', vault)
+        store = read('Console/Features/SpyderID/SpyderIDStore.swift')
+        lock = store.split('func lock() {', 1)[1].split('func authorizeSensitiveAccess()', 1)[0]
+        for token in ('generation = UUID()', 'context?.invalidate()', 'key = nil', 'records = []', 'unlocked = false'):
+            self.assertIn(token, lock)
         self.assertIn('.pickerStyle(.segmented)', root)
         self.assertIn('.searchable(text: $search', read('Console/Features/Chats/ChatsHomeView.swift'))
         self.assertNotIn('.pickerStyle(.segmented)', read('Console/Features/Chats/ChatsHomeView.swift'))

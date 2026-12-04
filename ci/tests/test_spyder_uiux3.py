@@ -12,12 +12,17 @@ class UIUX3Tests(unittest.TestCase):
         self.assertIn('.scrollPosition(id: $previewID)',shared)
         self.assertNotIn('switchAccount',shared)
         self.assertIn('Button("Выбрать: " + account.name)',s)
-        for token in ('access.switchAccount(account.id)','chains.selectAccount(account.id)','assets.resetForAccountChange()','history.clear()','chains.verifiedWalletID == access.activeWalletID','SpyderWalletIdentityContent().id(access.activeWalletID)'):
+        for token in ('access.switchAccount(account.id)','chains.selectAccount(account.id)','assets.resetForAccountChange()','history.clear()','chains.verifiedWalletID == access.activeWalletID','SpyderWalletIdentityContent()'):
             self.assertIn(token,s)
+        self.assertNotIn('SpyderWalletIdentityContent().id(access.activeWalletID)', s)
     def test_identity_auth_and_lifecycle_preserved(self):
         s=read('Console/Features/SpyderID/SpyderUnifiedIdentityView.swift')
-        for token in ('SpyderSeedRecovery.withWallet(wallet.activeWalletID)','guard wallet.unlocked','if value == .background { reset() }','if !value { reset() }','.onDisappear { reset() }'):
+        for token in ('SpyderPersonalSetup.shared.prepare(accounts: wallet.accounts.map(\\.id), context: context)', 'prepared.binding.identityID', 'guard wallet.unlocked, phase == .active', 'context.invalidate()','guard wallet.unlocked','if value == .background { reset() }','if !value { reset() }','.onDisappear { reset() }'):
             self.assertIn(token,s)
+        self.assertNotIn('SpyderSeedRecovery.withWallet(wallet.activeWalletID)', s)
+        setup=read('Console/Features/SpyderID/SpyderPersonalSetup.swift')
+        for token in ('SpyderIDRepository.authenticate(context: context)', 'SpyderPersonalBinding.candidates(accounts: accounts, saved: saved', 'PersonalIdentity.identityID(phrase)', 'guard certificate.identityID == id', 'bindOwner(binding.identityID, key: key)', 'binding.persist()'):
+            self.assertIn(token,setup)
     def test_cards_are_fiat_concepts(self):
         s=read('Console/Features/Fiat/SpyderPayHomeView.swift')
         for x in ('SpyderPayVisa','SpyderPayMastercard','SpyderPayHumo','Не выпущена','Концепты · выпуск недоступен','if !model.configured {unconfigured}'):
