@@ -16,7 +16,15 @@ class Pass02(unittest.TestCase):
         self.assertIn('guard current == expected',store); self.assertIn('passAutoJob?.cancel()',store)
     def test_signed_capabilities_and_types(self):
         ent=plistlib.loads((ROOT/'Config/Console.entitlements').read_bytes()); info=plistlib.loads((ROOT/'Config/Console-Info.plist').read_bytes())
-        self.assertIn('iCloud.com.spyder.wallet',ent['com.apple.developer.icloud-container-identifiers'])
+        # CloudKit is intentionally disabled for this signing profile. Preserve other capabilities.
+        for name in ('Console.entitlements', 'Console-PassExtensions.entitlements'):
+            caps=plistlib.loads((ROOT/'Config'/name).read_bytes())
+            self.assertNotIn('com.apple.developer.icloud-container-identifiers',caps)
+            self.assertNotIn('com.apple.developer.icloud-services',caps)
+            self.assertIn('group.com.spyder.wallet.id',caps['com.apple.security.application-groups'])
+            self.assertIn('$(AppIdentifierPrefix)com.spyder.wallet.id',caps['keychain-access-groups'])
+            self.assertIn('$(AppIdentifierPrefix)com.spyder.wallet',caps['keychain-access-groups'])
+            self.assertEqual(caps['aps-environment'],'production')
         self.assertIn('group.com.spyder.wallet.id',ent['com.apple.security.application-groups'])
         self.assertEqual(set(x['UTTypeTagSpecification']['public.filename-extension'][0] for x in info['UTExportedTypeDeclarations'] if x['UTTypeIdentifier'].startswith('com.spyder.wallet.pass.')),{'kvault','krecords','kassets'})
     def test_archive_and_drive_guardrails(self):

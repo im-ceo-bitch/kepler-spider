@@ -1,6 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+#if SPYDER_PASS_ICLOUD
 struct PassCloudView: View {
     @EnvironmentObject private var store: SpyderIDStore
     @State private var recovery = ""
@@ -68,6 +69,20 @@ struct PassCloudView: View {
     }
     private func clear() { job?.cancel(); job = nil; recovery = ""; generated = false; confirmed = false; busy = false; known = false; lastSync = nil; autoSync = false; message = nil }
 }
+
+#else
+struct PassCloudView: View {
+    var body: some View {
+        SIDPage {
+            Image(systemName: "icloud.slash").font(.largeTitle).foregroundStyle(WalletTheme.secondary)
+            Text("iCloud Sync").font(.largeTitle.bold())
+            Text(sidText("Временно недоступно", "Temporarily unavailable")).font(.title2.bold())
+            Text(sidText("Облачная синхронизация отключена в этой версии. Локальное хранилище, экспорт и резервное копирование на USB доступны. Существующие облачные копии не удаляются.", "Cloud sync is disabled in this version. Local storage, export and USB backups remain available. Existing cloud copies are not deleted.")).font(.subheadline).foregroundStyle(WalletTheme.secondary)
+        }.navigationTitle("iCloud Sync").navigationBarTitleDisplayMode(.inline)
+        .privacySensitive().modifier(SIDPrivacyShield())
+    }
+}
+#endif
 
 struct PassDriveView: View {
     @EnvironmentObject private var store: SpyderIDStore
@@ -167,7 +182,9 @@ struct PassMigrationView: View {
             Image(systemName: "iphone.and.arrow.forward").font(.largeTitle).foregroundStyle(WalletTheme.accentText)
             Text(sidText("Новый iPhone", "New iPhone")).font(.largeTitle.bold())
             Text(sidText("Не стирай старое устройство, пока не откроешь копию на другом доверенном устройстве.", "Do not erase the old device until you open the backup on another trusted device.")).font(.subheadline)
+            #if SPYDER_PASS_ICLOUD
             NavigationLink { PassCloudView().environmentObject(store) } label: { Label(sidText("Проверить iCloud Sync", "Check iCloud Sync"), systemImage: "icloud") }.buttonStyle(SpyderActionButtonStyle(.secondary))
+            #endif
             NavigationLink { PassTransferView().environmentObject(store) } label: { Label(sidText("Создать полную копию и открыть её", "Create and reopen full backup"), systemImage: "lock.doc") }.buttonStyle(SpyderActionButtonStyle(.primary))
             NavigationLink { PassDriveView().environmentObject(store) } label: { Label(sidText("Сохранить независимую копию", "Save independent backup"), systemImage: "externaldrive") }.buttonStyle(SpyderActionButtonStyle(.secondary))
             Text(sidText("Сохрани ключи отдельно. На новом устройстве восстанови существующий Spyder ID и проверь несколько записей и документов. Сейф не является резервной копией кошелька: его финансовый ключ нужно сохранить отдельно по правилам кошелька.", "Keep keys separately. On your new device restore your existing Spyder ID and check several records and documents. The vault is not a wallet backup: retain the wallet recovery key separately according to wallet recovery rules.")).font(.footnote).foregroundStyle(WalletTheme.secondary)

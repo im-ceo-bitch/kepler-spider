@@ -195,6 +195,7 @@ final class SpyderIDStore: ObservableObject {
     }
 
     func setPassAutoSync(_ enabled: Bool) throws {
+        guard PassCloudAvailability.enabled else { throw SpyderIDFailure.configuration }
         guard !PassCloud.inFlight else { throw SpyderIDFailure.setupBusy }
         guard var state = try readPassCloudState(), state.lastSync != nil else { throw SpyderIDFailure.configuration }
         state.autoSync = enabled
@@ -203,6 +204,7 @@ final class SpyderIDStore: ObservableObject {
         else { passAutoJob?.cancel(); passAutoJob = nil; passAutoStatus = nil }
     }
     private func schedulePassSync() {
+        guard PassCloudAvailability.enabled else { return }
         guard unlocked, let state = try? readPassCloudState(), state.autoSync == true else { return }
         passAutoJob?.cancel()
         passAutoStatus = sidText("Ожидает синхронизации", "Waiting to sync")

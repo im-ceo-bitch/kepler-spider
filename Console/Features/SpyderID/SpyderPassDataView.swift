@@ -29,7 +29,7 @@ struct SpyderPassDataView: View {
                     .background(WalletTheme.ink, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
                 Text(sidText("Хранилища", "Storage")).font(.title2.bold())
                 status("iphone", sidText("На устройстве", "On device"), sidText("Локальное шифрование", "Local encryption"))
-                NavigationLink(value: SIDVaultRoute.cloud) { HStack { status("icloud", "iCloud Sync", store.passAutoStatus ?? sidText("Настройки и состояние", "Settings and status")); Image(systemName: "chevron.right") } }.buttonStyle(.plain)
+                NavigationLink(value: SIDVaultRoute.cloud) { HStack { status("icloud", "iCloud Sync", PassCloudAvailability.enabled ? (store.passAutoStatus ?? sidText("Настройки и состояние", "Settings and status")) : sidText("Временно отключено", "Temporarily disabled")); Image(systemName: "chevron.right") } }.buttonStyle(.plain)
                 NavigationLink(value: SIDVaultRoute.drive) { HStack { status("externaldrive", "Vault Drive", sidText("История и инкрементальные копии", "History and incremental backups")); Image(systemName: "chevron.right") } }.buttonStyle(.plain)
                 Text(sidText("Управление", "Manage")).font(.title2.bold())
                 NavigationLink(value: SIDVaultRoute.backup) {

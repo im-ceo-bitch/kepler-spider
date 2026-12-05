@@ -1,6 +1,17 @@
 import Foundation
+#if SPYDER_PASS_ICLOUD
 import CloudKit
 import CryptoKit
+#endif
+
+/// Off by default: only enable with a matching signed CloudKit capability.
+enum PassCloudAvailability {
+    #if SPYDER_PASS_ICLOUD
+    static let enabled = true
+    #else
+    static let enabled = false
+    #endif
+}
 
 struct PassCloudState: Codable {
     let owner: String
@@ -10,12 +21,15 @@ struct PassCloudState: Codable {
     var lastSync: Date?
     var autoSync: Bool? = nil
 }
+#if SPYDER_PASS_ICLOUD
 private struct PassCloudPayload: Codable { let owner: String; let archive: PassArchive }
+#endif
 
 @MainActor enum PassCloud {
     static let containerID = "iCloud.com.spyder.wallet"
     private(set) static var inFlight = false
     static func sync(store: SpyderIDStore, recovery: String, authenticate: Bool = true) async throws -> PassSyncDecision {
+        #if SPYDER_PASS_ICLOUD
         guard !inFlight else { throw SpyderIDFailure.setupBusy }; inFlight = true
         defer { inFlight = false }
         if authenticate { try await store.authorizeSensitiveAccess() }
@@ -78,5 +92,9 @@ private struct PassCloudPayload: Codable { let owner: String; let archive: PassA
         try store.savePassCloudState(state, session: session)
         guard try PassPortable.digest(store.latestPassRecords(), key: key) == state.baseline else { throw SpyderIDFailure.conflict }
         return decision
+        #else
+        // No authentication, settings writes, network requests or false success.
+        throw SpyderIDFailure.configuration
+        #endif
     }
 }
