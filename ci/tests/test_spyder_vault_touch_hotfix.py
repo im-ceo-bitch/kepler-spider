@@ -8,9 +8,12 @@ ROOT = Path(__file__).resolve().parents[2]
 def src(path): return (ROOT / path).read_text(encoding='utf-8')
 
 class VaultTouchHotfix(unittest.TestCase):
-    def test_vault_unlock_does_not_rebuild_navigation_or_block_ui(self):
+    def test_vault_unlock_has_stable_container_and_no_synchronous_reload(self):
         view = src('Console/Features/SpyderID/SpyderIDVisualPreview.swift')
         self.assertNotIn('.searchable(', view)
+        self.assertIn('ZStack {\n            if store.unlocked {', view)
+        self.assertNotIn('store.reload()', view)
+        self.assertLess(view.index('if store.unlocked {'), view.index('NavigationStack(path: $path)'))
         self.assertEqual(view.count('SpyderVaultSearchField(query: $query'), 2)
         self.assertIn('if phase == .background { reset() }', view)
         self.assertIn('unlockJob?.cancel(); unlockJob = nil; store.lock()', view)
@@ -18,7 +21,7 @@ class VaultTouchHotfix(unittest.TestCase):
         unlock = store.split('func unlock(accounts: [String]) async {', 1)[1].split('func lock()', 1)[0]
         setup = src('Console/Features/SpyderID/SpyderPersonalSetup.swift')
         self.assertIn('actor SpyderPersonalSetup', setup)
-        self.assertLess(unlock.index('context = auth'), unlock.index('SpyderPersonalSetup.shared.prepare'))
+        self.assertLess(unlock.index('context = auth'), unlock.index('SpyderPersonalSetup.shared.openForPass'))
         self.assertLess(setup.index('authenticate(context: context)'), setup.index('SpyderIDRepository.key(context: context'))
         self.assertIn('guard token == generation, !Task.isCancelled', unlock)
         self.assertIn('onCancel: { auth.invalidate() }', unlock)

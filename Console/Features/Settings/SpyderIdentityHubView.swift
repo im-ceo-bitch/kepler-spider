@@ -12,14 +12,15 @@ struct SpyderIdentityHubView: View {
     @State private var showingQR = false
     private let onOpenVault: (() -> Void)?
     private let onOpenCards: (() -> Void)?
-    init(onOpenVault: (() -> Void)? = nil, onOpenCards: (() -> Void)? = nil) {
-        self.onOpenVault = onOpenVault; self.onOpenCards = onOpenCards
+    private let onRootAvailability: ((Bool) -> Void)?
+    init(onOpenVault: (() -> Void)? = nil, onOpenCards: (() -> Void)? = nil, onRootAvailability: ((Bool) -> Void)? = nil) {
+        self.onOpenVault = onOpenVault; self.onOpenCards = onOpenCards; self.onRootAvailability = onRootAvailability
     }
     @AppStorage(SpyderMotionKeys.enabled) private var motionEnabled = true
 
 
     var body: some View {
-        WalletSettingsView(identitySections: AnyView(identitySections), onOpenCards: onOpenCards)
+        WalletSettingsView(identitySections: AnyView(identitySections), onOpenCards: onOpenCards, onRootAvailability: onRootAvailability)
         .navigationDestination(isPresented: $showingAvatarEditor) { SpyderPersonaStyleView().toolbar(.hidden, for: .tabBar) }
         .navigationDestination(isPresented: $showingQR) { SpyderIdentityQRView().toolbar(.hidden, for: .tabBar) }
         .fullScreenCover(isPresented: $showingViewer) { SpyderIdentityViewer() }

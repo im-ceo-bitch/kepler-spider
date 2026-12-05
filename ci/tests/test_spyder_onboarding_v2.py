@@ -50,7 +50,7 @@ class OnboardingV2Tests(unittest.TestCase):
         demo = (ROOT / 'Console/Features/Onboarding/SpyderReviewDemoView.swift').read_text()
         order = [root.index('.tag(WalletTab.'+tab+')') for tab in ('wallet', 'chats', 'vault', 'identity')]
         self.assertEqual(order, sorted(order))
-        self.assertIn('SpyderIDVisualPreview(tabRoot: true)', root)
+        self.assertIn('SpyderIDVisualPreview(tabRoot: true, quickRequest: passRequest, onRootAvailability:', root)
         self.assertIn('demoPage { chat }', demo)
         self.assertIn('demoPage { vault }', demo)
         self.assertIn('demoPage { identity }', demo)

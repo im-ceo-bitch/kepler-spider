@@ -90,7 +90,7 @@ private struct SIDCredentialPicker: View {
             List {
                 if !unlocked {
                     Section {
-                        Label("Spyder ID", systemImage: "faceid").font(.title2)
+                        Label("spyder pass", systemImage: "faceid").font(.title2)
                         Button(sidText("Открыть сейф", "Unlock vault")) { Task { await unlock() } }.disabled(busy)
                         if busy { ProgressView() }
                     } footer: { Text(sidText("Сначала создайте сейф в Spyder Wallet.", "Create a vault in Spyder Wallet first.")) }
@@ -111,7 +111,7 @@ private struct SIDCredentialPicker: View {
                 }
                 if let error { Text(error).foregroundStyle(.red) }
             }
-            .navigationTitle("Spyder ID")
+            .navigationTitle("spyder pass")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(sidText("Отмена", "Cancel")) { generation = UUID(); records = []; cancel() } } }
         }.tint(.primary).privacySensitive()
         .overlay { if phase != .active { Color(uiColor: .systemBackground).ignoresSafeArea().overlay(Image(systemName: "lock.fill")) } }
@@ -133,10 +133,10 @@ private struct SIDCredentialPicker: View {
             records = all.filter { record in
                 record.kind == .passwords && record.passkey == nil && record.isDraft != true &&
                 (selected == nil || record.id.uuidString == selected) &&
-                (domains.isEmpty || domains.contains { SpyderIDRepository.matches(record, host: $0) })
+                (configuration || (!domains.isEmpty && domains.contains { SpyderIDRepository.matches(record, host: $0) }))
             }
             unlocked = true
-            if selected != nil, let only = records.first { finish(only) }
+            if !configuration, selected != nil, records.count == 1, let only = records.first { finish(only) }
         } catch { self.error = error.localizedDescription }
     }
 }

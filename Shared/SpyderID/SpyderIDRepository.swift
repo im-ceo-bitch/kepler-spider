@@ -151,7 +151,9 @@ enum SpyderIDRepository {
     static func validate(_ record: SpyderIDRecord) throws {
         guard !record.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               record.title.count <= 500, record.website.count <= 4096, record.username.count <= 4096,
-              record.password.count <= 16384, record.note.count <= 200000 else { throw SpyderIDFailure.invalidRecord }
+              record.password.count <= 16384, record.note.count <= 200000, (record.searchDescription?.count ?? 0) <= 2000,
+              (record.recognizedText?.count ?? 0) <= 20000,
+              record.recognizedText == nil || record.kind == .documents else { throw SpyderIDFailure.invalidRecord }
         if let passkey = record.passkey {
             guard record.kind == .passwords, record.website == passkey.relyingParty, record.password.isEmpty, record.isDraft != true else { throw SpyderIDFailure.invalidRecord }
             try SpyderIDWebAuthn.validate(passkey)

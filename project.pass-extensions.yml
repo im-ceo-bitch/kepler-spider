@@ -1,0 +1,146 @@
+name: Console
+options:
+  createIntermediateGroups: true
+  developmentLanguage: ru
+
+settings:
+  base:
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: 1
+
+packages:
+  NavigationOverlayKit:
+    path: Packages/NavigationOverlayKit
+  NativeSplashKit:
+    path: Packages/NativeSplashKit
+  NativeComposerKit:
+    path: Packages/NativeComposerKit
+  SpyderCore:
+    path: Packages/SpyderCore
+  BIP39MnemonicKit:
+    url: https://github.com/devdasx/bip39-mnemonic-kit.git
+    exactVersion: 2.0.1
+  WalletCore:
+    path: Packages/WalletCore
+  SpyderNativeCollection:
+    path: Packages/SpyderNativeCollection
+  SpyderPayKit:
+    path: Packages/SpyderPayKit
+
+targets:
+  Console:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Console
+        excludes:
+          - Features/Chats/SpyderOriginals.swift
+          - Features/Chats/SpyderChatTerminalView.swift
+          - Features/Chats/SpyderGlobalTerminalView.swift
+          - Features/Chats/SpyderTerminalChatContainer.swift
+      - path: Shared/SpyderID
+    dependencies:
+      - target: SpyderShare
+        embed: true
+      - target: SpyderAutoFill
+        embed: true
+      - package: NativeComposerKit
+        product: NativeComposerKit
+      - package: NavigationOverlayKit
+        product: NavigationOverlayKit
+      - package: NativeSplashKit
+        product: NativeSplashKit
+      - package: SpyderCore
+        product: SpyderCore
+      - package: BIP39MnemonicKit
+      - package: WalletCore
+        product: WalletCore
+      - package: WalletCore
+        product: WalletCoreSwiftProtobuf
+      - package: SpyderNativeCollection
+        product: SpyderNativeCollection
+      - package: SpyderPayKit
+        product: SpyderPayKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.spyder.wallet
+        PRODUCT_NAME: Console
+        SWIFT_VERSION: 5.10
+
+        # One SwiftUI product for iPhone + iPad + Mac Catalyst.
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: NO
+        DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        MACOSX_DEPLOYMENT_TARGET: "14.0"
+
+        # Explicit plist preserves the existing Apple application record and allows rebranding.
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Config/Console-Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: Config/Console-PassExtensions.entitlements
+    scheme:
+      testTargets:
+        - ConsoleTests
+
+  ConsoleTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Tests
+    dependencies:
+      - target: Console
+      - package: SpyderNativeCollection
+        product: SpyderNativeCollection
+      - package: WalletCore
+        product: WalletCore
+      - package: SpyderPayKit
+        product: SpyderPayKit
+    settings:
+      base:
+        SWIFT_VERSION: 5.10
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.spyder.wallet.tests
+
+  SpyderShare:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Extensions/SpyderShare
+      - path: Shared/SpyderID
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.spyder.wallet.id.share
+        SWIFT_VERSION: 5.10
+        APPLICATION_EXTENSION_API_ONLY: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: NO
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Config/SpyderShare-Info.plist
+        CODE_SIGN_ENTITLEMENTS: Config/SpyderShare.entitlements
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
+
+  SpyderAutoFill:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Extensions/SpyderAutoFill
+      - path: Shared/SpyderID
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.spyder.wallet.id.autofill
+        SWIFT_VERSION: 5.10
+        APPLICATION_EXTENSION_API_ONLY: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: NO
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Config/SpyderAutoFill-Info.plist
+        CODE_SIGN_ENTITLEMENTS: Config/SpyderAutoFill.entitlements
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES

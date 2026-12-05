@@ -19,7 +19,7 @@ class ArchitectureCorrectionTests(unittest.TestCase):
         self.assertIn('WalletSecurityCenterView(showsRecoveryLink: false)',settings)
         self.assertIn('WalletAddressBookView()',settings)
         self.assertIn('.navigationBarTitleDisplayMode(.inline)',settings)
-        self.assertIn('"Настройки кошелька" : "Spyder ID"', settings)
+        self.assertIn('"Настройки кошелька" : "Spider ID"', settings)
         self.assertNotIn('SpyderRootTitle("Spyder ID")', settings)
     def test_wallet_structure_and_no_fabricated_balance(self):
         home=read('Console/Features/Wallet/WalletHomeView.swift')

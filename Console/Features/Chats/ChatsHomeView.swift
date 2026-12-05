@@ -8,6 +8,7 @@ struct SpyderDevnetChatsHomeView: View {
     let onAdd: () -> Void
     let onTouch: () -> Void
     let isActive: Bool
+    var onRootAvailability: ((Bool) -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var archiveRevealed = false
     @State private var archived = false
@@ -52,12 +53,13 @@ struct SpyderDevnetChatsHomeView: View {
 
     var body: some View {
         inbox
-        .navigationTitle(archived ? "Архив" : "Чаты")
+        .navigationTitle(archived ? "Архив" : "")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Поиск")
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 if archived { Button("Все чаты") { archived = false; archiveRevealed = false; search = "" } }
+                else { SpyderRootHeader(title: "Chats") }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 if chat.hasIdentity && !archived {
@@ -77,7 +79,9 @@ struct SpyderDevnetChatsHomeView: View {
                 if chat.hasIdentity && !archived { Button(action: onAdd) { Image(systemName: "square.and.pencil") }.accessibilityLabel("Новый чат") }
             }
         }
-        .onAppear(perform: reloadFolders)
+        .onAppear { reloadFolders(); onRootAvailability?(!archived) }
+        .onChange(of: archived) { _, archived in onRootAvailability?(!archived) }
+        .onDisappear { onRootAvailability?(false) }
         .onChange(of: chat.activePersonaID) { _, _ in reloadFolders() }
         .onChange(of: chat.serverAddress) { _, _ in reloadFolders() }
         .onChange(of: scenePhase) { _, phase in

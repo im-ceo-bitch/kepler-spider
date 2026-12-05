@@ -20,8 +20,9 @@ struct WalletSettingsView: View {
     private let onOpenCards: (() -> Void)?
     private let centerSecurityOnly: Bool
 
-    init(identitySections: AnyView? = nil, onOpenCards: (() -> Void)? = nil, centerSecurityOnly: Bool = false) {
-        self.identitySections = identitySections; self.onOpenCards = onOpenCards; self.centerSecurityOnly = centerSecurityOnly
+    private let onRootAvailability: ((Bool) -> Void)?
+    init(identitySections: AnyView? = nil, onOpenCards: (() -> Void)? = nil, centerSecurityOnly: Bool = false, onRootAvailability: ((Bool) -> Void)? = nil) {
+        self.identitySections = identitySections; self.onOpenCards = onOpenCards; self.centerSecurityOnly = centerSecurityOnly; self.onRootAvailability = onRootAvailability
     }
 
     var body: some View {
@@ -123,8 +124,11 @@ struct WalletSettingsView: View {
         .headerProminence(.increased)
         .scrollContentBackground(.hidden)
         .background(WalletTheme.canvas.ignoresSafeArea())
-        .navigationTitle(centerSecurityOnly ? "Восстановление" : identitySections == nil ? "Настройки кошелька" : "Spyder ID")
+        .navigationTitle(onRootAvailability != nil ? "" : (centerSecurityOnly ? "Восстановление" : identitySections == nil ? "Настройки кошелька" : "Spider ID"))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar { if onRootAvailability != nil { ToolbarItem(placement: .topBarLeading) { SpyderRootHeader(title: "Spider ID") } } }
+        .onAppear { onRootAvailability?(true) }
+        .onDisappear { onRootAvailability?(false) }
         .onChange(of: scenePhase) { _, phase in if phase == .background { clearRecovery() } }
         .onChange(of: access.activeWalletID) { _, _ in clearRecovery(); backupCloudSuccess = false }
         .onChange(of: access.unlocked) { _, open in if !open { clearRecovery() } }

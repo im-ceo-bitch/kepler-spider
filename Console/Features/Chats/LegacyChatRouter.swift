@@ -7,8 +7,9 @@ struct ChatsHomeView: View {
     let onAdd: () -> Void
     var onTouch: () -> Void = {}
     var isActive: Bool = true
+    var onRootAvailability: ((Bool) -> Void)? = nil
 
     var body: some View {
-        SpyderDevnetChatsHomeView(onOpen: onOpen, onAdd: onAdd, onTouch: onTouch, isActive: isActive)
+        SpyderDevnetChatsHomeView(onOpen: onOpen, onAdd: onAdd, onTouch: onTouch, isActive: isActive, onRootAvailability: onRootAvailability)
     }
 }

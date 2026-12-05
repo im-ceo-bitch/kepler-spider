@@ -24,7 +24,7 @@ struct SpyderReviewDemoView: View {
             demoPage { chat }
                 .tabItem { Label(t("Чаты", "Chats"), systemImage: "message") }.tag(1)
             demoPage { vault }
-                .tabItem { Label("Vault", systemImage: "lock.shield") }.tag(2)
+                .tabItem { Label("Pass", systemImage: "lock.shield") }.tag(2)
             demoPage { identity }
                 .tabItem { Label("Spyder ID", systemImage: "person.crop.circle") }.tag(3)
         }
@@ -106,7 +106,7 @@ struct SpyderReviewDemoView: View {
     }
     private var vault: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Private Vault").font(.largeTitle.bold())
+            Text("spyder pass").font(.largeTitle.bold())
             Text(t("Используйте только вымышленные данные. Записи существуют в памяти до выхода; это не защищённый сейф.", "Use fictional data only. Entries exist in memory until exit; this is not the secure vault.")).font(.footnote).foregroundStyle(WalletTheme.secondary)
             WalletCard { Label(t("Пароли", "Passwords") + " · \(model.entries.count)", systemImage: "key") }
             HStack { Image(systemName: "magnifyingglass"); TextField(t("Найти пароль от Google…", "Find password for Google…"), text: $query).autocorrectionDisabled() }.padding(14).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 16))
@@ -126,7 +126,7 @@ struct SpyderReviewDemoView: View {
     private var chat: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Spyder Chat").font(.largeTitle.bold())
-            Button { tab = 2 } label: { Label("Spyder Vault", systemImage: "lock.fill") }.buttonStyle(SpyderActionButtonStyle(.secondary))
+            Button { tab = 2 } label: { Label("spyder pass", systemImage: "lock.fill") }.buttonStyle(SpyderActionButtonStyle(.secondary))
             Text(t("Локальный тестовый диалог", "Local sample conversation")).font(.headline)
             ForEach(model.messages) { message in
                 HStack { if message.outgoing { Spacer(minLength: 32) }; Text(message.text).padding(12).foregroundStyle(message.outgoing ? WalletTheme.onInk : WalletTheme.ink).background(message.outgoing ? WalletTheme.ink : WalletTheme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous)); if !message.outgoing { Spacer(minLength: 32) } }

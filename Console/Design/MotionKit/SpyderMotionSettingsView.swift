@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import NativeSplashKit
 
 /// Personalization lives independently of wallet/chain operations and is safe to present as a sheet.
 struct SpyderMotionSettingsView: View {
@@ -7,9 +8,9 @@ struct SpyderMotionSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage(SpyderMotionKeys.accent) private var accentValue = SpyderSignalAccent.red.rawValue
     @AppStorage(SpyderMotionKeys.avatar) private var avatarValue = SpyderAvatarMotion.pulse.rawValue
-    @AppStorage(SpyderMotionKeys.launch) private var launchValue = SpyderLaunchMotion.particles.rawValue
+    @AppStorage(SpyderMotionKeys.launch) private var launchValue = SpyderLaunchMotion.signature.rawValue
     @AppStorage(SpyderMotionKeys.enabled) private var motionEnabled = true
-    @AppStorage(SpyderMotionKeys.launchEveryTime) private var launchEveryTime = false
+    @AppStorage(SpyderMotionKeys.launchEveryTime) private var launchEveryTime = true
     @State private var showLaunchPreview = false
 
     private var currentAccent: SpyderSignalAccent {
@@ -19,7 +20,7 @@ struct SpyderMotionSettingsView: View {
         SpyderAvatarMotion(rawValue: avatarValue) ?? .pulse
     }
     private var currentLaunch: SpyderLaunchMotion {
-        SpyderLaunchMotion(rawValue: launchValue) ?? .particles
+        SpyderLaunchMotion(rawValue: launchValue) ?? .signature
     }
 
     var body: some View {
@@ -126,7 +127,7 @@ struct SpyderMotionSettingsView: View {
                                 } label: {
                                     HStack(spacing: 12) {
                                         Image(systemName: option == .particles ? "circle.hexagongrid.fill"
-                                              : option == .eye ? "eye" : "forward.end")
+                                              : option == .eye ? "eye" : option == .signature ? "sparkles" : "forward.end")
                                             .frame(width: 24)
                                             .foregroundStyle(currentAccent.color)
                                         Text(LocalizedStringKey(option.title))
@@ -160,7 +161,7 @@ struct SpyderMotionSettingsView: View {
                         Toggle("Анимации Motion Kit", isOn: $motionEnabled)
                         Toggle("Заставка при каждом запуске", isOn: $launchEveryTime)
                             .disabled(!motionEnabled || currentLaunch == .simple)
-                        Text("Если анимации отключены или в iPhone включено «Уменьшение движения», показываем статичный логотип. По умолчанию заставка проигрывается только один раз, при первом открытии.")
+                        Text("Signature использует нативный переход логотипа. При уменьшении движения переход выполняется без анимации. Настройка повторения применяется при следующем холодном запуске.")
                             .font(.footnote)
                             .foregroundStyle(WalletTheme.secondary)
                     }
@@ -207,6 +208,11 @@ private struct SpyderLaunchPreview: View {
             VStack(spacing: 18) {
                 Group {
                     switch motion {
+                    case .signature:
+                        SignatureHeaderDockHost(ready: true, aspectRatio: 1, background: .black, accessibilityLabel: "Spyder") {
+                            SpyderSpiderLogo()
+                        } content: { SpyderSpiderLogo().frame(width: 166, height: 166) }
+                        .frame(height: 280)
                     case .particles:
                         SpyderParticleLogoView(accent: accent, loops: true)
                             .frame(width: 250, height: 250)

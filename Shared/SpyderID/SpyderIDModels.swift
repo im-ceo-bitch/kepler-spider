@@ -36,6 +36,11 @@ struct SpyderIDRecord: Codable, Identifiable, Equatable {
     var isDraft: Bool? = nil
     var categoryLabel: String? = nil
     var passkey: SpyderIDPasskey? = nil
+    // Optional fields preserve decoding of existing v1/v2 records.
+    var privateNote: Bool? = nil
+    var searchDescription: String? = nil
+    var recognizedText: String? = nil
+    var sensitiveNote: Bool { kind == .passwords || (kind == .notes && privateNote != false) }
 }
 
 struct SpyderIDPayload: Codable {

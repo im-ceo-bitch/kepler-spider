@@ -9,6 +9,12 @@ settings:
     CURRENT_PROJECT_VERSION: 1
 
 packages:
+  NavigationOverlayKit:
+    path: Packages/NavigationOverlayKit
+  NativeSplashKit:
+    path: Packages/NativeSplashKit
+  NativeComposerKit:
+    path: Packages/NativeComposerKit
   SpyderCore:
     path: Packages/SpyderCore
   BIP39MnemonicKit:
@@ -35,6 +41,12 @@ targets:
           - Features/Chats/SpyderTerminalChatContainer.swift
       - path: Shared/SpyderID
     dependencies:
+      - package: NativeComposerKit
+        product: NativeComposerKit
+      - package: NavigationOverlayKit
+        product: NavigationOverlayKit
+      - package: NativeSplashKit
+        product: NativeSplashKit
       - package: SpyderCore
         product: SpyderCore
       - package: BIP39MnemonicKit

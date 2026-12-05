@@ -6,6 +6,7 @@ import platform
 import plistlib
 import subprocess
 import unittest
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -22,7 +23,7 @@ class NativeExperienceBlock01(unittest.TestCase):
                       "NavigationStack(path: $walletPath)",
                       "NavigationStack(path: $networkPath)",
                       "selectedTab == .chats && networkPath.isEmpty && presented == nil && !showingLinkInvite",
-                      "if selectedTab == .vault { SpyderIDVisualPreview(tabRoot: true) }",
+                      "SpyderIDVisualPreview(tabRoot: true, quickRequest: passRequest, onRootAvailability:",
                       "if tab != .wallet { requestedCards = false; fiat.lock() }",
                       "openChatAfterNotificationIfNeeded()", "openWalletNotificationIfNeeded()"):
             self.assertIn(token, root)
@@ -46,11 +47,14 @@ class NativeExperienceBlock01(unittest.TestCase):
         chat = read("Console/Features/Chats/ChatDetailView.swift")
         vault = read("Console/Features/SpyderID/SpyderVaultChatView.swift")
         wallet = read("Console/Features/Wallet/WalletHomeView.swift")
-        for view in (chat, vault):
+        for view in (chat,):
             self.assertIn("SpyderNativeComposer", view)
             self.assertIn(".spyderControlGlass(interactive: false)", view)
             self.assertNotIn(".glassEffect(", view)
             self.assertIn(".safeAreaInset(edge: .bottom", view)
+        self.assertIn("NativeComposerHost(focused: focused)", vault)
+        self.assertIn("NativeComposer(text: $draft", vault)
+        self.assertIn("c.privateInput = true", vault)
         self.assertIn("await chat.sendMessage(to: contact.id, text: text)", chat)
         self.assertIn(".disabled(!canSend)", chat)
         self.assertIn(".privacySensitive().modifier(SIDPrivacyShield())", vault)
@@ -60,10 +64,10 @@ class NativeExperienceBlock01(unittest.TestCase):
             self.assertIn(token, wallet)
 
     def test_preserved_native_navigation_and_search(self):
-        for path, token in (("Console/WalletRootView.swift", '.navigationTitle("Кошелёк")'),
+        for path, token in (("Console/WalletRootView.swift", 'SpyderRootHeader(title: "Wallet"'),
                             ("Console/Features/Chats/ChatsHomeView.swift", '.searchable(text: $search'),
-                            ("Console/Features/Settings/WalletSettingsView.swift", '"Настройки кошелька" : "Spyder ID"'),
-                            ("Console/Features/SpyderID/SpyderIDVisualPreview.swift", 'tabRoot ? "Vault" : "Private Vault"')):
+                            ("Console/Features/Settings/WalletSettingsView.swift", '"Настройки кошелька" : "Spider ID"'),
+                            ("Console/Features/SpyderID/SpyderIDVisualPreview.swift", 'SpyderRootHeader(title: "Spider Pass"')):
             self.assertIn(token, read(path))
         self.assertIn('deploymentTarget: "17.0"', read("project.yml"))
         self.assertIn('PRODUCT_BUNDLE_IDENTIFIER: com.spyder.wallet', read("project.yml"))
@@ -79,12 +83,13 @@ class NativeExperienceBlock01(unittest.TestCase):
     @unittest.skipUnless(platform.system() == "Darwin", "Apple iOS SDK unavailable on this host")
     def test_foundation_against_apple_sdk(self):
         sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True, timeout=30).strip()
-        result = subprocess.run(["xcrun", "--sdk", "iphoneos", "swiftc", "-swift-version", "5",
-                                 "-target", "arm64-apple-ios17.0", "-sdk", sdk, "-typecheck",
-                                 str(ROOT / "Console/Design/WalletTheme.swift"),
-                                 str(ROOT / "Console/Design/SpyderNativeExperience.swift")],
-                                capture_output=True, text=True, timeout=120)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        with tempfile.TemporaryDirectory() as modules:
+            command = ["xcrun", "--sdk", "iphoneos", "swiftc", "-swift-version", "5", "-target", "arm64-apple-ios17.0", "-sdk", sdk]
+            sources = sorted((ROOT / "Packages/NativeComposerKit/Sources/NativeComposerKit").glob("*.swift"))
+            build = subprocess.run(command + ["-emit-module", "-module-name", "NativeComposerKit", "-emit-module-path", str(Path(modules) / "NativeComposerKit.swiftmodule")] + [str(p) for p in sources], capture_output=True, text=True, timeout=120)
+            self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
+            result = subprocess.run(command + ["-I", modules, "-typecheck", str(ROOT / "Console/Design/WalletTheme.swift"), str(ROOT / "Console/Design/SpyderNativeExperience.swift")], capture_output=True, text=True, timeout=120)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

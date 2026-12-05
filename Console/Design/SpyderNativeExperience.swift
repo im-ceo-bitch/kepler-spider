@@ -1,4 +1,5 @@
 import SwiftUI
+import NativeComposerKit
 
 /// The native tab bar is owned by the existing TabView. Do not replace the tab
 /// hierarchy or add a UIAppearance override. Minimize only on the chat inbox:
@@ -146,7 +147,7 @@ struct SpyderVaultSearchField: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").foregroundStyle(WalletTheme.secondary)
-            TextField(prompt, text: $query).autocorrectionDisabled()
+            NativePrivateField(prompt, text: $query, maximumHeight: 96)
             if !query.isEmpty {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(WalletTheme.secondary).frame(minWidth: 44, minHeight: 44) }
                     .buttonStyle(.plain).accessibilityLabel(clearAccessibilityLabel)

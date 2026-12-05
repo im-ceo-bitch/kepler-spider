@@ -8,6 +8,8 @@ enum SpyderMotionKeys {
     static let enabled = "spyder.motion.enabled"
     static let launchEveryTime = "spyder.motion.launchEveryTime"
     static let introSeen = "spyder.motion.introSeen"
+    static let nativeSplashMigrated = "spyder.motion.nativeSplashMigrated"
+    static let nativeSplashSeen = "spyder.motion.nativeSplashSeen"
 }
 
 enum SpyderSignalAccent: String, CaseIterable, Identifiable, Codable {
@@ -58,11 +60,12 @@ enum SpyderSignalAccent: String, CaseIterable, Identifiable, Codable {
 }
 
 enum SpyderLaunchMotion: String, CaseIterable, Identifiable {
-    case particles, eye, simple
+    case signature, particles, eye, simple
 
     var id: String { rawValue }
     var title: String {
         switch self {
+        case .signature: return "Фирменный логотип · Signature"
         case .particles: return "Паук из частиц"
         case .eye: return "Spyder Eye"
         case .simple: return "Без заставки"
@@ -70,6 +73,7 @@ enum SpyderLaunchMotion: String, CaseIterable, Identifiable {
     }
     var duration: TimeInterval {
         switch self {
+        case .signature: return 1.18
         case .particles: return 1.9
         case .eye: return 4.2
         case .simple: return 0

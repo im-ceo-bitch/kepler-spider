@@ -28,7 +28,7 @@ struct SIDPasskeyProviderView: View {
         NavigationStack {
             List {
                 Section {
-                    Label("Spyder ID · Passkey", systemImage: "person.badge.key.fill").font(.headline)
+                    Label("spyder pass · Passkey", systemImage: "person.badge.key.fill").font(.headline)
                     Text(operation.relyingParty).font(.title3).textSelection(.enabled)
                     if case .registration(_, let username, _, _, _) = operation { Text(username) }
                 } footer: {

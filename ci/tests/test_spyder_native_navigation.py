@@ -16,7 +16,7 @@ class NativeNavigationTests(unittest.TestCase):
         self.assertNotIn('private func demoTab', demo)
         self.assertNotIn('.toolbarBackground(', root)
         self.assertNotIn('UIDesignRequiresCompatibility', plistlib.loads((ROOT/'Config/Console-Info.plist').read_bytes()))
-        self.assertIn('if selectedTab == .vault { SpyderIDVisualPreview(tabRoot: true) }', root)
+        self.assertIn('SpyderIDVisualPreview(tabRoot: true, quickRequest: passRequest, onRootAvailability:', root)
         vault = read('Console/Features/SpyderID/SpyderIDVisualPreview.swift')
         # Leaving the tab must cancel pending authentication before clearing secrets.
         self.assertIn('.onDisappear { unlockJob?.cancel(); unlockJob = nil; store.lock() }', vault)

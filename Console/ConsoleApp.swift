@@ -1,4 +1,5 @@
 import SwiftUI
+import NativeSplashKit
 
 @main
 struct ConsoleApp: App {
@@ -7,11 +8,32 @@ struct ConsoleApp: App {
     @AppStorage("spyder.wallet.language") private var language = "ru"
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(SpyderMotionKeys.accent) private var signalAccent = SpyderSignalAccent.red.rawValue
-    @AppStorage(SpyderMotionKeys.launch) private var launchAnimation = SpyderLaunchMotion.particles.rawValue
     @AppStorage(SpyderMotionKeys.enabled) private var motionEnabled = true
-    @AppStorage(SpyderMotionKeys.launchEveryTime) private var launchEveryTime = false
     @AppStorage(SpyderMotionKeys.introSeen) private var introSeen = false
     @State private var showingBrand = false
+    // Fixed for this process launch: do not remount the wallet or replay the splash
+    // when authentication, settings or scenePhase changes.
+    @State private var startupMotion: SpyderLaunchMotion?
+
+    init() {
+        let defaults = UserDefaults.standard
+        if !defaults.bool(forKey: SpyderMotionKeys.nativeSplashMigrated) {
+            // New requested default; retain an explicit no-animation or Eye choice.
+            let previous = defaults.string(forKey: SpyderMotionKeys.launch)
+            if previous == nil || previous == SpyderLaunchMotion.particles.rawValue {
+                defaults.set(SpyderLaunchMotion.signature.rawValue, forKey: SpyderMotionKeys.launch)
+            }
+            defaults.set(true, forKey: SpyderMotionKeys.nativeSplashMigrated)
+        }
+        let choice = SpyderLaunchMotion(rawValue: defaults.string(forKey: SpyderMotionKeys.launch) ?? "") ?? .signature
+        let enabled = defaults.object(forKey: SpyderMotionKeys.enabled) as? Bool ?? true
+        let everyTime = defaults.object(forKey: SpyderMotionKeys.launchEveryTime) as? Bool ?? true
+        let seenKey = choice == .signature ? SpyderMotionKeys.nativeSplashSeen : SpyderMotionKeys.introSeen
+        let play = enabled && choice != .simple && (everyTime || !defaults.bool(forKey: seenKey))
+        _startupMotion = State(initialValue: play ? choice : nil)
+        _showingBrand = State(initialValue: play && choice != .signature)
+        if play && choice == .signature { defaults.set(true, forKey: seenKey) }
+    }
     @StateObject private var walletAccess = WalletAccess()
     @StateObject private var walletChains = WalletChainStore()
     @StateObject private var publicAssets = WalletPublicAssetsStore()
@@ -30,37 +52,51 @@ struct ConsoleApp: App {
         (WalletAppearance(rawValue: appearance) ?? .system).colorScheme
     }
 
-    var body: some Scene {
-        WindowGroup {
+    private var safeRoute: some View {
+        Group {
+            if !walletAccess.hasWallet || walletAccess.finishingSetup { WalletOnboardingView() }
+            else if !walletAccess.unlocked { WalletUnlockView() }
+            else { WalletRootView() }
+        }
+        .environmentObject(walletAccess)
+        .environmentObject(walletChains)
+        .environmentObject(publicAssets)
+        .environmentObject(marketData)
+        .environmentObject(liveMarket)
+        .environmentObject(walletHistory)
+        .environmentObject(addressBook)
+        .environmentObject(transfers)
+        .environmentObject(spyderChat)
+        .environmentObject(walletPush)
+        .environmentObject(legacyChat)
+        .environmentObject(spiderDevnet)
+    }
+
+    @ViewBuilder private var launchRoot: some View {
+        if startupMotion == .signature {
+            // WalletAccess already selects a safe login/unlock/home route synchronously.
+            // Never wait for or change authentication as part of this animation.
+            SignatureHeaderDockHost(ready: true, aspectRatio: 1,
+                                    background: WalletTheme.canvas, accessibilityLabel: "Spyder") {
+                SpyderSpiderLogo()
+            } content: { safeRoute }
+        } else {
             ZStack {
-                Group {
-                    if !walletAccess.hasWallet || walletAccess.finishingSetup { WalletOnboardingView() }
-                    else if !walletAccess.unlocked { WalletUnlockView() }
-                    else { WalletRootView() }
-                }
-                .environmentObject(walletAccess)
-                .environmentObject(walletChains)
-                .environmentObject(publicAssets)
-                .environmentObject(marketData)
-                .environmentObject(liveMarket)
-                .environmentObject(walletHistory)
-                .environmentObject(addressBook)
-                .environmentObject(transfers)
-                .environmentObject(spyderChat)
-                .environmentObject(walletPush)
-                .environmentObject(legacyChat)
-                .environmentObject(spiderDevnet)
-                .opacity(showingBrand ? 0 : 1)
-                if showingBrand {
-                    SpyderBrandHandoff(
-                        motion: SpyderLaunchMotion(rawValue: launchAnimation) ?? .particles,
+                safeRoute.opacity(showingBrand ? 0 : 1)
+                    .allowsHitTesting(!showingBrand).accessibilityHidden(showingBrand)
+                if showingBrand, let startupMotion {
+                    SpyderBrandHandoff(motion: startupMotion,
                         accent: SpyderSignalAccent(rawValue: signalAccent) ?? .red,
-                        onSkip: { showingBrand = false }
-                    )
-                        .transition(.opacity)
-                        .zIndex(1)
+                        onSkip: { showingBrand = false })
+                    .transition(.opacity).zIndex(1)
                 }
             }
+        }
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            launchRoot
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }
                 await liveMarket.run()
@@ -166,9 +202,8 @@ struct ConsoleApp: App {
             }
             .task {
                 guard showingBrand else { return }
-                let animation = SpyderLaunchMotion(rawValue: launchAnimation) ?? .particles
-                let shouldPlay = motionEnabled && !reduceMotion && animation != .simple
-                    && (launchEveryTime || !introSeen)
+                let animation = startupMotion ?? .simple
+                let shouldPlay = motionEnabled && !reduceMotion && animation != .simple && animation != .signature
                 guard shouldPlay else { showingBrand = false; return }
                 introSeen = true
                 try? await Task.sleep(nanoseconds: UInt64(animation.duration * 1_000_000_000))

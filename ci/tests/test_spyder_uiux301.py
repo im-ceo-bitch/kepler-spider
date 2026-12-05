@@ -4,8 +4,8 @@ import unittest
 ROOT=Path(__file__).resolve().parents[2]
 def source(path): return (ROOT/path).read_text()
 class HotfixTests(unittest.TestCase):
-    def test_real_native_titles_not_toolbar_buttons(self):
-        for path, fragment in [('Console/WalletRootView.swift','.navigationTitle("Кошелёк")'),('Console/Features/Chats/ChatsHomeView.swift','archived ? "Архив" : "Чаты"'),('Console/Features/Settings/WalletSettingsView.swift','"Настройки кошелька" : "Spyder ID"'),('Console/Features/SpyderID/SpyderIDVisualPreview.swift','tabRoot ? "Vault" : "Private Vault"')]:
+    def test_root_titles_share_horizontal_header(self):
+        for path, fragment in [('Console/WalletRootView.swift','SpyderRootHeader(title: "Wallet"'),('Console/Features/Chats/ChatsHomeView.swift','SpyderRootHeader(title: "Chats"'),('Console/Features/Settings/WalletSettingsView.swift','SpyderRootHeader(title: "Spider ID"'),('Console/Features/SpyderID/SpyderIDVisualPreview.swift','SpyderRootHeader(title: "Spider Pass"')]:
             s=source(path); self.assertIn(fragment,s); self.assertNotIn('SpyderRootTitle(',s)
     def test_identity_compact_buttons(self):
         s=source('Console/Features/Settings/SpyderIdentityHubView.swift')
@@ -22,7 +22,7 @@ class HotfixTests(unittest.TestCase):
         self.assertNotIn('Form {',s)
     def test_vault_stable_root_and_search(self):
         s=source('Console/Features/SpyderID/SpyderIDVisualPreview.swift').split('private struct SIDVaultCatalog',1)[0]
-        self.assertIn('SIDPage {\n                if store.unlocked',s)
+        self.assertIn('ZStack {\n            if store.unlocked',s)
         self.assertNotIn('vault.searchable',s)
         self.assertIn('SpyderVaultSearchField(query: $query',s)
         self.assertNotIn('.searchable(',s)
@@ -34,7 +34,7 @@ class HotfixTests(unittest.TestCase):
         self.assertIn('if phase == .background { reset() }',s)
         self.assertIn('.onDisappear { unlockJob?.cancel(); unlockJob = nil; store.lock() }',s)
         store=source('Console/Features/SpyderID/SpyderIDStore.swift')
-        for x in ('SpyderPersonalSetup.shared.prepare(accounts: accounts, context: auth)', 'withTaskCancellationHandler', 'onCancel: { auth.invalidate() }', 'guard token == generation, !Task.isCancelled else { return }'):
+        for x in ('SpyderPersonalSetup.shared.openForPass(accounts: accounts, context: auth)', 'withTaskCancellationHandler', 'onCancel: { auth.invalidate() }', 'guard token == generation, !Task.isCancelled else { return }'):
             self.assertIn(x,store)
         setup=source('Console/Features/SpyderID/SpyderPersonalSetup.swift')
         for x in ('try await SpyderIDRepository.authenticate(context: context)', 'try SpyderIDRepository.key(context: context, allowCreate: true)', 'try SpyderIDRepository.initialize(context: context, key: key)', 'try SpyderIDRepository.bindOwner(binding.identityID, key: key)'):

@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import NavigationOverlayKit
 
 /// Independent feature roots: financial navigation never replaces a conversation.
 /// Only short, transactional workflows are presented modally.
@@ -25,13 +26,55 @@ struct WalletRootView: View {
     @State private var pendingChatOwner: String?
     @State private var pendingChatServer: String?
     @State private var selectedTab: WalletTab = .wallet
+    @State private var menuPresented = false
+    @State private var passRootAvailable = false
+    @State private var chatsRootAvailable = false
+    @State private var identityRootAvailable = false
+    private var menuAvailable: Bool {
+        guard scenePhase == .active, presented == nil, !showingLinkInvite else { return false }
+        switch selectedTab {
+        case .wallet: return walletPath.isEmpty && !fiat.busy && (moneyMode == .crypto || fiat.page == .home)
+        case .chats: return networkPath.isEmpty && chatsRootAvailable
+        case .vault: return passRootAvailable
+        case .identity: return identityRootAvailable
+        }
+    }
+    private var menuConfiguration: OverlayConfiguration {
+        var config = OverlayConfiguration.reference
+        config.edgeSwipeEnabled = menuAvailable
+        return config
+    }
+    private func openMenu() { if menuAvailable { menuPresented = true } }
+    private func selectMenuTab(_ tab: WalletTab) {
+        menuPresented = false
+        selectedTab = tab
+    }
+    private var sidebar: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                OverlaySidebarRow("Кошелёк", systemImage: "wallet.pass", style: .primary) { selectMenuTab(.wallet) }
+                OverlaySidebarRow("Чаты", systemImage: "message", style: .primary) { selectMenuTab(.chats) }
+                OverlaySidebarRow("Spider Pass", systemImage: "lock.shield", style: .primary) { selectMenuTab(.vault) }
+                OverlaySidebarRow("Spider ID", systemImage: "person.crop.circle", style: .primary) { selectMenuTab(.identity) }
+                OverlaySidebarHeading("Кошелёк")
+                OverlaySidebarRow("История", systemImage: "clock") {
+                    selectMenuTab(.wallet); walletPath = [.activity]
+                }
+                OverlaySidebarRow("Настройки", systemImage: "gear") {
+                    selectMenuTab(.wallet); walletPath = [.settings]
+                }
+            }.padding(.leading, 27).padding(.trailing, 10).padding(.top, 28).padding(.bottom, 24)
+        }.scrollIndicators(.hidden)
+    }
+    @ObservedObject private var passRouter = PassQuickRouter.shared
+    @State private var passRequest: PassQuickRouter.Request?
     @State private var walletPath: [SpyderWalletPage] = []
     @State private var networkPath: [SpyderNetworkPage] = []
     @State private var presented: WalletModal?
     @State private var sendChain: SpyderChain?
     @State private var selectedContact = WalletContact(id: "", name: "Не выбран", handle: "", letter: "", preview: "", time: "")
 
-    var body: some View {
+    private var tabs: some View {
         // System tab bar (Liquid Glass on iOS 26, standard native bar on iOS 17–18).
         // Do not override UITabBarAppearance or add a custom glass/material background.
         TabView(selection: $selectedTab) {
@@ -46,17 +89,19 @@ struct WalletRootView: View {
                 .tag(WalletTab.chats)
             // Unmount the sensitive vault when another tab is selected, even if TabView caches it.
             ZStack {
-                if selectedTab == .vault { SpyderIDVisualPreview(tabRoot: true) }
+                if selectedTab == .vault {
+                    SpyderIDVisualPreview(tabRoot: true, quickRequest: passRequest, onRootAvailability: { passRootAvailable = $0 })
+                }
                 else { Color.clear }
             }
-            .tabItem { Label("Vault", systemImage: "lock.shield") }
+            .tabItem { Label("Pass", systemImage: "lock.shield") }
             .tag(WalletTab.vault)
             ZStack {
                 if selectedTab == .identity {
                     NavigationStack {
                         SpyderIdentityHubView(onOpenVault: { selectedTab = .vault }, onOpenCards: {
                             selectedTab = .wallet; walletPath.removeAll(); moneyMode = .fiat; requestedCards = true
-                        })
+                        }, onRootAvailability: { identityRootAvailable = $0 })
 
                     }
                 } else { Color.clear }
@@ -67,6 +112,14 @@ struct WalletRootView: View {
         .modifier(SpyderNativeTabPolicy(allowsMinimization:
             selectedTab == .chats && networkPath.isEmpty && presented == nil && !showingLinkInvite))
         .tint(WalletTheme.ink)
+    }
+
+    var body: some View {
+        NavigationOverlay(isPresented: $menuPresented, configuration: menuConfiguration) {
+            tabs.environment(\.spyderOpenMenu, { openMenu() })
+        } menu: { sidebar } closedControls: { EmptyView() } openControls: { EmptyView() }
+        .onChange(of: menuAvailable) { _, available in if !available { menuPresented = false } }
+        .onChange(of: selectedTab) { _, _ in menuPresented = false }
         .sheet(item: Binding(get: { presented == .touch ? nil : presented }, set: { value in
             if presented != .touch { presented = value }
         })) { modal in
@@ -93,6 +146,9 @@ struct WalletRootView: View {
                 showingLinkInvite = false
             })
         }
+        .onChange(of: passRouter.request) { _, request in if request != nil { openPassShortcut() } }
+        .onChange(of: presented) { _, value in if value == nil { openPassShortcut() } }
+        .onChange(of: showingLinkInvite) { _, value in if !value { openPassShortcut() } }
         .onChange(of: chat.pendingInviteCode) { _, code in
             if code != nil {
                 selectedTab = .chats
@@ -105,6 +161,7 @@ struct WalletRootView: View {
         .task {
             openChatAfterNotificationIfNeeded()
             openWalletNotificationIfNeeded()
+            openPassShortcut()
             if chat.pendingInviteCode != nil {
                 selectedTab = .chats
                 showingLinkInvite = chat.hasIdentity
@@ -119,7 +176,7 @@ struct WalletRootView: View {
         .onChange(of: moneyMode) { _, mode in
             if mode == .crypto { requestedCards = false; fiat.lock() }
         }
-        .onChange(of: selectedTab) { _, _ in openRequestedCards() }
+        .onChange(of: selectedTab) { _, tab in if tab != .vault { passRequest = nil }; openRequestedCards() }
         .onChange(of: fiat.connected) { _, _ in openRequestedCards() }
         .onChange(of: fiat.busy) { _, _ in openRequestedCards() }
         .onChange(of: requestedCards) { _, _ in openRequestedCards() }
@@ -130,6 +187,12 @@ struct WalletRootView: View {
         }
         .onDisappear { fiat.lock() }
         .background(WalletTheme.canvas.ignoresSafeArea())
+    }
+
+    private func openPassShortcut() {
+        // Never dismiss an active transfer or other financial workflow to service a shortcut.
+        guard presented == nil, !showingLinkInvite, let request = passRouter.take() else { return }
+        menuPresented = false; passRequest = request; selectedTab = .vault
     }
 
     private func queueChatRoute(_ contact: WalletContact) {
@@ -183,9 +246,10 @@ struct WalletRootView: View {
                     }, isActive: selectedTab == .wallet && walletPath.isEmpty)
                 }
             }
-            .navigationTitle("Кошелёк")
+            .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) { SpyderRootHeader(title: "Wallet", dockTarget: selectedTab == .wallet && walletPath.isEmpty) }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { selectedTab = .identity } label: { Image(systemName: "person.crop.circle") }
                         .accessibilityLabel("Spyder ID")
@@ -208,7 +272,7 @@ struct WalletRootView: View {
                 showingLinkInvite = true
             }, onTouch: {
                 presented = .touch
-            }, isActive: selectedTab == .chats && networkPath.isEmpty && presented == nil && !showingLinkInvite)
+            }, isActive: selectedTab == .chats && networkPath.isEmpty && presented == nil && !showingLinkInvite, onRootAvailability: { chatsRootAvailable = $0 })
             .navigationDestination(for: SpyderNetworkPage.self) { destination in
                 networkDestination(destination)
                     .toolbar(.visible, for: .navigationBar)
