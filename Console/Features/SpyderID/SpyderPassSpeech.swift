@@ -62,7 +62,7 @@ import Combine
                 do { try await Task.sleep(for: .seconds(30)) } catch { return }
                 guard let self, self.generation == token else { return }; self.stop()
             }
-        } catch { cancel(); error = sidText("Не удалось запустить локальный микрофон.", "Could not start local microphone.") }
+        } catch { cancel(); self.error = sidText("Не удалось запустить локальный микрофон.", "Could not start local microphone.") }
     }
     // Keep only the preview text; explicit confirmation is required before use.
     func stop() {

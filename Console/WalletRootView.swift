@@ -114,21 +114,35 @@ struct WalletRootView: View {
         .tint(WalletTheme.ink)
     }
 
-    var body: some View {
+    private var modalBinding: Binding<WalletModal?> {
+        Binding(get: { presented == .touch ? nil : presented }, set: { value in
+            if presented != .touch { presented = value }
+        })
+    }
+
+    private var touchBinding: Binding<Bool> {
+        Binding(get: { presented == .touch }, set: { value in
+            if !value && presented == .touch { presented = nil }
+        })
+    }
+
+    // Keep opaque view boundaries: one monolithic modifier expression exceeds
+    // the Xcode Release type-checker budget. No type erasure or identity resets.
+    private var overlayRoot: some View {
         NavigationOverlay(isPresented: $menuPresented, configuration: menuConfiguration) {
             tabs.environment(\.spyderOpenMenu, { openMenu() })
         } menu: { sidebar } closedControls: { EmptyView() } openControls: { EmptyView() }
         .onChange(of: menuAvailable) { _, available in if !available { menuPresented = false } }
         .onChange(of: selectedTab) { _, _ in menuPresented = false }
-        .sheet(item: Binding(get: { presented == .touch ? nil : presented }, set: { value in
-            if presented != .touch { presented = value }
-        })) { modal in
+    }
+
+    private var modalRoot: some View {
+        overlayRoot
+        .sheet(item: modalBinding) { modal in
             modalView(modal)
                 .spyderNativeSheetChrome()
         }
-        .fullScreenCover(isPresented: Binding(get: { presented == .touch }, set: { value in
-            if !value && presented == .touch { presented = nil }
-        }), onDismiss: {
+        .fullScreenCover(isPresented: touchBinding, onDismiss: {
             if inviteAfterTouch { inviteAfterTouch = false; showingLinkInvite = true }
             else { openPendingChatRoute() }
         }) {
@@ -146,6 +160,10 @@ struct WalletRootView: View {
                 showingLinkInvite = false
             })
         }
+    }
+
+    private var shortcutRoot: some View {
+        modalRoot
         .onChange(of: passRouter.request) { _, request in if request != nil { openPassShortcut() } }
         .onChange(of: presented) { _, value in if value == nil { openPassShortcut() } }
         .onChange(of: showingLinkInvite) { _, value in if !value { openPassShortcut() } }
@@ -158,6 +176,10 @@ struct WalletRootView: View {
         .onChange(of: chat.hasIdentity) { _, ready in
             if ready && chat.pendingInviteCode != nil { showingLinkInvite = true }
         }
+    }
+
+    private var notificationRoot: some View {
+        shortcutRoot
         .task {
             openChatAfterNotificationIfNeeded()
             openWalletNotificationIfNeeded()
@@ -173,6 +195,10 @@ struct WalletRootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .spyderWalletPushOpenRequested)) { _ in
             openWalletNotificationIfNeeded()
         }
+    }
+
+    private var moneyRoot: some View {
+        notificationRoot
         .onChange(of: moneyMode) { _, mode in
             if mode == .crypto { requestedCards = false; fiat.lock() }
         }
@@ -180,6 +206,10 @@ struct WalletRootView: View {
         .onChange(of: fiat.connected) { _, _ in openRequestedCards() }
         .onChange(of: fiat.busy) { _, _ in openRequestedCards() }
         .onChange(of: requestedCards) { _, _ in openRequestedCards() }
+    }
+
+    var body: some View {
+        moneyRoot
         .onChange(of: selectedTab) { _, tab in if tab != .wallet { requestedCards = false; fiat.lock() } }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { requestedCards = false; fiat.lock() }

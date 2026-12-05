@@ -131,9 +131,10 @@ public struct PersonalStorageView: View {
     }
     private func connect() {
         let input = phrase; phrase = ""; let endpoints = nodes; busy = true
+        let identityRole = role
         work = Task { @MainActor in
             defer { if !Task.isCancelled { busy = false } }
-            do { let cert = try await Task.detached { try PersonalIdentityStore.unlock(role: role) }.value
+            do { let cert = try await Task.detached { try PersonalIdentityStore.unlock(role: identityRole) }.value
                 try Task.checkCancellation(); guard let cert else { throw PersonalStorageError.invalid }
                 let value = try PersonalStorageRoot(phrase: input, expectedIdentity: cert.identityID, domain: domain)
                 let transport = try PersonalStorageClient(origins: endpoints); root = value; client = transport; notice = "Root-only test session unlocked."

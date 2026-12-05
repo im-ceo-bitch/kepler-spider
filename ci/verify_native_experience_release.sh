@@ -28,7 +28,14 @@ case "${1:-local}" in
     if [ "$status" -ne 0 ]; then exit "$status"; fi
     derived="$(mktemp -d "${TMPDIR:-/tmp}/spyder-native-qa.XXXXXX")" || exit 1
     trap 'rm -rf -- "$derived"' EXIT
-    run 'Unsigned device compilation (not TestFlight)' xcodebuild -project Console.xcodeproj -scheme Console -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$derived" CODE_SIGNING_ALLOWED=NO build
+    # Match the host-only device Release configuration from TestFlight. A clean
+    # DerivedData build prevents a syntax-only check from being mistaken for
+    # a successful compile. Signed archive and physical Face ID are separate.
+    run 'Unsigned device compilation (not TestFlight)' xcodebuild \
+      -project Console.xcodeproj -scheme Console -configuration Release \
+      -destination 'generic/platform=iOS' -derivedDataPath "$derived" \
+      SUPPORTS_MACCATALYST=NO COMPILER_INDEX_STORE_ENABLE=NO \
+      COMPILATION_CACHE_ENABLE_CACHING=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
     if [ -n "${SPYDER_SIMULATOR_DESTINATION:-}" ]; then
       run 'Simulator unit tests' xcodebuild -project Console.xcodeproj -scheme Console -configuration Debug -destination "$SPYDER_SIMULATOR_DESTINATION" -derivedDataPath "$derived" CODE_SIGNING_ALLOWED=NO test
     else

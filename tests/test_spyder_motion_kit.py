@@ -26,7 +26,13 @@ class SpyderMotionKitTests(unittest.TestCase):
         self.assertIn('SpyderAvatarMotion.allCases', settings)
         self.assertIn('chat.savePersonaStyle(', settings)
         self.assertIn('SpyderProfileAvatarView(', settings)
-        self.assertIn('!introSeen', app)
+        # NativeSplashKit has its own persisted once-per-install flag. The
+        # older particle/eye modes still use introSeen; neither gates login.
+        self.assertIn('let seenKey = choice == .signature ? SpyderMotionKeys.nativeSplashSeen : SpyderMotionKeys.introSeen', app)
+        self.assertIn('enabled && choice != .simple && (everyTime || !defaults.bool(forKey: seenKey))', app)
+        self.assertIn('if play && choice == .signature { defaults.set(true, forKey: seenKey) }', app)
+        self.assertIn('introSeen = true', app)
+        self.assertIn('else if !walletAccess.unlocked { WalletUnlockView() }', app)
         self.assertIn('onSkip: { showingBrand = false }', app)
 
     def test_eye_is_based_on_user_native_canvas(self):
