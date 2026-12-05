@@ -58,14 +58,17 @@ public struct SignatureHeaderDockHost<Logo: View, Content: View>: View {
     private let ready: Bool
     private let aspectRatio: CGFloat
     private let background: Color
+    private let maximumMarkWidth: CGFloat?
     private let label: String
     private let logo: Logo
     private let content: Content
 
     public init(ready: Bool, aspectRatio: CGFloat = HeaderDockTiming.businessAspectRatio,
                 background: Color = Color(uiColor: .systemBackground), accessibilityLabel: String = "Application",
+                maximumMarkWidth: CGFloat? = nil,
                 @ViewBuilder logo: () -> Logo, @ViewBuilder content: () -> Content) {
         self.ready = ready; self.aspectRatio = aspectRatio; self.background = background
+        self.maximumMarkWidth = maximumMarkWidth
         self.label = accessibilityLabel; self.logo = logo(); self.content = content()
     }
     private var finished: Bool { ready && phase == .finished }
@@ -80,8 +83,8 @@ public struct SignatureHeaderDockHost<Logo: View, Content: View>: View {
                 GeometryReader { proxy in
                     let bounds = CGRect(origin: .zero, size: proxy.size)
                     let measured = anchor.map { proxy[$0] }.flatMap { HeaderDockTiming.validTarget($0, in: bounds) ? $0 : nil }
-                    let center = HeaderDockTiming.launchFrame(in: bounds, aspectRatio: aspectRatio)
-                    let destination = phase == .docking && ready ? (measured ?? flightTarget ?? center) : center
+                    let center = HeaderDockTiming.launchFrame(in: bounds, aspectRatio: aspectRatio, maximumWidth: maximumMarkWidth ?? 360)
+                    let destination = phase == .docking && ready ? (flightTarget ?? center) : center
                     ZStack {
                         if !finished {
                             background.ignoresSafeArea().opacity(uncovering ? 0 : 1)

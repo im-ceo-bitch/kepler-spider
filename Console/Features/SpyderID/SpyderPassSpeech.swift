@@ -50,7 +50,7 @@ import Combine
                 let final = result?.isFinal == true, failed = failure != nil
                 Task { @MainActor [weak self] in
                     guard let self, self.generation == token else { return }
-                    if let text { self.transcript = String(text.prefix(500)) }
+                    if let text { self.transcript = String(text.prefix(16000)) }
                     if final || failed {
                         if failed && self.transcript.isEmpty { self.error = sidText("Не удалось распознать речь локально.", "Offline recognition failed.") }
                         self.stop()

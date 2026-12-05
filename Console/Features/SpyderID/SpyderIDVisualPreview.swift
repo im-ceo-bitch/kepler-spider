@@ -57,58 +57,53 @@ struct SIDPage<Content: View>: View {
 }
 
 enum SIDVaultRoute: Hashable {
-    case catalog(SpyderIDKind?), passkeys, record(UUID), chat, capture, smart(PassSmartCategory), collections, collection(String), data, backup, security, cloud, drive
+    case library, catalog(SpyderIDKind?), passkeys, record(UUID), chat, capture, smart(PassSmartCategory), collections, collection(String), data, backup, security, cloud, drive
 }
 
 struct SpyderIDVisualPreview: View {
     @EnvironmentObject private var wallet: WalletAccess
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
-    @StateObject private var store = SpyderIDStore()
+    @ObservedObject private var store: SpyderIDStore
     let openChat: Bool
     let tabRoot: Bool
     let quickRequest: PassQuickRouter.Request?
     let onRootAvailability: ((Bool) -> Void)?
-    init(openChat: Bool = false, tabRoot: Bool = false, quickRequest: PassQuickRouter.Request? = nil, onRootAvailability: ((Bool) -> Void)? = nil) {
+    init(openChat: Bool = false, tabRoot: Bool = false, quickRequest: PassQuickRouter.Request? = nil, onRootAvailability: ((Bool) -> Void)? = nil, store: SpyderIDStore) {
+        self.store = store
         self.openChat = openChat; self.tabRoot = tabRoot; self.quickRequest = quickRequest; self.onRootAvailability = onRootAvailability
     }
     @State private var handledQuickID: UUID?
     @State private var chatOpened = false
+    @State private var quickSheet = false
     @State private var unlockJob: Task<Void, Never>?
     @State private var query = ""
     @State private var path: [SIDVaultRoute] = []
     @State private var editor: SpyderIDRecord?
     private var matches: [SpyderIDRecord] { SIDVaultCatalog.match(store.records, category: nil, query: query) }
     private var searching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    private var menuRootAvailable: Bool { tabRoot && path.isEmpty && editor == nil && !store.busy }
+    private var menuRootAvailable: Bool { tabRoot && path.isEmpty && editor == nil && !quickSheet && !store.busy }
     var body: some View {
         // A concrete container owns lifecycle. Group would distribute onDisappear
         // to the locked/unlocked branches and can relock during their replacement.
         ZStack {
             if store.unlocked {
                 NavigationStack(path: $path) {
-                    SIDPage { vault }
+                    SpyderVaultChatView(root: tabRoot, onLock: reset)
+                        .environmentObject(store)
                         .onAppear { SpyderPassUnlockTrace.mark("home-mounted") }
                         .navigationTitle(tabRoot ? "" : "Spider Pass").navigationBarTitleDisplayMode(.inline)
+                        .toolbar(tabRoot ? .hidden : .visible, for: .navigationBar)
                         .toolbar {
                             ToolbarItem(placement: .topBarLeading) {
                                 if !tabRoot { Button(sidText("Закрыть", "Close")) { reset(); dismiss() } }
-                                else { SpyderRootHeader(title: "Spider Pass") }
                             }
-                            ToolbarItem(placement: .topBarTrailing) {
-                                HStack(spacing: 4) {
-                                    Button { reset() } label: { Image(systemName: "lock").frame(minWidth: 44, minHeight: 44) }
-                                        .accessibilityLabel(sidText("Заблокировать сейф", "Lock vault"))
-                                    Menu {
-                                        ForEach(SpyderIDKind.allCases) { kind in Button(kind.title) { editor = SpyderIDRecord(kind: kind) } }
-                                    } label: { Image(systemName: "plus").foregroundStyle(WalletTheme.accentText).frame(minWidth: 44, minHeight: 44) }
-                                        .accessibilityLabel(sidText("Добавить запись", "Add item"))
-                                }
-                            }
+                            ToolbarItem(placement: .topBarTrailing) { if !tabRoot { passActions } }
                         }
                         .navigationDestination(for: SIDVaultRoute.self) { route in
                             Group {
                                 switch route {
+                                case .library: SIDPage { vault }.navigationTitle(sidText("Библиотека", "Library")).environmentObject(store)
                                 case .catalog(let kind): SIDCatalogPage(category: kind).environmentObject(store)
                                 case .passkeys: SIDCatalogPage(category: nil, passkeysOnly: true).environmentObject(store)
                                 case .record(let id): SIDRecordView(id: id).environmentObject(store)
@@ -123,7 +118,7 @@ struct SpyderIDVisualPreview: View {
                                 case .drive: PassDriveView().environmentObject(store)
                                 case .security: SIDSettingsView().environmentObject(store).environmentObject(wallet)
                                 }
-                            }.toolbar(.hidden, for: .tabBar)
+                            }.toolbar(.hidden, for: .tabBar).toolbar(.visible, for: .navigationBar)
                         }
                 }
             } else {
@@ -142,6 +137,7 @@ struct SpyderIDVisualPreview: View {
         .onChange(of: menuRootAvailable, initial: true) { _, available in onRootAvailability?(available) }
         .onDisappear { onRootAvailability?(false) }
         .privacySensitive().modifier(SIDPrivacyShield())
+        .sheet(isPresented: $quickSheet) { PassQuickCaptureSheet().environmentObject(store).spyderNativeSheetChrome() }
         .sheet(item: $editor) { value in SIDEditView(initial: value).environmentObject(store).environmentObject(wallet).spyderNativeSheetChrome() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { reset() }
@@ -149,27 +145,40 @@ struct SpyderIDVisualPreview: View {
             // Extension writes are reconciled by the next authenticated open.
         }
         .onChange(of: store.unlocked) { _, unlocked in
-            if !unlocked { path = []; editor = nil; query = ""; chatOpened = false }
+            if !unlocked { path = []; editor = nil; query = ""; chatOpened = false; quickSheet = false }
             else if let request = quickRequest, request.id != handledQuickID, Date().timeIntervalSince(request.date) < 120 {
                 Task { @MainActor in await Task.yield(); routeQuick(request) }
             }
-            else if openChat && !chatOpened {
+            else if openChat && !chatOpened && !tabRoot {
                 chatOpened = true
                 Task { @MainActor in
                     await Task.yield()
-                    if store.unlocked && chatOpened { path = [.chat] }
+                    if store.unlocked && chatOpened { path = [] }
                 }
             }
         }
         .onChange(of: quickRequest) { _, request in if let request { routeQuick(request) } }
-        .onDisappear { unlockJob?.cancel(); unlockJob = nil; store.lock() }
+        .onDisappear {
+            unlockJob?.cancel(); unlockJob = nil
+            if !tabRoot || !store.unlocked { store.lock() }
+        }
+        .onAppear { if let request = quickRequest { routeQuick(request) } }
         .onChange(of: wallet.unlocked) { _, open in if !open { reset() } }
     }
     private func routeQuick(_ request: PassQuickRouter.Request) {
         guard store.unlocked, handledQuickID != request.id, Date().timeIntervalSince(request.date) < 120 else { return }
-        handledQuickID = request.id; editor = nil; query = ""; path = [request.mode == .capture ? .capture : .chat]
+        handledQuickID = request.id; editor = nil; query = ""; path = []; quickSheet = request.mode == .capture
     }
-    private func reset() { unlockJob?.cancel(); unlockJob = nil; editor = nil; path = []; query = ""; chatOpened = false; store.lock() }
+    private func reset() { unlockJob?.cancel(); unlockJob = nil; editor = nil; path = []; query = ""; chatOpened = false; quickSheet = false; store.lock() }
+    private var passActions: some View {
+        HStack(spacing: 12) {
+            Button { path.append(.capture) } label: {
+                Label(sidText("Добавить", "Add"), systemImage: "plus").frame(maxWidth: .infinity, minHeight: 44)
+            }.buttonStyle(SpyderActionButtonStyle(.primary)).accessibilityLabel(sidText("Добавить запись", "Add item"))
+            Button { reset() } label: { Image(systemName: "lock").frame(width: 48, height: 48).spyderControlGlass() }
+                .buttonStyle(.plain).accessibilityLabel(sidText("Заблокировать сейф", "Lock vault"))
+        }
+    }
     private var locked: some View {
         Group {
             VStack(spacing: 20) {
@@ -313,10 +322,7 @@ private struct SIDCatalogPage: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     if store.unlocked && !passkeysOnly {
-                        Menu {
-                            if let smart { Button(smart.title) { editor = smart.newRecord() } }
-                            else { ForEach(category.map { [$0] } ?? SpyderIDKind.allCases) { kind in Button(kind.title) { var record = SpyderIDRecord(kind: kind); record.categoryLabel = collection; editor = record } } }
-                        } label: { Image(systemName: "plus").foregroundStyle(WalletTheme.ink).frame(minWidth: 44, minHeight: 44) }.accessibilityLabel(sidText("Добавить запись", "Add item"))
+                        NavigationLink(value: SIDVaultRoute.capture) { Image(systemName: "plus").foregroundStyle(WalletTheme.ink).frame(minWidth: 44, minHeight: 44) }.accessibilityLabel(sidText("Добавить запись", "Add item"))
                     }
                 }
             }
@@ -508,7 +514,7 @@ struct SIDEditView: View {
     }
 }
 
-private struct SIDRecordView: View {
+struct SIDRecordView: View {
     let id: UUID
     @EnvironmentObject private var store: SpyderIDStore
     @Environment(\.dismiss) private var dismiss
@@ -545,10 +551,8 @@ private struct SIDRecordView: View {
                 } else if record.kind == .passwords {
                     WalletCard {
                         VStack(alignment: .leading, spacing: 18) {
-                            detail(sidText("Сайт", "Website"), record.website)
-                            Divider()
-                            detail(sidText("Логин", "Username"), record.username)
-                            Divider()
+                            if !record.website.isEmpty { detail(sidText("Сайт", "Website"), record.website); Divider() }
+                            if !record.username.isEmpty { detail(sidText("Логин", "Username"), record.username); Divider() }
                             HStack {
                                 detail(sidText("Пароль", "Password"), reveal ? record.password : "••••••••••••")
                                 Spacer()
@@ -560,8 +564,10 @@ private struct SIDRecordView: View {
                     }
                     Button(sidText("Копировать пароль", "Copy password")) { authorize(.copy) }
                         .buttonStyle(SpyderActionButtonStyle()).disabled(authorizing)
-                    Button(sidText("Копировать логин", "Copy username")) { copy(record.username) }
-                        .buttonStyle(SpyderActionButtonStyle(.secondary))
+                    if !record.username.isEmpty {
+                        Button(sidText("Копировать логин", "Copy username")) { copy(record.username) }
+                            .buttonStyle(SpyderActionButtonStyle(.secondary))
+                    }
                 }
                 if record.isDraft == true {
                     Text(sidText("Этот пароль создан в Safari. Убедитесь, что регистрация завершена, затем подтвердите сохранение.", "This password was created in Safari. Check that registration completed, then confirm saving."))
@@ -571,11 +577,16 @@ private struct SIDRecordView: View {
                         do { try store.save(confirmed, replacingExisting: true) } catch { message = error.localizedDescription }
                     }.buttonStyle(SpyderActionButtonStyle(.secondary))
                 }
-                if let data = record.fileData {
+                if record.fileData != nil && record.sensitiveNote && !reveal {
+                    Button(sidText("Открыть вложение", "Unlock attachment")) { authorize(.reveal) }.buttonStyle(SpyderActionButtonStyle(.secondary)).disabled(authorizing)
+                }
+                if let data = record.fileData, !record.sensitiveNote || reveal {
                     if PDFDocument(data: data) != nil {
                         SIDPDFView(data: data).frame(height: 420).clipShape(RoundedRectangle(cornerRadius: 16))
                     } else if let image = UIImage(data: data) {
                         Image(uiImage: image).resizable().scaledToFit().accessibilityLabel(record.title)
+                    } else if PassVideoPreview.supports(record.fileName) {
+                        PassVideoPreview(data: data, name: record.fileName ?? "Original.mov")
                     }
                     Text(record.fileName ?? "").font(.footnote).foregroundStyle(WalletTheme.secondary)
                     Button(sidText("Экспортировать документ", "Export document")) {
@@ -593,7 +604,7 @@ private struct SIDRecordView: View {
                         } }
                     } else { WalletCard { Text(record.note).frame(maxWidth: .infinity, alignment: .leading) } }
                 }
-                if let text = record.recognizedText, !text.isEmpty { DisclosureGroup(sidText("Распознанный текст", "Recognized text")) { Text(text).font(.footnote) } }
+                if let text = record.recognizedText, !text.isEmpty, !record.sensitiveNote || reveal { DisclosureGroup(sidText("Распознанный текст", "Recognized text")) { Text(text).font(.footnote) } }
                 if let message { Text(message).font(.footnote).foregroundStyle(WalletTheme.secondary).accessibilityAddTraits(.updatesFrequently) }
                 Button(sidText("Изменить", "Edit")) { if record.sensitiveNote { authorize(.edit) } else { editing = record } }.buttonStyle(SpyderActionButtonStyle(.secondary)).disabled(authorizing)
                 Button(sidText("Удалить запись", "Delete item"), role: .destructive) { deleting = true }

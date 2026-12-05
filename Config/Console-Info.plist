@@ -93,10 +93,6 @@
 	<dict>
 		<key>UIColorName</key>
 		<string>SpyderLaunchCanvas</string>
-		<key>UIImageName</key>
-		<string>SpyderLaunchLogo</string>
-		<key>UIImageRespectsSafeAreaInsets</key>
-		<true/>
 	</dict>
 	<key>UIRequiresFullScreen</key>
 	<false/>

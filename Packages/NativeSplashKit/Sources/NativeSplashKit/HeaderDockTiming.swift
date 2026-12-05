@@ -17,11 +17,12 @@ public enum HeaderDockTiming {
         return !visible.isNull && visible.width * visible.height >= rect.width * rect.height * 0.95
     }
 
-    public static func launchFrame(in bounds: CGRect, aspectRatio: CGFloat = businessAspectRatio) -> CGRect {
+    public static func launchFrame(in bounds: CGRect, aspectRatio: CGFloat = businessAspectRatio, maximumWidth: CGFloat = 360) -> CGRect {
         guard !bounds.isNull, !bounds.isInfinite, bounds.width.isFinite, bounds.height.isFinite,
               bounds.width > 0, bounds.height > 0 else { return .zero }
         let ratio = aspectRatio.isFinite && aspectRatio > 0 ? aspectRatio : businessAspectRatio
-        let width = min(360, bounds.width * 0.78, bounds.height * 0.65 * ratio)
+        let cap = maximumWidth.isFinite && maximumWidth > 0 ? maximumWidth : 360
+        let width = min(cap, bounds.width * 0.78, bounds.height * 0.65 * ratio)
         let height = width / ratio
         return CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height)
     }

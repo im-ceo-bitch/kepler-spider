@@ -147,6 +147,7 @@ struct PassBackupRecordView: View {
                     if let data = item.fileData {
                         if let image = UIImage(data: data) { Image(uiImage: image).resizable().scaledToFit() }
                         else if PDFDocument(data: data) != nil { PassPDF(data: data).frame(minHeight: 420) }
+                        else if PassVideoPreview.supports(item.fileName) { PassVideoPreview(data: data, name: item.fileName ?? "Original.mov") }
                         else { Text(item.fileName ?? sidText("Документ", "Document")) }
                     }
                 } else { Button(sidText("Разблокировать просмотр", "Unlock preview")) { busy = true; job = Task { @MainActor in defer { busy = false }; do { try await store.authorizeSensitiveAccess(); if !Task.isCancelled { reveal = true } } catch {} } }.buttonStyle(SpyderActionButtonStyle(.primary)).disabled(busy) }

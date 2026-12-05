@@ -40,7 +40,7 @@ struct SpyderIDRecord: Codable, Identifiable, Equatable {
     var privateNote: Bool? = nil
     var searchDescription: String? = nil
     var recognizedText: String? = nil
-    var sensitiveNote: Bool { kind == .passwords || (kind == .notes && privateNote != false) }
+    var sensitiveNote: Bool { kind == .passwords || (kind == .notes && privateNote != false) || (kind == .documents && (privateNote == true || categoryLabel == "Protected media" || categoryLabel == "Account evidence")) }
 }
 
 struct SpyderIDPayload: Codable {

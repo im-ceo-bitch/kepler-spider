@@ -26,7 +26,7 @@ struct PassArchive: Codable {
             if scope == .assets {
                 item = SpyderIDRecord(kind: .documents)
                 item.id = original.id; item.title = original.title; item.fileName = original.fileName
-                item.modified = original.modified; item.categoryLabel = original.categoryLabel
+                item.modified = original.modified; item.categoryLabel = original.sensitiveNote ? "Protected media" : original.categoryLabel
             }
             return item
         }

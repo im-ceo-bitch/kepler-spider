@@ -4,6 +4,7 @@
   import PhotosUI
   import UniformTypeIdentifiers
   import AVFoundation
+  import CoreTransferable
 
   public struct NativeComposer: View {
     @Binding var text: String
@@ -144,7 +145,7 @@
       animatedSurface
       .photosPicker(
         isPresented: $photoPicker, selection: $photos, maxSelectionCount: max(1, remaining),
-        matching: .images
+        matching: configuration.includeVideos ? .any(of: [.images, .videos]) : .images
       )
       .onChange(of: photoPicker) { _, open in
         if !open && restorePickerFocus {
@@ -598,11 +599,13 @@
         for (i, item) in selected.enumerated() {
           if Task.isCancelled { return }
           do {
-            if let data = try await item.loadTransferable(type: Data.self), !Task.isCancelled {
+            if configuration.privateInput && configuration.includeVideos {
+              if let media = try await item.loadTransferable(type: ComposerBoundedMedia.self), !Task.isCancelled {
+                append(media.data, name: "Media-\(i+1).\(media.ext)")
+              } else if !Task.isCancelled { error = "Unable to read media" }
+            } else if let data = try await item.loadTransferable(type: Data.self), !Task.isCancelled {
               append(data, name: "Photo-\(i+1)")
-            } else if !Task.isCancelled {
-              error = "Unable to read photo"
-            }
+            } else if !Task.isCancelled { error = "Unable to read photo" }
           } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
       }
@@ -743,6 +746,25 @@
             selection = max(0, selection - 1)
           }
         }.accessibilityAction(.default) { onDone() }
+    }
+  }
+
+  /// Read file representations rather than materializing an unbounded video in memory.
+  private struct ComposerBoundedMedia: Transferable {
+    let data: Data
+    let ext: String
+    static var transferRepresentation: some TransferRepresentation {
+      FileRepresentation(importedContentType: .image) { received in try load(received.file) }
+      FileRepresentation(importedContentType: .movie) { received in try load(received.file) }
+    }
+    private static func load(_ url: URL) throws -> Self {
+      let limit = 10 * 1024 * 1024
+      let attributes = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+      guard attributes.isRegularFile == true, let size = attributes.fileSize, size > 0, size <= limit else { throw CocoaError(.fileReadUnknown) }
+      let handle = try FileHandle(forReadingFrom: url); defer { try? handle.close() }
+      let data = try handle.read(upToCount: limit + 1) ?? Data()
+      guard !data.isEmpty, data.count <= limit else { throw CocoaError(.fileReadUnknown) }
+      return Self(data: data, ext: url.pathExtension.lowercased())
     }
   }
 #endif

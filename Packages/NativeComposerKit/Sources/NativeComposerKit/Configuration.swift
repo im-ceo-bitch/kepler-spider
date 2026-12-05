@@ -11,6 +11,7 @@
     public var useLiquidGlass = true
     public var showCamera = true
     public var showPhotos = true
+    public var includeVideos = false
     public var showFiles = true
     public var showPlugins = true
     public var showMicrophone = true

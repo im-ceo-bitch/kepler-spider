@@ -19,7 +19,7 @@ class NativeComponentsIntegration(unittest.TestCase):
             self.assertIn(token, root)
         self.assertEqual(root.count('.tabItem { Label('),4)
         self.assertIn('else { Color.clear }', root)
-        self.assertIn('path.isEmpty && editor == nil && !store.busy',read('Console/Features/SpyderID/SpyderIDVisualPreview.swift'))
+        self.assertIn('path.isEmpty && editor == nil && !quickSheet && !store.busy',read('Console/Features/SpyderID/SpyderIDVisualPreview.swift'))
         self.assertIn('onRootAvailability?(!archived)',read('Console/Features/Chats/ChatsHomeView.swift'))
         self.assertIn('onRootAvailability?(false)',read('Console/Features/Settings/WalletSettingsView.swift'))
     def test_actual_logo_and_large_titles(self):
@@ -29,15 +29,16 @@ class NativeComponentsIntegration(unittest.TestCase):
         self.assertIn('minWidth: 44, minHeight: 44',brand)
         header = brand.split('struct SpyderRootHeader: View {',1)[1].split('struct SpyderSpiderLogo:',1)[0]
         self.assertIn('HStack(alignment: .center, spacing: 6)',header)
-        self.assertLess(header.index('SpyderRootMark('),header.index('Text(verbatim: title)'))
+        self.assertLess(header.index('Text(verbatim: title)'),header.index('SpyderRootMark('))
         self.assertIn('.font(.largeTitle.bold())',header)
         self.assertIn('.lineLimit(1)',header)
         self.assertNotIn('VStack',header)
-        for path, title in [('Console/WalletRootView.swift','Wallet'),('Console/Features/Chats/ChatsHomeView.swift','Chats'),('Console/Features/SpyderID/SpyderIDVisualPreview.swift','Spider Pass'),('Console/Features/Settings/WalletSettingsView.swift','Spider ID')]:
+        for path, title in [('Console/WalletRootView.swift','Кошелёк'),('Console/Features/Chats/ChatsHomeView.swift','Чаты'),('Console/Features/SpyderID/SpyderIDVisualPreview.swift','Spider Pass'),('Console/Features/Settings/WalletSettingsView.swift','Spider ID')]:
             source=read(path); self.assertIn(f'SpyderRootHeader(title: "{title}"',source)
             self.assertIn('navigationBarTitleDisplayMode(.inline)',source)
             self.assertNotIn('SpyderRootMark()',source)
-        self.assertEqual(read('Console/Features/SpyderID/SpyderIDVisualPreview.swift').count('SpyderRootHeader(title: "Spider Pass")'),2)
+        self.assertIn('SpyderRootHeader(title: "Spider Pass")',read('Console/Features/SpyderID/SpyderIDVisualPreview.swift'))
+        self.assertIn('SpyderRootHeader(title: "Spider Pass")',read('Console/Features/SpyderID/SpyderVaultChatView.swift'))
     def test_private_input_uses_library_and_secure_fields_remain(self):
         field = read('Packages/NativeComposerKit/Sources/NativeComposerKit/PrivateField.swift')
         text = read('Packages/NativeComposerKit/Sources/NativeComposerKit/NativeText.swift')

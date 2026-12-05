@@ -16,6 +16,7 @@ struct ConsoleApp: App {
     @State private var startupMotion: SpyderLaunchMotion?
 
     init() {
+        PassTemporaryMedia.cleanStale()
         let defaults = UserDefaults.standard
         if !defaults.bool(forKey: SpyderMotionKeys.nativeSplashMigrated) {
             // New requested default; retain an explicit no-animation or Eye choice.
@@ -77,7 +78,7 @@ struct ConsoleApp: App {
             // WalletAccess already selects a safe login/unlock/home route synchronously.
             // Never wait for or change authentication as part of this animation.
             SignatureHeaderDockHost(ready: true, aspectRatio: 1,
-                                    background: WalletTheme.canvas, accessibilityLabel: "Spyder") {
+                                    background: WalletTheme.canvas, accessibilityLabel: "Spyder", maximumMarkWidth: 112) {
                 SpyderSpiderLogo()
             } content: { safeRoute }
         } else {

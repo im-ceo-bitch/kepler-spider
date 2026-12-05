@@ -24,7 +24,8 @@ enum PassSmartCategory: String, CaseIterable, Identifiable, Hashable {
         case .identity: return item.kind == .documents && ["passport", "identity", "паспорт", "личные документы", "pasport"].contains { label.contains($0) }
         case .media:
             guard item.kind == .documents, let name = item.fileName else { return false }
-            return UTType(filenameExtension: (name as NSString).pathExtension)?.conforms(to: .image) == true
+            guard let type = UTType(filenameExtension: (name as NSString).pathExtension) else { return false }
+            return type.conforms(to: .image) || type.conforms(to: .movie)
         }
     }
     func newRecord() -> SpyderIDRecord {
