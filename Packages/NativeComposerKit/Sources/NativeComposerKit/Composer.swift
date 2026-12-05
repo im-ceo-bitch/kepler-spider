@@ -115,61 +115,19 @@
       configuration.showCamera || configuration.showPhotos || configuration.showFiles
         || configuration.showPlugins
     }
-    var body: some View {
+    // Separate result-builder and modifier types for the Apple SDK compiler.
+    var body: some View { lifecycleSurface }
+    private var morphSurface: some View {
       ComposerMorph(
         width: Double(availableWidth), expansion: expanded ? 1 : 0, textHeight: Double(textHeight),
         attachmentHeight: attachmentHeight, sendVisibility: ready || isGenerating ? 1 : 0,
         showMicrophone: configuration.showMicrophone, recordingVisibility: recorder.active ? 1 : 0
       ) { g, progress, sendProgress in
-        ZStack(alignment: .topLeading) {
-          ZStack(alignment: .topLeading) { base(g, progress: progress, sendProgress: sendProgress) }
-            .blur(radius: local && !reducedTransparency ? 6 : 0).allowsHitTesting(
-              !local && !recorder.active
-            ).accessibilityHidden(local || recorder.active || portal.panel == .menu)
-          if local {
-            RoundedRectangle(cornerRadius: g.radius).fill(.regularMaterial).mask(
-              LinearGradient(
-                stops: [
-                  .init(color: .clear, location: 0),
-                  .init(color: .black.opacity(0.25), location: 0.25),
-                  .init(color: .black, location: 0.8),
-                ], startPoint: .top, endPoint: .bottom)
-            ).opacity(reducedTransparency ? 0 : 0.8)
-              .frame(
-                width: max(0, availableWidth - CGFloat(2 * g.inset)), height: CGFloat(g.height)
-              ).position(x: availableWidth / 2, y: CGFloat(g.height / 2)).allowsHitTesting(false)
-            if portal.panel == .model {
-              modelSelector.frame(width: max(1, availableWidth - 48)).position(
-                x: availableWidth / 2, y: max(46, CGFloat(g.height) - 43)
-              ).transition(.scale(scale: 0.92, anchor: .bottom).combined(with: .opacity))
-            }
-            if portal.panel == .attachments {
-              attachmentPanel.frame(width: max(1, availableWidth - 32)).position(
-                x: availableWidth / 2, y: max(48, CGFloat(g.height) - 51)
-              ).transition(.scale(scale: 0.95, anchor: .bottom).combined(with: .opacity))
-            }
-          }
-          if recorder.active {
-            voiceBar.frame(width: max(1, availableWidth - CGFloat(2 * g.inset) - 8), height: 46)
-              .background(surface, in: Capsule()).position(
-                x: availableWidth / 2, y: CGFloat(g.plus.midY)
-              ).transition(.opacity)
-          }
-          if portal.panel == .menu {
-            Color.clear.contentShape(Rectangle()).onTapGesture { portal.dismiss() }
-              .accessibilityHidden(true)
-          }
-          if portal.panel == .menu && !hosted {
-            let w = min(CGFloat(260), max(1, availableWidth - 16))
-            let h = CGFloat(portal.menuActions.count) * 58 + 16
-            ComposerMenu(actions: portal.menuActions, glass: portal.useGlass, width: w).position(
-              x: min(CGFloat(g.inset) + w / 2, availableWidth - w / 2),
-              y: CGFloat(g.plus.midY) - h / 2 + 14
-            ).transition(.scale(scale: 0.16, anchor: .bottomLeading).combined(with: .opacity))
-              .zIndex(10)
-          }
-        }.frame(height: CGFloat(g.height)).frame(maxWidth: .infinity)
+        surfaceLayers(g, progress: progress, sendProgress: sendProgress)
       }
+    }
+    private var animatedSurface: some View {
+      morphSurface
       .background {
         GeometryReader { proxy in
           Color.clear.onAppear { availableWidth = proxy.size.width }.onChange(of: proxy.size.width)
@@ -181,6 +139,9 @@
       ).animation(motion, value: portal.panel).animation(motion, value: ready).animation(
         motion, value: isGenerating
       ).animation(motion, value: recorder.active)
+    }
+    private var pickerSurface: some View {
+      animatedSurface
       .photosPicker(
         isPresented: $photoPicker, selection: $photos, maxSelectionCount: max(1, remaining),
         matching: .images
@@ -220,6 +181,9 @@
       } message: {
         Text(error ?? "")
       }
+    }
+    private var accessibleSurface: some View {
+      pickerSurface
       .accessibilityAction(.escape) {
         if portal.panel != .none {
           portal.dismiss()
@@ -239,6 +203,9 @@
           portal.dismiss()
         }
       }
+    }
+    private var lifecycleSurface: some View {
+      accessibleSurface
       .onAppear {
         recorder.onError = { message in
           error = message
@@ -258,6 +225,88 @@
           portal.dismiss()
         }
       }
+    }
+    private func surfaceLayers(_ g: ComposerGeometry, progress: Double, sendProgress: Double) -> some View {
+      ZStack(alignment: .topLeading) {
+        baseLayer(g, progress: progress, sendProgress: sendProgress)
+        localPanels(g)
+        recordingLayer(g)
+        menuLayer(g)
+      }
+      .frame(height: CGFloat(g.height))
+      .frame(maxWidth: .infinity)
+    }
+    private func baseLayer(_ g: ComposerGeometry, progress: Double, sendProgress: Double) -> some View {
+      ZStack(alignment: .topLeading) { base(g, progress: progress, sendProgress: sendProgress) }
+        .blur(radius: local && !reducedTransparency ? 6 : 0)
+        .allowsHitTesting(!local && !recorder.active)
+        .accessibilityHidden(local || recorder.active || portal.panel == .menu)
+    }
+    @ViewBuilder private func localPanels(_ g: ComposerGeometry) -> some View {
+      if local {
+        localBackdrop(g)
+        if portal.panel == .model { positionedModelPanel(g) }
+        if portal.panel == .attachments { positionedAttachmentPanel(g) }
+      }
+    }
+    private func localBackdrop(_ g: ComposerGeometry) -> some View {
+      let stops: [Gradient.Stop] = [
+        .init(color: .clear, location: 0),
+        .init(color: .black.opacity(0.25), location: 0.25),
+        .init(color: .black, location: 0.8)
+      ]
+      let width: CGFloat = max(0, availableWidth - 2 * CGFloat(g.inset))
+      let height: CGFloat = CGFloat(g.height)
+      return RoundedRectangle(cornerRadius: CGFloat(g.radius))
+        .fill(.regularMaterial)
+        .mask(LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom))
+        .opacity(reducedTransparency ? 0 : 0.8)
+        .frame(width: width, height: height)
+        .position(x: availableWidth / 2, y: height / 2)
+        .allowsHitTesting(false)
+    }
+    private func positionedModelPanel(_ g: ComposerGeometry) -> some View {
+      let width: CGFloat = max(1, availableWidth - 48)
+      let y: CGFloat = max(46, CGFloat(g.height) - 43)
+      let transition = AnyTransition.scale(scale: 0.92, anchor: .bottom).combined(with: .opacity)
+      return modelSelector.frame(width: width)
+        .position(x: availableWidth / 2, y: y)
+        .transition(transition)
+    }
+    private func positionedAttachmentPanel(_ g: ComposerGeometry) -> some View {
+      let width: CGFloat = max(1, availableWidth - 32)
+      let y: CGFloat = max(48, CGFloat(g.height) - 51)
+      let transition = AnyTransition.scale(scale: 0.95, anchor: .bottom).combined(with: .opacity)
+      return attachmentPanel.frame(width: width)
+        .position(x: availableWidth / 2, y: y)
+        .transition(transition)
+    }
+    @ViewBuilder private func recordingLayer(_ g: ComposerGeometry) -> some View {
+      if recorder.active {
+        let width: CGFloat = max(1, availableWidth - 2 * CGFloat(g.inset) - 8)
+        voiceBar.frame(width: width, height: 46)
+          .background(surface, in: Capsule())
+          .position(x: availableWidth / 2, y: CGFloat(g.plus.midY))
+          .transition(.opacity)
+      }
+    }
+    @ViewBuilder private func menuLayer(_ g: ComposerGeometry) -> some View {
+      if portal.panel == .menu {
+        Color.clear.contentShape(Rectangle()).onTapGesture { portal.dismiss() }
+          .accessibilityHidden(true)
+        if !hosted { positionedMenu(g) }
+      }
+    }
+    private func positionedMenu(_ g: ComposerGeometry) -> some View {
+      let width: CGFloat = min(260, max(1, availableWidth - 16))
+      let height: CGFloat = CGFloat(portal.menuActions.count) * 58 + 16
+      let x: CGFloat = min(CGFloat(g.inset) + width / 2, availableWidth - width / 2)
+      let y: CGFloat = CGFloat(g.plus.midY) - height / 2 + 14
+      let transition = AnyTransition.scale(scale: 0.16, anchor: .bottomLeading).combined(with: .opacity)
+      return ComposerMenu(actions: portal.menuActions, glass: portal.useGlass, width: width)
+        .position(x: x, y: y)
+        .transition(transition)
+        .zIndex(10)
     }
     @ViewBuilder private func base(_ g: ComposerGeometry, progress: Double, sendProgress: Double)
       -> some View

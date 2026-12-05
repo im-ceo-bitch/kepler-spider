@@ -13,8 +13,18 @@ RECEIVE = (ROOT / 'Console/Features/Wallet/WalletTransferView.swift').read_text(
 class WalletPortfolioUIRegressions(unittest.TestCase):
     def test_header_stays_outside_scrolling_content(self):
         body = HOME.split('var body: some View {', 1)[1].split('private func refreshWallet()', 1)[0]
-        self.assertIn('.navigationTitle("Кошелёк")', ROOT_VIEW)
-        self.assertNotIn('SpyderRootTitle("Кошелёк")', ROOT_VIEW)
+        # Keep the fixed-header invariant under the new horizontal root branding.
+        nav = ROOT_VIEW.split('private var walletNavigation:', 1)[1].split('private var networkNavigation:', 1)[0]
+        self.assertIn('.navigationTitle("")', nav)
+        self.assertIn('ToolbarItem(placement: .topBarLeading) { SpyderRootHeader(title: "Wallet"', nav)
+        self.assertNotIn('SpyderRootHeader', body)
+        self.assertNotIn('.navigationBarTitleDisplayMode(.large)', nav)
+        brand = (ROOT / 'Console/Design/SpyderRootBrand.swift').read_text()
+        header = brand.split('struct SpyderRootHeader: View {', 1)[1].split('struct SpyderSpiderLogo:', 1)[0]
+        self.assertIn('HStack(alignment: .center, spacing: 6)', header)
+        self.assertLess(header.index('SpyderRootMark('), header.index('Text(verbatim: title)'))
+        self.assertIn('.font(.largeTitle.bold())', header)
+        self.assertNotIn('VStack', header)
         self.assertIn('.navigationBarTitleDisplayMode(.inline)', ROOT_VIEW)
         self.assertIn('Picker("Финансовый режим"', ROOT_VIEW)
         self.assertIn('ScrollView(showsIndicators: false)', body)
