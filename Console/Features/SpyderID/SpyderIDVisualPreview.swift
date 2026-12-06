@@ -121,7 +121,7 @@ struct SpyderIDVisualPreview: View {
                                 case .drive: PassDriveView().environmentObject(store)
                                 case .security: SIDSettingsView().environmentObject(store).environmentObject(wallet)
 #if SPY_EXPERIMENTAL
-                                case .spyFiles: SpyFileView()
+                                case .spyFiles: SpyFileView().environmentObject(wallet)
 #endif
                                 }
                             }.toolbar(.hidden, for: .tabBar).toolbar(.visible, for: .navigationBar)

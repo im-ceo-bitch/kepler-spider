@@ -18,7 +18,11 @@ class PassBlock01(unittest.TestCase):
         v = read(BASE+'SpyderIDVisualPreview.swift')
         self.assertIn('ZStack {\n            if store.unlocked {',v)
         self.assertNotIn('store.reload()',v)
-        self.assertIn('.onDisappear { unlockJob?.cancel(); unlockJob = nil; store.lock() }',v)
+        self.assertIn('.onDisappear {\n            unlockJob?.cancel(); unlockJob = nil\n            if !tabRoot || !store.unlocked { store.lock() }', v)
+        reset = v.split('private func reset() {', 1)[1].split('}', 1)[0]
+        self.assertLess(reset.index('unlockJob?.cancel()'), reset.index('store.lock()'))
+        self.assertIn('if phase == .background { reset() }', v)
+        self.assertIn('.onChange(of: wallet.unlocked) { _, open in if !open { reset() } }', v)
         self.assertIn('SIDPage {',v)
         self.assertIn('                    locked\n',v)
     def test_local_intelligence_and_real_composer(self):

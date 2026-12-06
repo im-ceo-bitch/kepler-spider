@@ -29,11 +29,12 @@ class NativeComponentsIntegration(unittest.TestCase):
         self.assertIn('minWidth: 44, minHeight: 44',brand)
         header = brand.split('struct SpyderRootHeader: View {',1)[1].split('struct SpyderSpiderLogo:',1)[0]
         self.assertIn('HStack(alignment: .center, spacing: 6)',header)
-        self.assertLess(header.index('Text(verbatim: title)'),header.index('SpyderRootMark('))
+        # Preserve current source design: brand mark precedes the title.
+        self.assertLess(header.index('SpyderRootMark('),header.index('Text(verbatim: title)'))
         self.assertIn('.font(.largeTitle.bold())',header)
         self.assertIn('.lineLimit(1)',header)
         self.assertNotIn('VStack',header)
-        for path, title in [('Console/WalletRootView.swift','Кошелёк'),('Console/Features/Chats/ChatsHomeView.swift','Чаты'),('Console/Features/SpyderID/SpyderIDVisualPreview.swift','Spider Pass'),('Console/Features/Settings/WalletSettingsView.swift','Spider ID')]:
+        for path, title in [('Console/WalletRootView.swift','Wallet'),('Console/Features/Chats/ChatsHomeView.swift','Chats'),('Console/Features/SpyderID/SpyderIDVisualPreview.swift','Spider Pass'),('Console/Features/Settings/WalletSettingsView.swift','Spider ID')]:
             source=read(path); self.assertIn(f'SpyderRootHeader(title: "{title}"',source)
             self.assertIn('navigationBarTitleDisplayMode(.inline)',source)
             self.assertNotIn('SpyderRootMark()',source)

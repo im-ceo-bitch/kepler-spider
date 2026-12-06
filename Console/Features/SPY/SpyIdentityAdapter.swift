@@ -19,7 +19,9 @@ enum SpyIdentityAdapter {
         guard let certificate = try PersonalIdentityStore.unlock(role: .wallet, context: context),
               certificate.identityID == binding.identityID else { throw SpyError.authentication }
         try Task.checkCancellation()
-        let words = try WalletVault.revealForSigning(id: binding.accountID, reason: "Authenticate for SPY", context: context)
+        let signingContext = LAContext()
+        defer { signingContext.invalidate() }
+        let words = try WalletVault.revealForSigning(id: binding.accountID, reason: "Authenticate for SPY", context: signingContext)
         let canonical = try PersonalIdentity.canonicalPhrase(words.joined(separator: " "))
         guard try PersonalIdentity.identityID(canonical) == binding.identityID,
               try SpyderPersonalBinding.read() == binding else { throw SpyError.authentication }

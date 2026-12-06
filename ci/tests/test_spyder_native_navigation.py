@@ -18,8 +18,16 @@ class NativeNavigationTests(unittest.TestCase):
         self.assertNotIn('UIDesignRequiresCompatibility', plistlib.loads((ROOT/'Config/Console-Info.plist').read_bytes()))
         self.assertIn('SpyderIDVisualPreview(tabRoot: true, quickRequest: passRequest, onRootAvailability:', root)
         vault = read('Console/Features/SpyderID/SpyderIDVisualPreview.swift')
-        # Leaving the tab must cancel pending authentication before clearing secrets.
-        self.assertIn('.onDisappear { unlockJob?.cancel(); unlockJob = nil; store.lock() }', vault)
+        # Root tab owns its store; tab changes, background and explicit reset lock it. Navigation disappearance still cancels pending auth.
+        self.assertIn('.onDisappear {\n            unlockJob?.cancel(); unlockJob = nil\n            if !tabRoot || !store.unlocked { store.lock() }', vault)
+        reset = vault.split('private func reset() {', 1)[1].split('}', 1)[0]
+        self.assertLess(reset.index('unlockJob?.cancel()'), reset.index('store.lock()'))
+        self.assertIn('if phase == .background { reset() }', vault)
+        self.assertIn('.onChange(of: wallet.unlocked) { _, open in if !open { reset() } }', vault)
+        self.assertIn('@StateObject private var passStore = SpyderIDStore()', root)
+        self.assertIn('store: passStore)', root)
+        self.assertIn('if tab != .vault { passRequest = nil; passStore.lock() }', root)
+        self.assertIn('if phase == .background { requestedCards = false; fiat.lock(); passStore.lock() }', root)
         store = read('Console/Features/SpyderID/SpyderIDStore.swift')
         lock = store.split('func lock() {', 1)[1].split('func authorizeSensitiveAccess()', 1)[0]
         for token in ('generation = UUID()', 'context?.invalidate()', 'key = nil', 'records = []', 'unlocked = false'):

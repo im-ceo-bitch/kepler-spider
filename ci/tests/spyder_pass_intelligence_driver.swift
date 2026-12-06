@@ -25,6 +25,12 @@ import Foundation
         check(PassIntelligencePolicy.metadataCaption("пароль: Example") == nil, "secret caption")
         check(PassIntelligencePolicy.metadataCaption("test@example.com") == nil, "email caption")
         check(PassIntelligencePolicy.isRetrieval("Можешь найти договор?") , "natural search")
+        if case .account(let a) = PassChatCapture.parse("Google account\nEmail: demo@example.com\nPassword: AbC+42!") { check(a.password == "AbC+42!" && a.username == "demo@example.com", "typed account") } else { fatalError("typed account") }
+        if case .missingPassword(let a) = PassChatCapture.parse("Google account") { check(a.website == "accounts.google.com" && a.password.isEmpty, "missing password") } else { fatalError("missing password") }
+        if case .restricted = PassChatCapture.parse("private key: example") { check(true, "restricted capture") } else { fatalError("restricted capture") }
+        if case .secret(let title, let value) = PassChatCapture.parse("Cloudflare\nAPI key: Example_42!") { check(title == "Cloudflare API key" && value == "Example_42!", "typed API key") } else { fatalError("typed API key") }
+        if case .needsDescription = PassChatCapture.parse("Google GitHub account") { check(true, "ambiguous account") } else { fatalError("ambiguous account") }
+        if case .needsDescription = PassChatCapture.parse("Google account\nPassword: ********") { check(true, "masked account") } else { fatalError("masked account") }
         print("PASS \(count) intelligence scenarios")
     }
 }

@@ -9,7 +9,7 @@ class Intelligence(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp)/'policy'
             subprocess.run([swift, *[str(B/f) for f in ['SpyderPassLanguage.swift','SpyderPassChatCapture.swift','SpyderPassIntelligencePolicy.swift']], str(ROOT/'ci/tests/spyder_pass_intelligence_driver.swift'), '-o', str(exe)], check=True, timeout=60)
-            self.assertIn('PASS 20 intelligence scenarios', subprocess.check_output([str(exe)],text=True,timeout=15))
+            self.assertIn('PASS 26 intelligence scenarios', subprocess.check_output([str(exe)],text=True,timeout=15))
     def test_protected_asset_scope(self):
         self.assertIn('original.sensitiveNote ? "Protected media"', (B/'SpyderPassPortable.swift').read_text())
         self.assertIn('categoryLabel == "Protected media"', (ROOT/'Shared/SpyderID/SpyderIDModels.swift').read_text())

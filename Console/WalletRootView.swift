@@ -18,6 +18,7 @@ struct WalletRootView: View {
     @State private var moneyMode: MoneyMode = .crypto
     @State private var requestedCards = false
     @StateObject private var fiat = SpyderPayModel()
+    @StateObject private var passStore = SpyderIDStore()
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var chat: SpyderChatStore
     @State private var showingLinkInvite = false
@@ -90,7 +91,7 @@ struct WalletRootView: View {
             // Unmount the sensitive vault when another tab is selected, even if TabView caches it.
             ZStack {
                 if selectedTab == .vault {
-                    SpyderIDVisualPreview(tabRoot: true, quickRequest: passRequest, onRootAvailability: { passRootAvailable = $0 })
+                    SpyderIDVisualPreview(tabRoot: true, quickRequest: passRequest, onRootAvailability: { passRootAvailable = $0 }, store: passStore)
                 }
                 else { Color.clear }
             }
@@ -202,7 +203,7 @@ struct WalletRootView: View {
         .onChange(of: moneyMode) { _, mode in
             if mode == .crypto { requestedCards = false; fiat.lock() }
         }
-        .onChange(of: selectedTab) { _, tab in if tab != .vault { passRequest = nil }; openRequestedCards() }
+        .onChange(of: selectedTab) { _, tab in if tab != .vault { passRequest = nil; passStore.lock() }; openRequestedCards() }
         .onChange(of: fiat.connected) { _, _ in openRequestedCards() }
         .onChange(of: fiat.busy) { _, _ in openRequestedCards() }
         .onChange(of: requestedCards) { _, _ in openRequestedCards() }
@@ -212,10 +213,10 @@ struct WalletRootView: View {
         moneyRoot
         .onChange(of: selectedTab) { _, tab in if tab != .wallet { requestedCards = false; fiat.lock() } }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { requestedCards = false; fiat.lock() }
+            if phase == .background { requestedCards = false; fiat.lock(); passStore.lock() }
             else if phase == .active { openRequestedCards() }
         }
-        .onDisappear { fiat.lock() }
+        .onDisappear { fiat.lock(); passStore.lock() }
         .background(WalletTheme.canvas.ignoresSafeArea())
     }
 

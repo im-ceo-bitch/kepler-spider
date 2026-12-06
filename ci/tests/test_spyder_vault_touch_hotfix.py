@@ -16,7 +16,10 @@ class VaultTouchHotfix(unittest.TestCase):
         self.assertLess(view.index('if store.unlocked {'), view.index('NavigationStack(path: $path)'))
         self.assertEqual(view.count('SpyderVaultSearchField(query: $query'), 2)
         self.assertIn('if phase == .background { reset() }', view)
-        self.assertIn('unlockJob?.cancel(); unlockJob = nil; store.lock()', view)
+        self.assertIn('unlockJob?.cancel(); unlockJob = nil\n            if !tabRoot || !store.unlocked { store.lock() }', view)
+        reset = view.split('private func reset() {', 1)[1].split('}', 1)[0]
+        self.assertLess(reset.index('unlockJob?.cancel()'), reset.index('store.lock()'))
+        self.assertIn('.onChange(of: wallet.unlocked) { _, open in if !open { reset() } }', view)
         store = src('Console/Features/SpyderID/SpyderIDStore.swift')
         unlock = store.split('func unlock(accounts: [String]) async {', 1)[1].split('func lock()', 1)[0]
         setup = src('Console/Features/SpyderID/SpyderPersonalSetup.swift')

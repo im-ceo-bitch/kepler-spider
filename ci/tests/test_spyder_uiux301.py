@@ -32,7 +32,11 @@ class HotfixTests(unittest.TestCase):
         self.assertIn('unlockJob?.cancel()',s)
         self.assertIn('.privacySensitive().modifier(SIDPrivacyShield())',s)
         self.assertIn('if phase == .background { reset() }',s)
-        self.assertIn('.onDisappear { unlockJob?.cancel(); unlockJob = nil; store.lock() }',s)
+        self.assertIn('.onDisappear {\n            unlockJob?.cancel(); unlockJob = nil\n            if !tabRoot || !store.unlocked { store.lock() }', s)
+        reset = s.split('private func reset() {', 1)[1].split('}', 1)[0]
+        self.assertLess(reset.index('unlockJob?.cancel()'), reset.index('store.lock()'))
+        self.assertIn('if phase == .background { reset() }', s)
+        self.assertIn('.onChange(of: wallet.unlocked) { _, open in if !open { reset() } }', s)
         store=source('Console/Features/SpyderID/SpyderIDStore.swift')
         for x in ('SpyderPersonalSetup.shared.openForPass(accounts: accounts, context: auth)', 'withTaskCancellationHandler', 'onCancel: { auth.invalidate() }', 'guard token == generation, !Task.isCancelled else { return }'):
             self.assertIn(x,store)

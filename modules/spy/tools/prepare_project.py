@@ -9,7 +9,7 @@ s=s.replace(anchor,'    dependencies:\n      - framework: modules/spy/build/SpyC
 anchor='      - path: Shared/SpyderID\n'; assert s.count(anchor)==1
 s=s.replace(anchor,anchor+'      - path: modules/spy/bindings/swift\n')
 anchor='        SWIFT_VERSION: 5.10\n'; assert s.count(anchor)>=1
-s=s.replace(anchor,anchor+'        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SPY_EXPERIMENTAL"\n',1)
+s=s.replace(anchor,anchor+'        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SPY_EXPERIMENTAL"\n        SWIFT_INCLUDE_PATHS: "$(inherited) $(SRCROOT)/modules/spy/bindings/c-api"\n',1)
 anchor='INFOPLIST_FILE: Config/Console-Info.plist'; assert s.count(anchor)==1
 s=s.replace(anchor,'INFOPLIST_FILE: Config/Console-SPY-Experimental.plist')
 (root/'project.spy.generated.yml').write_text(s)
