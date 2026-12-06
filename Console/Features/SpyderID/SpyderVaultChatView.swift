@@ -115,6 +115,9 @@ import UIKit
             rootLink(sidText("Документы", "Documents"), symbol: "doc.text", route: .catalog(.documents))
             rootLink(sidText("Все данные", "All data"), symbol: "folder", route: .catalog(nil))
             rootLink(sidText("Резервные копии", "Backups"), symbol: "externaldrive", route: .data)
+#if SPY_EXPERIMENTAL
+            rootLink(sidText("SPY-файлы", "SPY files"), symbol: "doc.badge.lock", route: .spyFiles)
+#endif
         }
     }
     private func rootLink(_ title: String, symbol: String, route: SIDVaultRoute) -> some View {

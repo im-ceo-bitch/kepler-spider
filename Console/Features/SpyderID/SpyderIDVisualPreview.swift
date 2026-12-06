@@ -57,6 +57,9 @@ struct SIDPage<Content: View>: View {
 }
 
 enum SIDVaultRoute: Hashable {
+#if SPY_EXPERIMENTAL
+    case spyFiles
+#endif
     case library, catalog(SpyderIDKind?), passkeys, record(UUID), chat, capture, smart(PassSmartCategory), collections, collection(String), data, backup, security, cloud, drive
 }
 
@@ -117,6 +120,9 @@ struct SpyderIDVisualPreview: View {
                                 case .cloud: PassCloudView().environmentObject(store)
                                 case .drive: PassDriveView().environmentObject(store)
                                 case .security: SIDSettingsView().environmentObject(store).environmentObject(wallet)
+#if SPY_EXPERIMENTAL
+                                case .spyFiles: SpyFileView()
+#endif
                                 }
                             }.toolbar(.hidden, for: .tabBar).toolbar(.visible, for: .navigationBar)
                         }
@@ -259,6 +265,11 @@ struct SpyderIDVisualPreview: View {
             SIDRecordList(items: searching ? matches : Array(matches.prefix(5)))
             if let error = store.error { Text(error).font(.footnote).foregroundStyle(.red) }
             Divider()
+#if SPY_EXPERIMENTAL
+            NavigationLink(value: SIDVaultRoute.spyFiles) {
+                HStack { Label(sidText("SPY-файлы", "SPY files"), systemImage: "doc.badge.lock"); Spacer(); Image(systemName: "chevron.right").font(.caption) }.frame(minHeight: 52)
+            }.buttonStyle(.plain)
+#endif
             NavigationLink(value: SIDVaultRoute.data) {
                 HStack { Label(sidText("Данные и резервные копии", "Data and backups"), systemImage: "externaldrive"); Spacer(); Image(systemName: "chevron.right").font(.caption) }.frame(minHeight: 52)
             }.buttonStyle(.plain)

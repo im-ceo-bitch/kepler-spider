@@ -14,6 +14,9 @@ struct ConsoleApp: App {
     // Fixed for this process launch: do not remount the wallet or replay the splash
     // when authentication, settings or scenePhase changes.
     @State private var startupMotion: SpyderLaunchMotion?
+#if SPY_EXPERIMENTAL
+    @State private var incomingSpy: SpyIncomingFile?
+#endif
 
     init() {
         PassTemporaryMedia.cleanStale()
@@ -123,10 +126,25 @@ struct ConsoleApp: App {
                 publicAssets.applyMarketQuotes(quotes)
             }
             .onOpenURL { url in
+#if SPY_EXPERIMENTAL
+                if url.isFileURL && url.pathExtension.lowercased() == "spy" {
+                    incomingSpy = SpyIncomingFile(url: url)
+                    return
+                }
+#endif
                 if let code = SpyderInviteLink.code(from: url.absoluteString) {
                     spyderChat.pendingInviteCode = code
                 }
             }
+#if SPY_EXPERIMENTAL
+            .sheet(item: $incomingSpy) { file in
+                NavigationStack {
+                    SpyFileView(incoming: file.url)
+                        .environmentObject(walletAccess)
+                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button(sidText("Закрыть", "Close")) { incomingSpy = nil } } }
+                }
+            }
+#endif
             .preferredColorScheme(preferredScheme)
             .environment(\.locale, Locale(identifier: language))
             .tint(WalletTheme.ink)

@@ -1,0 +1,23 @@
+test_all_truncations (test_foundation.FoundationTests.test_all_truncations) ... ok
+test_authenticated_invalid_inner_payload (test_foundation.FoundationTests.test_authenticated_invalid_inner_payload) ... ok
+test_fresh_randomness (test_foundation.FoundationTests.test_fresh_randomness) ... ok
+test_golden_vector (test_foundation.FoundationTests.test_golden_vector) ... ok
+test_header_or_payload_tampering (test_foundation.FoundationTests.test_header_or_payload_tampering) ... ok
+test_invalid_count_duplicate (test_foundation.FoundationTests.test_invalid_count_duplicate) ... ok
+test_invalid_filenames (test_foundation.FoundationTests.test_invalid_filenames) ... ok
+test_invalid_mime (test_foundation.FoundationTests.test_invalid_mime) ... ok
+test_malformed_header_rejected_before_kdf (test_foundation.FoundationTests.test_malformed_header_rejected_before_kdf) ... ok
+test_minimal_file (test_foundation.FoundationTests.test_minimal_file) ... ok
+test_password_limits_and_exact_utf8 (test_foundation.FoundationTests.test_password_limits_and_exact_utf8) ... ok
+test_payload_lengths (test_foundation.FoundationTests.test_payload_lengths) ... ok
+test_plaintext_not_visible (test_foundation.FoundationTests.test_plaintext_not_visible) ... ok
+test_random_input_parser (test_foundation.FoundationTests.test_random_input_parser) ... ok
+test_renaming_does_not_change_bytes_or_access (test_foundation.FoundationTests.test_renaming_does_not_change_bytes_or_access) ... ok
+test_roundtrip (test_foundation.FoundationTests.test_roundtrip) ... ok
+test_size_bound (test_foundation.FoundationTests.test_size_bound) ... ok
+test_wrong_password (test_foundation.FoundationTests.test_wrong_password) ... ok
+
+----------------------------------------------------------------------
+Ran 18 tests in 1.202s
+
+OK
