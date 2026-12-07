@@ -47,4 +47,12 @@ final class IdentityTests: XCTestCase {
         XCTAssertFalse(PersonalPairingTransport.accepts("SPP1-RES:YQ==", prefix: "SPP1-REQ:"))
         XCTAssertTrue(PersonalPairingTransport.accepts("SPP1-REQ:YQ==", prefix: "SPP1-REQ:"))
     }
+    func testConsensusPairingProofVector() throws {
+        let template = #"{"version":1,"chain_id":"spider-identity-devnet-1","genesis_hash":"abababababababababababababababababababababababababababababababab","identity_id":"36a9900ad2acddb5903c2974e3656f042cc524e85b7830e4d8fb006ec19303e1","sequence":1,"valid_from":2,"valid_until":130,"author_key":"8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394","operation":{"kind":"device_enroll","device_key":"ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d1","role":"wallet"}}"#
+        let payload = try JSONDecoder().decode(IdentityConsensusPairing.Payload.self, from: Data(template.utf8))
+        let proof = try IdentityConsensusPairing.proofBytes(payload, role: .wallet)
+        XCTAssertEqual(hex(proof), "5350494445522f4944454e544954592f4b45592d50524f4f462f563100000000cd5350494445522f4944454e544954592f4f502f56310001000000187370696465722d6964656e746974792d6465766e65742d31abababababababababababababababababababababababababababababababab36a9900ad2acddb5903c2974e3656f042cc524e85b7830e4d8fb006ec19303e10000000000000001000000000000000200000000000000828139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b39402ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d101")
+        XCTAssertThrowsError(try IdentityConsensusPairing.proofBytes(payload, role: .kelvin))
+    }
+
 }

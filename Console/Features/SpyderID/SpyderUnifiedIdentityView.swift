@@ -14,6 +14,12 @@ struct SpyderWalletIdentityContent: View {
     @EnvironmentObject private var wallet: WalletAccess
     @Environment(\.scenePhase) private var phase
     @State private var identity: String?
+    @State private var pairingDeviceKey = ""
+    @State private var pairingTemplate = ""
+    @State private var pairingGenesis = ""
+    @State private var pairingController = ""
+    @State private var pairingResponse = ""
+    @State private var pairingBusy = false
     @State private var nickname = ""
     @State private var status: String?
     var body: some View {
@@ -33,6 +39,17 @@ struct SpyderWalletIdentityContent: View {
                                 UserDefaults.standard.set(value, forKey: "spyder.identity.localname.v1." + identity); nickname = value
                                 status = sidText("Метка сохранена только на устройстве.", "Label saved on this device only.")
                             }.buttonStyle(SpyderActionButtonStyle(.secondary))
+                    }
+                    if !pairingDeviceKey.isEmpty {
+                        DisclosureGroup("Identity Devnet · 0 SPD") {
+                            Text("Test identities only. Compare the network genesis and controller key directly with your trusted Root device. This creates a signed request, not a confirmed registration.").font(.footnote)
+                            Text(pairingDeviceKey).font(.footnote.monospaced()).textSelection(.enabled)
+                            TextField("Trusted genesis hash", text: $pairingGenesis).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            TextField("Trusted controller key", text: $pairingController).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            TextField("Root pairing template JSON", text: $pairingTemplate, axis: .vertical).lineLimit(2...5).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            Button("Sign device request · free") { signPairing(identity) }.buttonStyle(SpyderActionButtonStyle(.secondary)).disabled(pairingBusy || pairingGenesis.count != 64 || pairingController.count != 64 || pairingTemplate.isEmpty)
+                            if !pairingResponse.isEmpty { Text(pairingResponse).font(.caption.monospaced()).textSelection(.enabled); ShareLink(item: pairingResponse) { Label("Share signed request", systemImage: "square.and.arrow.up") } }
+                        }
                     }
                 } else {
                     Button { unlock() } label: { Label(sidText("Показать ID", "Show ID"), systemImage: "faceid") }
@@ -56,12 +73,24 @@ struct SpyderWalletIdentityContent: View {
                 let prepared = try await SpyderPersonalSetup.shared.prepare(accounts: wallet.accounts.map(\.id), context: context)
                 guard wallet.unlocked, phase == .active else { return }
                 let id = prepared.binding.identityID
-                identity = id; nickname = UserDefaults.standard.string(forKey: "spyder.identity.localname.v1." + id) ?? ""; status = nil
+                identity = id; pairingDeviceKey = IdentityConsensusPairing.deviceKey(prepared.certificate); nickname = UserDefaults.standard.string(forKey: "spyder.identity.localname.v1." + id) ?? ""; status = nil
             } catch { status = error.localizedDescription }
         }
     }
 
-    private func reset() { identity = nil; nickname = ""; status = nil }
+    private func signPairing(_ expected: String) {
+        guard wallet.unlocked, !pairingBusy else { return }; pairingBusy = true
+        let template = pairingTemplate, genesis = pairingGenesis, controller = pairingController
+        Task { @MainActor in
+            defer { pairingBusy = false }
+            do {
+                let response = try await PersonalIdentityStore.consensusPairingRequest(role: .wallet, template: template, expectedGenesis: genesis, expectedController: controller, expectedIdentity: expected)
+                guard wallet.unlocked, phase == .active, identity == expected else { return }
+                pairingResponse = response; status = "Signed request only. Approve on Root and verify certified state."
+            } catch { if identity == expected { status = error.localizedDescription } }
+        }
+    }
+    private func reset() { identity = nil; nickname = ""; status = nil; pairingDeviceKey = ""; pairingTemplate = ""; pairingGenesis = ""; pairingController = ""; pairingResponse = "" }
 }
 
 struct SpyderConnectedAccountsView: View {
