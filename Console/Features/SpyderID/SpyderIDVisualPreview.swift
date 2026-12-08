@@ -85,6 +85,7 @@ struct SpyderIDVisualPreview: View {
     @State private var quickSheet = false
     @State private var unlockJob: Task<Void, Never>?
     @State private var connectShown = false
+    @State private var openAfterConnection = false
     @State private var openLibraryAfterUnlock = false
     @State private var query = ""
     @State private var path: [SIDVaultRoute] = []
@@ -156,7 +157,9 @@ struct SpyderIDVisualPreview: View {
         .onDisappear { onRootAvailability?(false) }
         .privacySensitive().modifier(SIDPrivacyShield())
         .sheet(isPresented: $connectShown, onDismiss: {
-            if store.passVerifiedModel != nil && scenePhase == .active && !store.unlocked { openVault() }
+            if store.passVerifiedModel != nil && !store.unlocked {
+                if scenePhase == .active { openVault() } else { openAfterConnection = true }
+            }
         }) { NavigationStack { PassChatGPTSettingsView(connectionOnly: true).environmentObject(store) }.spyderNativeSheetChrome() }
         .task(id: scenePhase) {
             guard scenePhase == .active, !connectShown else { return }
@@ -166,6 +169,10 @@ struct SpyderIDVisualPreview: View {
         .sheet(item: $editor) { value in SIDEditView(initial: value).environmentObject(store).environmentObject(wallet).spyderNativeSheetChrome() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { reset() }
+            if phase == .active && openAfterConnection && !connectShown {
+                openAfterConnection = false
+                if store.passVerifiedModel != nil && !store.unlocked { openVault() }
+            }
             // Do not synchronously reread/decrypt the vault as Face ID returns to active.
             // Extension writes are reconciled by the next authenticated open.
         }

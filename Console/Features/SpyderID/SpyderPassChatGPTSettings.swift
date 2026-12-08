@@ -26,14 +26,11 @@ import Security
     }
 }
 
-@MainActor struct PassChatGPTSettingsView: View {
+@MainActor private struct PassLegacyChatGPTSettingsView: View {
     @EnvironmentObject private var store: SpyderIDStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var connection: PassChatGPTConnection?
-    @State private var origin = ""
-    @State private var workspace = ""
-    @State private var token = ""
     @State private var selected = ""
     @State private var status: PassChatGPTStatus?
     @State private var errorCode: String?
@@ -53,11 +50,8 @@ import Security
                 Text(sidText("Подключение через OpenClaw на доверенном Mac. Содержимое сейфа не передаётся. В чат отправляется только безопасное описание или текст, который вы проверили.", "Connect through OpenClaw on a trusted Mac. Vault contents are not sent. Chat sends only safe descriptions or text you have reviewed.")).font(.footnote).foregroundStyle(WalletTheme.secondary)
             }
             if connection == nil {
-                Section(sidText("Доверенный Mac", "Trusted Mac")) {
-                    TextField("https://…", text: $origin).textContentType(.URL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    TextField("Workspace UUID", text: $workspace).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    SecureField(sidText("Ключ подключения", "Pairing token"), text: $token).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Button(sidText("Сохранить подключение", "Save connection"), action: pair).disabled(origin.isEmpty || workspace.isEmpty || token.isEmpty)
+                Section {
+                    Text(sidText("Сохранённого подключения OpenClaw нет. Используйте вход через ChatGPT.", "No saved OpenClaw connection. Use Sign in with ChatGPT.")).foregroundStyle(WalletTheme.secondary)
                 }
             } else {
                 Section(sidText("Аккаунт", "Account")) {
@@ -99,17 +93,10 @@ import Security
         .confirmationDialog(sidText("Отключить ChatGPT на Mac?", "Disconnect ChatGPT on the Mac?"), isPresented: $confirmDisconnect) { Button(sidText("Отключить", "Disconnect"), role: .destructive) { run(.disconnect) } }
         .confirmationDialog(sidText("Удалить пару с этого устройства?", "Forget this device pairing?"), isPresented: $confirmForget) { Button(sidText("Удалить", "Forget"), role: .destructive, action: forget) }
         .task { if allowed { connection = PassChatGPTKeychain.read(); selected = UserDefaults.standard.string(forKey: modelKey) ?? ""; if connection != nil { run(.status) } } }
-        .onChange(of: store.unlocked) { _, open in if !open && !connectionOnly { suspend(); connection = nil; token = ""; origin = ""; workspace = ""; dismiss() } }
-        .onChange(of: phase) { _, value in if value == .background { suspend(); token = "" } else if value == .active, allowed, connection != nil, job == nil { run(.status) } }
-        .onDisappear { suspend(); token = "" }
+        .onChange(of: store.unlocked) { _, open in if !open && !connectionOnly { suspend(); connection = nil; dismiss() } }
+        .onChange(of: phase) { _, value in if value == .background { suspend() } else if value == .active, allowed, connection != nil, job == nil { run(.status) } }
+        .onDisappear { suspend() }
         .privacySensitive().modifier(SIDPrivacyShield())
-    }
-    private func pair() {
-        guard allowed else { return }
-        do {
-            let value = try PassChatGPTConnection(origin: origin, workspace: workspace, token: token.trimmingCharacters(in: .whitespacesAndNewlines))
-            try PassChatGPTKeychain.save(value); store.setPassConnection(nil); connection = value; token = ""; workspace = ""; origin = ""; run(.status)
-        } catch { errorCode = (error as? PassChatGPTError)?.code ?? "KEYCHAIN_FAILURE" }
     }
     private func forget() {
         do { try PassChatGPTKeychain.remove(); store.setPassConnection(nil); connection = nil; status = nil; selected = ""; errorCode = nil; UserDefaults.standard.removeObject(forKey: modelKey) }
@@ -151,6 +138,7 @@ import Security
                 }
                 if let model = value.confirmedModel {
                     selected = model; UserDefaults.standard.set(model, forKey: modelKey)
+                    UserDefaults.standard.set("bridge", forKey: PassSIWCAccount.selectionKey)
                     store.setPassConnection(model)
                     if connectionOnly { dismiss() }
                 } else {
@@ -186,6 +174,93 @@ import Security
     }
 }
 
+
+/// New connections use the registered mobile Sign in with ChatGPT flow. Existing
+/// private OpenClaw pairs remain usable; they are not a prerequisite for mobile login.
+@MainActor struct PassChatGPTSettingsView: View {
+    @EnvironmentObject private var store: SpyderIDStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var job: Task<Void, Never>?
+    @State private var attempt = UUID()
+    @State private var errorCode: String?
+    @State private var started = false
+    @State private var legacy = false
+    @State private var confirmLogout = false
+    let connectionOnly: Bool
+    init(connectionOnly: Bool = false) { self.connectionOnly = connectionOnly }
+    private var account: PassSIWCAccount { .shared }
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 24) {
+                Image("PassChatGPTMark").resizable().renderingMode(.template).scaledToFit().frame(width: 64, height: 64).accessibilityHidden(true)
+                Text(account.connected ? "ChatGPT" : sidText("Подключить ChatGPT", "Connect ChatGPT")).font(.largeTitle.bold())
+                Text(sidText("Войдите в свой аккаунт ChatGPT и разрешите использование доступных моделей. Ваши секреты остаются в локальном сейфе.", "Sign in to your ChatGPT account and allow access to eligible models. Your secrets remain in the local vault.")).foregroundStyle(WalletTheme.secondary).multilineTextAlignment(.center)
+                if let email = account.email { Text(email).font(.subheadline).privacySensitive() }
+                if job != nil {
+                    ProgressView(sidText("Подключаем ChatGPT…", "Connecting ChatGPT…"))
+                    Button(sidText("Отменить", "Cancel"), action: stop).buttonStyle(SpyderActionButtonStyle(.secondary))
+                } else {
+                    Button("Continue with ChatGPT") { connect(restore: false) }.buttonStyle(SpyderActionButtonStyle(.primary))
+                    if account.connected {
+                        Button(sidText("Проверить подключение", "Check connection")) { connect(restore: true) }.buttonStyle(SpyderActionButtonStyle(.secondary))
+                        Button(sidText("Отключить аккаунт", "Disconnect account"), role: .destructive) { confirmLogout = true }.frame(minHeight:44)
+                    }
+                }
+                if let code = errorCode {
+                    Text(explanation(code)).foregroundStyle(WalletTheme.secondary).font(.footnote).multilineTextAlignment(.center)
+                    Text(code).font(.caption.monospaced()).foregroundStyle(WalletTheme.secondary)
+                    if code == "REVOCATION_UNCONFIRMED", let url=URL(string:"https://chatgpt.com/#settings/ConnectedApps") { Link(sidText("Управлять подключениями ChatGPT", "Manage ChatGPT connections"), destination:url) }
+                }
+                if !account.connected, PassChatGPTKeychain.read() != nil, job == nil {
+                    Button(sidText("Использовать ранее настроенный OpenClaw", "Use existing OpenClaw connection")) { legacy = true }.font(.footnote).frame(minHeight:44)
+                }
+            }.frame(maxWidth: 460).padding(WalletTheme.pageInset).frame(maxWidth:.infinity)
+        }.background(WalletTheme.canvas).foregroundStyle(WalletTheme.ink)
+        .navigationTitle("ChatGPT").navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement:.topBarTrailing) { Button(sidText("Готово", "Done")) { stop(); dismiss() } } }
+        .task { if connectionOnly && !started { started=true; connect(restore: account.connected) } }
+        .onDisappear { stop() }
+        .sheet(isPresented:$legacy, onDismiss: { if connectionOnly, store.passVerifiedModel != nil { dismiss() } }) { NavigationStack { PassLegacyChatGPTSettingsView(connectionOnly: true).environmentObject(store) }.spyderNativeSheetChrome() }
+        .confirmationDialog(sidText("Отключить ChatGPT?", "Disconnect ChatGPT?"),isPresented:$confirmLogout) {
+            Button(sidText("Отключить", "Disconnect"),role:.destructive) { disconnect() }
+        }
+        .privacySensitive().modifier(SIDPrivacyShield())
+    }
+    private func connect(restore:Bool) {
+        guard job==nil else{return}; let id=UUID();attempt=id;errorCode=nil
+        job=Task { @MainActor in
+            defer { if attempt==id {job=nil} }
+            do {
+                let model: String
+                if restore { model=try await account.verify(preferred: UserDefaults.standard.string(forKey:"spyder.pass.chatgpt.selected.v1")) }
+                else { model=try await account.signIn() }
+                try Task.checkCancellation();guard attempt==id else{return}
+                UserDefaults.standard.set(model,forKey:"spyder.pass.chatgpt.selected.v1");store.setPassConnection(model)
+                if connectionOnly { dismiss() }
+            } catch is CancellationError {} catch {
+                guard attempt==id,!Task.isCancelled else{return}
+                store.setPassConnection(nil);errorCode=(error as? PassChatGPTError)?.code ?? "AUTH_FAILED"
+            }
+        }
+    }
+    private func stop(){attempt=UUID();job?.cancel();job=nil;account.cancelLogin()}
+    private func disconnect(){guard job==nil else{return};let id=UUID();attempt=id;errorCode=nil;store.setPassConnection(nil);UserDefaults.standard.removeObject(forKey:"spyder.pass.chatgpt.selected.v1");job=Task { @MainActor in
+        defer {if attempt==id {job=nil}}
+        do {try await account.signOut()} catch {if attempt==id {errorCode=(error as? PassChatGPTError)?.code ?? "AUTH_FAILED"}}
+    }}
+    private func explanation(_ code:String)->String {
+        switch code {
+        case "SIWC_NOT_CONFIGURED":return sidText("В этой сборке ещё не зарегистрирован мобильный OAuth-клиент Spider. Требуется настройка разработчиком; вводить ключи пользователю не нужно.", "This build does not have a registered Spider mobile OAuth client. Developer setup is required; users do not need to enter keys.")
+        case "SIWC_OS_REQUIRED":return sidText("Для защищённого возврата из браузера требуется iOS 17.4 или новее.", "Secure browser return requires iOS 17.4 or later.")
+        case "PLAN_ACCESS_DENIED":return sidText("ChatGPT не разрешил использовать модели по подписке для этого приложения. Проверь разрешения аккаунта.", "ChatGPT has not granted plan model access to this app. Check your account permissions.")
+        case "USAGE_LIMIT":return sidText("Достигнут лимит ChatGPT. Платный API автоматически не подключается.", "ChatGPT usage limit reached. No automatic paid API fallback.")
+        case "AUTH_EXPIRED":return sidText("Срок авторизации истёк. Войдите снова.", "Authorization expired. Sign in again.")
+        case "REVOCATION_UNCONFIRMED":return sidText("Локальный выход выполнен, но отзыв сессии в OpenAI не подтверждён. Проверь подключения в настройках ChatGPT.", "Signed out locally, but remote revocation is not confirmed. Check connections in ChatGPT settings.")
+        case "AUTH_CANCELLED":return sidText("Вход отменён.", "Sign-in cancelled.")
+        default:return sidText("Не удалось подтвердить подключение. Попробуйте ещё раз.", "Connection could not be verified. Try again.")
+        }
+    }
+}
 
 /// Provider choice is independent of the encrypted vault and never opens it implicitly.
 @MainActor struct PassProviderCards: View {

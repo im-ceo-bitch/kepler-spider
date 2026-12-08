@@ -28,7 +28,7 @@ import UIKit
     @State private var reviewBlocked = false
     @State private var pendingDisplay: String?
     @State private var cloudOperation: UUID?
-    @State private var cloudClient: PassChatGPTClient?
+    @State private var cloudClient: PassChatGPTRoute?
     @State private var jobID = UUID()
     @State private var voiceJob: Task<Void, Never>?
     @State private var settings = false
@@ -392,7 +392,7 @@ import UIKit
         }
         if let followUp = PassContextSearch.followUp(text) { resolveFollowUp(followUp); return }
         if PassIntelligencePolicy.isRetrieval(text) {
-            if PassChatGPTKeychain.read() == nil { searchLocal(text); consumed(); return }
+            if PassChatGPTRoute.current() == nil { searchLocal(text); consumed(); return }
             if let safe = publicSearchDescription(text) { sendCloud(input: safe, original: text, candidate: nil); return }
             // Exact private queries do not require a cloud round trip or a privacy modal.
             let local = PassContextSearch.search(store.records, original: text)
@@ -445,7 +445,7 @@ import UIKit
         classify(record, descriptor: "Capture an account for public service " + service + ". Category: Account.")
     }
     private func classify(_ record: SpyderIDRecord, descriptor: String) {
-        guard PassChatGPTKeychain.read() != nil, UserDefaults.standard.string(forKey: "spyder.pass.chatgpt.selected.v1") != nil else { saveCandidate(record); return }
+        guard PassChatGPTRoute.current() != nil, UserDefaults.standard.string(forKey: "spyder.pass.chatgpt.selected.v1") != nil else { saveCandidate(record); return }
         sendCloud(input: descriptor, original: "", candidate: record)
     }
     private func saveCandidate(_ record: SpyderIDRecord) {
@@ -477,7 +477,7 @@ import UIKit
             else { openReview(original); reviewBlocked = true }
             return
         }
-        guard let connection = PassChatGPTKeychain.read(), let model = UserDefaults.standard.string(forKey: "spyder.pass.chatgpt.selected.v1"), PassChatGPTStatus.validModel(model) else {
+        guard let client = PassChatGPTRoute.current(), let model = UserDefaults.standard.string(forKey: "spyder.pass.chatgpt.selected.v1"), PassChatGPTStatus.validModel(model) else {
             if let candidate { saveCandidate(candidate) } else if PassIntelligencePolicy.isRetrieval(original) { searchLocal(original); consumed() } else { add(sidText("ChatGPT", "ChatGPT"), sidText("Подключи и проверь модель ChatGPT в настройках.", "Connect and verify your ChatGPT model in settings.")); settings = true }; return
         }
         let context = candidate == nil ? PassCloudPrivacy.priorInputs(turns.suffix(4).compactMap(\.cloudInput), secrets: secrets) : []
@@ -485,7 +485,7 @@ import UIKit
         let previousIDs = candidate == nil ? (turns.last?.records ?? []) : []
         do { prompt = try PassChatPlan.prompt(input: input, context: context, capture: candidate != nil, previousResults: !previousIDs.isEmpty) }
         catch { add("ChatGPT", sidText("Запрос слишком длинный. Сократи текст для ChatGPT.", "Request too long. Shorten the reviewed text.")); return }
-        let client = PassChatGPTClient(connection: connection); let session = store.passSession; let job = UUID(); jobID = job
+        let session = store.passSession; let job = UUID(); jobID = job
         processing = true; focused = false; cloudClient = client; pendingDisplay = candidate == nil ? input : sidText("Сохранить защищённую запись", "Save protected item")
         captureJob = Task { @MainActor in
             defer { if jobID == job { processing = false; captureJob = nil; cloudOperation = nil; cloudClient = nil; pendingDisplay = nil } }

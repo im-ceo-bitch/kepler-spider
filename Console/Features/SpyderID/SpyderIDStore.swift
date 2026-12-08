@@ -31,16 +31,15 @@ final class SpyderIDStore: ObservableObject {
     }
     func refreshPassConnection() async {
         guard !passConnectionChecking else { return }
-        guard let connection = PassChatGPTKeychain.read() else { setPassConnection(nil); return }
+        guard let client = PassChatGPTRoute.current() else { setPassConnection(nil); return }
         let id = UUID(); passConnectionGeneration = id; passConnectionChecking = true
         defer { if passConnectionGeneration == id { passConnectionChecking = false } }
         do {
-            let client = PassChatGPTClient(connection: connection)
             var status = try await client.request(.status)
             let saved = UserDefaults.standard.string(forKey: "spyder.pass.chatgpt.selected.v1")
             let deadline = ContinuousClock().now.advanced(by: .seconds(120))
             guard !Task.isCancelled, passConnectionGeneration == id else { return }
-            if let saved, PassChatGPTStatus.validModel(saved), status.state == "unknown" {
+            if status.state == "unknown" {
                 let op = UUID(); status = try await client.request(.inspect, operation: op)
                 status = try await client.awaitCompletion(status, operation: op, deadline: deadline)
             }
