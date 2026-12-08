@@ -24,7 +24,8 @@ class PassBlock01(unittest.TestCase):
         self.assertIn('if phase == .background { reset() }', v)
         self.assertIn('.onChange(of: wallet.unlocked) { _, open in if !open { reset() } }', v)
         self.assertIn('SIDPage {',v)
-        self.assertIn('                    locked\n',v)
+        self.assertIn('PassProviderCards(checking:',v)
+        self.assertIn('locked\n',v)
     def test_local_intelligence_and_real_composer(self):
         view = read(BASE+'SpyderVaultChatView.swift')
         self.assertIn('import NativeComposerKit',view)

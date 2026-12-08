@@ -60,5 +60,5 @@ class NativeComponentsIntegration(unittest.TestCase):
         self.assertIn('if startupMotion == .signature',app)
         self.assertIn('SpyderMotionKeys.nativeSplashMigrated',app)
         self.assertIn('choice != .simple',app)
-        self.assertIn('if scenePhase != .active',app)
+        self.assertNotIn('if scenePhase != .active {\n                    Color("SpyderLaunchCanvas")',app)
 if __name__ == '__main__': unittest.main()

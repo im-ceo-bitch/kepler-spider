@@ -22,6 +22,42 @@ final class SpyderIDStore: ObservableObject {
     private var passLogoFailures: Set<String> = []
     private var passAutoJob: Task<Void, Never>?
     @Published private(set) var passAutoStatus: String?
+    @Published private(set) var passVerifiedModel: String?
+    @Published private(set) var passConnectionChecking = false
+    private var passConnectionGeneration = UUID()
+    func setPassConnection(_ model: String?) {
+        passConnectionGeneration = UUID(); passConnectionChecking = false
+        passVerifiedModel = model.flatMap { PassChatGPTStatus.validModel($0) ? $0 : nil }
+    }
+    func refreshPassConnection() async {
+        guard !passConnectionChecking else { return }
+        guard let connection = PassChatGPTKeychain.read() else { setPassConnection(nil); return }
+        let id = UUID(); passConnectionGeneration = id; passConnectionChecking = true
+        defer { if passConnectionGeneration == id { passConnectionChecking = false } }
+        do {
+            let client = PassChatGPTClient(connection: connection)
+            var status = try await client.request(.status)
+            let saved = UserDefaults.standard.string(forKey: "spyder.pass.chatgpt.selected.v1")
+            let deadline = ContinuousClock().now.advanced(by: .seconds(120))
+            guard !Task.isCancelled, passConnectionGeneration == id else { return }
+            if let saved, PassChatGPTStatus.validModel(saved), status.state == "unknown" {
+                let op = UUID(); status = try await client.request(.inspect, operation: op)
+                status = try await client.awaitCompletion(status, operation: op, deadline: deadline)
+            }
+            guard !Task.isCancelled, passConnectionGeneration == id else { return }
+            if let saved, status.state == "unverified", status.models.contains(saved) {
+                let op = UUID(); status = try await client.request(.test, model: saved, operation: op)
+                status = try await client.awaitCompletion(status, operation: op, deadline: deadline)
+            }
+            guard !Task.isCancelled, passConnectionGeneration == id else { return }
+            let model = status.confirmedModel
+            if let model { UserDefaults.standard.set(model, forKey: "spyder.pass.chatgpt.selected.v1") }
+            passVerifiedModel = model
+        } catch {
+            guard !Task.isCancelled, passConnectionGeneration == id else { return }
+            passVerifiedModel = nil
+        }
+    }
     var hasVault: Bool { SpyderIDRepository.hasVault() }
     func unlock(accounts: [String]) async {
         guard !busy else { return }

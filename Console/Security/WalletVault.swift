@@ -256,7 +256,7 @@ final class WalletAccess: ObservableObject {
     @Published private(set) var hasWallet = false
     @Published private(set) var unlocked = false
     @Published private(set) var finishingSetup = false
-    @Published private(set) var appLockEnabled = UserDefaults.standard.bool(forKey: WalletAppLockPreference.key)
+    @Published private(set) var appLockEnabled = WalletAppLockPreference.launchEnabled()
     @Published private(set) var accounts: [SpyderWalletAccount] = []
     @Published private(set) var activeWalletID = ""
     @Published var errorMessage: String?
@@ -407,9 +407,14 @@ final class WalletAccess: ObservableObject {
     /// Tear down sensitive UI on background even when the presentation lock is off.
     /// Only resume a session that was open before backgrounding; a manual lock stays locked.
     func suspendForBackground() {
-        let resume = resumeWithoutPrompt || WalletAppLockPreference.canResumeWithoutPrompt(wasUnlocked: unlocked, enabled: appLockEnabled)
+        // Preserve ordinary navigation for app-switcher snapshots with the optional
+        // presentation lock off. Transaction and vault caches are cleared by their owners.
+        if WalletAppLockPreference.canResumeWithoutPrompt(wasUnlocked: unlocked, enabled: appLockEnabled) {
+            cancelStoredRecovery(); unlockGate.cancel(); unlockContext?.invalidate(); unlockContext = nil
+            resumeWithoutPrompt = false
+            return
+        }
         lock()
-        resumeWithoutPrompt = resume
     }
 
     func resumeAfterBackground() {

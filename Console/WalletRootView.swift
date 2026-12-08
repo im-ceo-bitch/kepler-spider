@@ -57,6 +57,10 @@ struct WalletRootView: View {
                 OverlaySidebarRow("Чаты", systemImage: "message", style: .primary) { selectMenuTab(.chats) }
                 OverlaySidebarRow("Spider Pass", systemImage: "lock.shield", style: .primary) { selectMenuTab(.vault) }
                 OverlaySidebarRow("Spider ID", systemImage: "person.crop.circle", style: .primary) { selectMenuTab(.identity) }
+                OverlaySidebarHeading("Spider Pass")
+                OverlaySidebarRow("Библиотека", systemImage: "folder") {
+                    selectMenuTab(.vault); passRouter.open(.library)
+                }
                 OverlaySidebarHeading("Кошелёк")
                 OverlaySidebarRow("История", systemImage: "clock") {
                     selectMenuTab(.wallet); walletPath = [.activity]

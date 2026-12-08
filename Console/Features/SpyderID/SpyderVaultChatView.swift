@@ -32,6 +32,8 @@ import UIKit
     @State private var jobID = UUID()
     @State private var voiceJob: Task<Void, Never>?
     @State private var settings = false
+    @State private var setupConnection = false
+    @State private var localLibraryShown = false
     @State private var protectedEntry = false
     @State private var restrictedPrompt = false
     @State private var processing = false
@@ -53,19 +55,43 @@ import UIKit
     init(initialMode: PassQuickMode = .search, root: Bool = false, onLock: @escaping () -> Void = {}) { self.initialMode = initialMode; self.root = root; self.onLock = onLock }
 
     var body: some View {
-        NativeComposerHost(focused: focused) {
-            conversation
-        } composer: { composer } bottomBar: { EmptyView() }
+        Group {
+            if store.passVerifiedModel != nil {
+                NativeComposerHost(focused: focused) {
+                    VStack(spacing: 0) {
+                        if root { rootActions.padding(.horizontal, WalletTheme.pageInset) }
+                        conversation
+                    }.background(WalletTheme.canvas)
+                } composer: { composer } bottomBar: { EmptyView() }
+            } else {
+                SIDPage {
+                    if root { SpyderRootHeader(title: "Spider Pass") }
+                    PassProviderCards(checking: store.passConnectionChecking, connect: { setupConnection = true; settings = true }, library: { localLibraryShown = true })
+                }
+            }
+        }
         .navigationTitle(root ? "" : "Spider Pass").navigationBarTitleDisplayMode(.inline)
         .toolbar(root ? .hidden : .visible, for: .navigationBar)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { if !root { chatMenu } } }
         .sheet(isPresented: $historyShown) { NavigationStack { historyView }.privacySensitive().modifier(SIDPrivacyShield()).spyderNativeSheetChrome() }
         .sheet(isPresented: $reviewShown, onDismiss: { reviewText = ""; reviewOriginal = "" }) { NavigationStack { reviewView }.privacySensitive().modifier(SIDPrivacyShield()).spyderNativeSheetChrome() }
-        .sheet(isPresented: $settings) { NavigationStack { PassChatGPTSettingsView().environmentObject(store) }.spyderNativeSheetChrome() }
+        .sheet(isPresented: $settings, onDismiss: { setupConnection = false }) { NavigationStack { PassChatGPTSettingsView(connectionOnly: setupConnection).environmentObject(store) }.spyderNativeSheetChrome() }
+        .sheet(isPresented: $localLibraryShown) {
+            NavigationStack {
+                SIDCatalogPage(category: nil).environmentObject(store)
+                    .navigationDestination(for: SIDVaultRoute.self) { route in
+                        switch route {
+                        case .record(let id): SIDRecordView(id: id).environmentObject(store)
+                        case .capture: SpyderVaultChatView(initialMode: .capture).environmentObject(store)
+                        default: EmptyView()
+                        }
+                    }
+            }.spyderNativeSheetChrome()
+        }
         .sheet(isPresented: $showQuickCapture) { PassQuickCaptureSheet().environmentObject(store).spyderNativeSheetChrome() }
         .sheet(isPresented: $protectedEntry) { NavigationStack { protectedEditor }.privacySensitive().modifier(SIDPrivacyShield()).spyderNativeSheetChrome() }
         .privacySensitive().modifier(SIDPrivacyShield())
-        .task { restoreHistory() }
+        .task { restoreHistory(); if !root && store.passVerifiedModel == nil { await store.refreshPassConnection() } }
         .onChange(of: phase) { _, value in if value == .background { clear() } else if value == .active && store.unlocked { restoreHistory() } }
         .onChange(of: store.unlocked) { _, open in if !open { clear() } else { restoreHistory() } }
         .onDisappear { if !reviewShown && !settings && !historyShown { clearTransient() } }
@@ -75,6 +101,8 @@ import UIKit
     private var chatMenu: some View {
         Menu {
             Button("ChatGPT") { settings = true }
+            Button(sidText("Библиотека", "Library")) { localLibraryShown = true }
+            if root { Button(sidText("Заблокировать сейф", "Lock vault"), action: onLock) }
             Button(sidText("Новый чат", "New chat")) { newChat() }.disabled(processing || proposedRecord != nil || !mediaDrafts.isEmpty)
             Button(sidText("История чатов", "Chat history")) { refreshThreads(); historyShown = true }.disabled(processing || proposedRecord != nil || !mediaDrafts.isEmpty)
             Menu(sidText("Язык голоса", "Voice language")) {
@@ -99,9 +127,7 @@ import UIKit
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 20) {
-                    if root { SpyderRootHeader(title: "Spider Pass"); rootActions }
                     if turns.isEmpty && !processing && mediaDrafts.isEmpty { welcome }
-                    if root && turns.isEmpty && !processing && mediaDrafts.isEmpty { libraryLinks }
                     ForEach(turns) { turn in turnView(turn) }
                     if historyIssue { Label(sidText("История недоступна. Записи сейфа не изменены.", "Chat history unavailable. Vault records are unchanged."), systemImage: "exclamationmark.circle").font(.footnote) }
                     if let pendingDisplay { HStack { Spacer(minLength: 36); Text(pendingDisplay).padding(14).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 20)) } }
@@ -119,34 +145,20 @@ import UIKit
         }
     }
     private var rootActions: some View {
-        HStack(spacing: 14) {
-            NavigationLink(value: SIDVaultRoute.library) { Label(sidText("Библиотека", "Library"), systemImage: "square.grid.2x2") }
+        HStack(spacing: 10) {
+            SpyderRootMark()
+            Spacer(minLength: 0)
+            Button { settings = true } label: {
+                HStack(spacing: 6) {
+                    Image("PassChatGPTMark").resizable().renderingMode(.template).scaledToFit().frame(width: 20, height: 20).accessibilityHidden(true)
+                    Text("ChatGPT").font(.headline)
+                    Image(systemName: "chevron.down").font(.caption)
+                }.frame(minHeight: 44)
+            }.buttonStyle(.plain)
             Spacer()
-            Button { showQuickCapture = true } label: { Image(systemName: "plus").frame(width: 44, height: 44) }.disabled(processing || !mediaDrafts.isEmpty).accessibilityLabel(sidText("Быстро сохранить", "Quick capture"))
             Button { newChat() } label: { Image(systemName: "square.and.pencil").frame(width: 36, height: 44) }.disabled(processing || proposedRecord != nil || !mediaDrafts.isEmpty).accessibilityLabel(sidText("Новый чат", "New chat"))
             chatMenu.frame(minWidth: 44, minHeight: 44)
-            Button(action: onLock) { Image(systemName: "lock").frame(width: 44, height: 44) }.accessibilityLabel(sidText("Заблокировать", "Lock"))
         }.font(.subheadline).foregroundStyle(WalletTheme.ink)
-    }
-    private var libraryLinks: some View {
-        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-            rootLink(sidText("Пароли", "Passwords"), symbol: "key.horizontal", route: .catalog(.passwords))
-            rootLink(sidText("Документы", "Documents"), symbol: "doc.text", route: .catalog(.documents))
-            rootLink(sidText("Все данные", "All data"), symbol: "folder", route: .catalog(nil))
-            rootLink(sidText("Резервные копии", "Backups"), symbol: "externaldrive", route: .data)
-#if SPY_EXPERIMENTAL
-            rootLink(sidText("SPY-файлы", "SPY files"), symbol: "doc.badge.lock", route: .spyFiles)
-#endif
-        }
-    }
-    private func rootLink(_ title: String, symbol: String, route: SIDVaultRoute) -> some View {
-        NavigationLink(value: route) {
-            VStack(alignment: .leading, spacing: 12) {
-                Image(systemName: symbol).font(.title2)
-                Text(title).font(.headline)
-            }.frame(maxWidth: .infinity, minHeight: 86, alignment: .leading)
-                .padding(14).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 22))
-        }.buttonStyle(.plain)
     }
     private var welcome: some View {
         VStack(spacing: 12) {
@@ -154,7 +166,6 @@ import UIKit
             Text(sidText("Что сохраним сегодня?", "What shall we save today?")).font(.largeTitle.bold()).multilineTextAlignment(.center)
             Text(sidText("Напиши, скажи или прикрепи файл. Я помогу сохранить и найти твои данные.", "Type, speak or attach a file. I can help save and retrieve your data.")).foregroundStyle(WalletTheme.secondary).multilineTextAlignment(.center)
             Label(sidText("Локальный сейф · ChatGPT", "Local vault · ChatGPT"), systemImage: "lock.shield").font(.footnote).foregroundStyle(WalletTheme.secondary)
-            if PassChatGPTKeychain.read() == nil { Button(sidText("Подключить ChatGPT", "Connect ChatGPT")) { settings = true }.buttonStyle(SpyderActionButtonStyle(.primary)) }
         }.frame(maxWidth: .infinity).padding(.vertical, 24)
     }
     private func proposalView(_ item: SpyderIDRecord) -> some View {
@@ -273,7 +284,7 @@ import UIKit
                            guard store.unlocked, phase == .active, mediaDrafts.isEmpty, !processing, !voice.listening, !voice.pending else { return }
                            focused = false; voiceJob?.cancel(); voiceJob = Task { await voice.start(locale: locale) }
                        }, onStop: { stopJob() }, canSubmit: { submission in
-                           store.unlocked && !processing && proposedRecord == nil && mediaDrafts.isEmpty && !voice.listening && !voice.pending && (!PassChatCapture.trim(submission.text).isEmpty || !submission.attachments.isEmpty)
+                           store.unlocked && store.passVerifiedModel != nil && !processing && proposedRecord == nil && mediaDrafts.isEmpty && !voice.listening && !voice.pending && (!PassChatCapture.trim(submission.text).isEmpty || !submission.attachments.isEmpty)
                        })
     }
     private func refreshThreads() {
@@ -367,7 +378,7 @@ import UIKit
         consumed()
     }
     private func submit(_ submission: ComposerSubmission) {
-        guard store.unlocked, phase == .active, !processing, proposedRecord == nil, mediaDrafts.isEmpty else { return }
+        guard store.unlocked, store.passVerifiedModel != nil, phase == .active, !processing, proposedRecord == nil, mediaDrafts.isEmpty else { return }
         let text = submission.text
         if !submission.attachments.isEmpty {
             guard pending == nil, PassMediaBatch.permits(submission.attachments.map { $0.data.count }, caption: text) else {
@@ -455,7 +466,7 @@ import UIKit
         return items.flatMap { item in [item.password, item.username, item.sensitiveNote ? item.note : ""] }.filter { !$0.isEmpty }
     }
     private func sendCloud(input: String, original: String, candidate: SpyderIDRecord?, reviewed: Bool = false) {
-        guard store.unlocked, phase == .active, !UIScreen.main.isCaptured, !processing else { return }
+        guard store.unlocked, store.passVerifiedModel != nil, phase == .active, !UIScreen.main.isCaptured, !processing else { return }
         let secrets = cloudSecrets(candidate: candidate)
         // Automatic requests may only use fixed public descriptions, never arbitrary record fields.
         let fixedCapture = ["Capture an API credential. Category: API key.", "Capture a private note. Category: Note."] + (["Account"] + PassChatCapture.services.map(\.title)).map { "Capture an account for public service " + $0 + ". Category: Account." }
@@ -664,7 +675,7 @@ import UIKit
         stopJob(); clearProposal(); clearMediaProposal()
         voice.cancel(); draft = ""; attachments = []; pending = nil; pendingProject = nil; focused = false
     }
-    private func clear() { store.cancelPassLogoDownloads(); clearTransient(); turns = []; threads = []; historyReady = false; historyShown = false; reviewShown = false; reviewText = ""; reviewOriginal = ""; settings = false; showQuickCapture = false; protectedEntry = false; restrictedPrompt = false }
+    private func clear() { store.cancelPassLogoDownloads(); clearTransient(); turns = []; threads = []; historyReady = false; historyShown = false; reviewShown = false; reviewText = ""; reviewOriginal = ""; settings = false; localLibraryShown = false; showQuickCapture = false; protectedEntry = false; restrictedPrompt = false }
 }
 
 @MainActor private struct PassProtectedSecretEntry: View {

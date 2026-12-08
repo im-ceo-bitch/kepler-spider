@@ -33,9 +33,8 @@ struct SpyderIDPreviewEntry: View {
 }
 
 struct SIDPrivacyShield: ViewModifier {
-    @Environment(\.scenePhase) private var scenePhase
     @State private var recording = false
-    private var obscured: Bool { scenePhase != .active || recording }
+    private var obscured: Bool { recording }
     func body(content: Content) -> some View {
         content
             .accessibilityHidden(obscured)
@@ -85,12 +84,14 @@ struct SpyderIDVisualPreview: View {
     @State private var chatOpened = false
     @State private var quickSheet = false
     @State private var unlockJob: Task<Void, Never>?
+    @State private var connectShown = false
+    @State private var openLibraryAfterUnlock = false
     @State private var query = ""
     @State private var path: [SIDVaultRoute] = []
     @State private var editor: SpyderIDRecord?
     private var matches: [SpyderIDRecord] { SIDVaultCatalog.match(store.records, category: nil, query: query) }
     private var searching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    private var menuRootAvailable: Bool { tabRoot && path.isEmpty && editor == nil && !quickSheet && !store.busy }
+    private var menuRootAvailable: Bool { tabRoot && path.isEmpty && editor == nil && !quickSheet && !store.busy && !connectShown }
     var body: some View {
         // A concrete container owns lifecycle. Group would distribute onDisappear
         // to the locked/unlocked branches and can relock during their replacement.
@@ -140,7 +141,13 @@ struct SpyderIDVisualPreview: View {
                         SpyderRootHeader(title: "Spider Pass")
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    locked
+                    if !tabRoot { Button(sidText("Закрыть", "Close")) { reset(); dismiss() }.frame(minHeight: 44) }
+                    if store.passVerifiedModel == nil && !store.busy {
+                        PassProviderCards(checking: store.passConnectionChecking, connect: { connectShown = true }, library: { openVault(library: true) })
+                        if let error = store.error { Text(error).foregroundStyle(.red).font(.footnote) }
+                    } else {
+                        locked
+                    }
                 }
             }
         }
@@ -148,6 +155,13 @@ struct SpyderIDVisualPreview: View {
         .onChange(of: menuRootAvailable, initial: true) { _, available in onRootAvailability?(available) }
         .onDisappear { onRootAvailability?(false) }
         .privacySensitive().modifier(SIDPrivacyShield())
+        .sheet(isPresented: $connectShown, onDismiss: {
+            if store.passVerifiedModel != nil && scenePhase == .active && !store.unlocked { openVault() }
+        }) { NavigationStack { PassChatGPTSettingsView(connectionOnly: true).environmentObject(store) }.spyderNativeSheetChrome() }
+        .task(id: scenePhase) {
+            guard scenePhase == .active, !connectShown else { return }
+            await store.refreshPassConnection()
+        }
         .sheet(isPresented: $quickSheet) { PassQuickCaptureSheet().environmentObject(store).spyderNativeSheetChrome() }
         .sheet(item: $editor) { value in SIDEditView(initial: value).environmentObject(store).environmentObject(wallet).spyderNativeSheetChrome() }
         .onChange(of: scenePhase) { _, phase in
@@ -157,6 +171,11 @@ struct SpyderIDVisualPreview: View {
         }
         .onChange(of: store.unlocked) { _, unlocked in
             if !unlocked { path = []; editor = nil; query = ""; chatOpened = false; quickSheet = false }
+            else if openLibraryAfterUnlock {
+                openLibraryAfterUnlock = false
+                if let request = quickRequest, request.mode == .library { handledQuickID = request.id }
+                path = [.library]
+            }
             else if let request = quickRequest, request.id != handledQuickID, Date().timeIntervalSince(request.date) < 120 {
                 Task { @MainActor in await Task.yield(); routeQuick(request) }
             }
@@ -176,9 +195,20 @@ struct SpyderIDVisualPreview: View {
         .onAppear { if let request = quickRequest { routeQuick(request) } }
         .onChange(of: wallet.unlocked) { _, open in if !open { reset() } }
     }
+    private func openVault(library: Bool = false) {
+        guard !store.busy, !store.unlocked, scenePhase == .active else { return }
+        openLibraryAfterUnlock = library
+        let accounts = wallet.accounts.map(\.id)
+        unlockJob?.cancel(); unlockJob = Task { await store.unlock(accounts: accounts) }
+    }
     private func routeQuick(_ request: PassQuickRouter.Request) {
-        guard store.unlocked, handledQuickID != request.id, Date().timeIntervalSince(request.date) < 120 else { return }
-        handledQuickID = request.id; editor = nil; query = ""; path = []; quickSheet = request.mode == .capture
+        guard handledQuickID != request.id, Date().timeIntervalSince(request.date) < 120 else { return }
+        if !store.unlocked {
+            if request.mode == .library { openVault(library: true) }
+            return
+        }
+        guard store.unlocked, handledQuickID != request.id else { return }
+        handledQuickID = request.id; editor = nil; query = ""; path = request.mode == .library ? [.library] : []; quickSheet = request.mode == .capture
     }
     private func reset() { unlockJob?.cancel(); unlockJob = nil; editor = nil; path = []; query = ""; chatOpened = false; quickSheet = false; store.lock() }
     private var passActions: some View {
@@ -193,21 +223,16 @@ struct SpyderIDVisualPreview: View {
     private var locked: some View {
         Group {
             VStack(spacing: 20) {
-                if !tabRoot {
-                    Button(sidText("Закрыть", "Close")) { reset(); dismiss() }
-                        .frame(maxWidth: .infinity, alignment: .leading).frame(minHeight: 44)
-                }
-                Image(systemName: "faceid").font(.system(size: 56)).accessibilityHidden(true)
+                Image(systemName: "lock.shield").font(.system(size: 56)).accessibilityHidden(true)
+                if store.passVerifiedModel != nil { Text("ChatGPT").font(.title2.bold()) }
                 if !tabRoot { Text("Spider Pass").font(.largeTitle.bold()) }
-                Text(sidText("Face ID или код-пароль устройства", "Face ID or device passcode"))
+                Text(sidText("Подтвердите доступ к зашифрованным данным. Это не блокировка приложения.", "Confirm access to encrypted data. This is not an app lock."))
                     .foregroundStyle(WalletTheme.secondary)
                 Button {
-                    let accounts = wallet.accounts.map(\.id)
-                    unlockJob?.cancel()
-                    unlockJob = Task { await store.unlock(accounts: accounts) }
+                    openVault(library: openLibraryAfterUnlock)
                 } label: {
                     if store.busy { ProgressView().tint(WalletTheme.contrast) }
-                    else { Text(sidText("Открыть сейф", "Unlock vault")) }
+                    else { Text(sidText("Открыть локальные данные", "Open local data")) }
                 }.buttonStyle(SpyderActionButtonStyle()).disabled(store.busy)
                 if let error = store.error { Text(error).foregroundStyle(.red).font(.footnote) }
             }.multilineTextAlignment(.center).padding(.vertical, 24)
@@ -306,12 +331,15 @@ private struct SIDVaultCatalog {
     }
 }
 
-private struct SIDCatalogPage: View {
+struct SIDCatalogPage: View {
     @EnvironmentObject private var store: SpyderIDStore
     let category: SpyderIDKind?
     var passkeysOnly = false
     var smart: PassSmartCategory? = nil
     var collection: String? = nil
+    init(category: SpyderIDKind?, passkeysOnly: Bool = false, smart: PassSmartCategory? = nil, collection: String? = nil) {
+        self.category = category; self.passkeysOnly = passkeysOnly; self.smart = smart; self.collection = collection
+    }
     private var scopedRecords: [SpyderIDRecord] {
         store.records.filter { item in
             if let smart { return smart.contains(item) }
@@ -338,7 +366,7 @@ private struct SIDCatalogPage: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     if store.unlocked && !passkeysOnly {
-                        NavigationLink(value: SIDVaultRoute.capture) { Image(systemName: "plus").foregroundStyle(WalletTheme.ink).frame(minWidth: 44, minHeight: 44) }.accessibilityLabel(sidText("Добавить запись", "Add item"))
+                        Button { editor = SpyderIDRecord(kind: category ?? .notes) } label: { Image(systemName: "plus").foregroundStyle(WalletTheme.ink).frame(minWidth: 44, minHeight: 44) }.accessibilityLabel(sidText("Добавить запись", "Add item"))
                     }
                 }
             }

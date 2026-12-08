@@ -45,6 +45,10 @@ struct PassChatGPTStatus: Codable, Sendable {
         code.range(of: "^[A-Z_]{1,64}$", options: .regularExpression) != nil && models.count <= 80 && models.allSatisfy(Self.validModel) &&
         (model.map(Self.validModel) ?? true)
     }
+    var confirmedModel: String? {
+        guard verified, valid, let model, models.contains(model) else { return nil }
+        return model
+    }
     static func validModel(_ value: String) -> Bool { value.range(of: "^openai/[A-Za-z0-9][A-Za-z0-9._-]{0,127}$", options: .regularExpression) != nil }
     var officialDeviceCode: String? {
         guard state == "awaiting", url == "https://auth.openai.com/codex/device", let deviceCode,

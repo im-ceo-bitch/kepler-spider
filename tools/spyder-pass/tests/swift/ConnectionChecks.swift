@@ -12,7 +12,14 @@ import Foundation
         let value = try JSONDecoder().decode(PassChatGPTStatus.self, from: raw)
         precondition(value.valid && value.officialDeviceCode == "ABCD-EFGH" && !value.verified)
         var unsafe = value; unsafe.url = "https://evil.example.com"; precondition(unsafe.officialDeviceCode == nil)
-        precondition(!PassChatGPTStatus.validModel("openai/../../test")); print("Swift connection checks passed")
+        precondition(!PassChatGPTStatus.validModel("openai/../../test"))
+        precondition(value.confirmedModel == nil)
+        let verified = PassChatGPTStatus(state: "connected", code: "VERIFIED", models: ["openai/gpt-fixture"], model: "openai/gpt-fixture")
+        precondition(verified.confirmedModel == "openai/gpt-fixture")
+        precondition(PassChatGPTStatus(state: "unverified", code: "TEST_REQUIRED", models: ["openai/gpt-fixture"], model: "openai/gpt-fixture").confirmedModel == nil)
+        precondition(PassChatGPTStatus(state: "connected", code: "VERIFIED", models: [], model: "openai/gpt-fixture").confirmedModel == nil)
+        precondition(PassChatGPTStatus(state: "connected", code: "VERIFIED", models: ["anthropic/claude"], model: "anthropic/claude").confirmedModel == nil)
+        print("Swift connection checks passed")
     }
     static func tryEndpoint(_ connection: PassChatGPTConnection) -> String? { try? connection.endpoint().absoluteString }
 }

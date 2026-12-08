@@ -42,6 +42,9 @@ import Security
     @State private var activeOperation: UUID?
     @State private var confirmDisconnect = false
     @State private var confirmForget = false
+    let connectionOnly: Bool
+    init(connectionOnly: Bool = false) { self.connectionOnly = connectionOnly }
+    private var allowed: Bool { connectionOnly || store.unlocked }
     private let modelKey = "spyder.pass.chatgpt.selected.v1"
     var body: some View {
         Form {
@@ -95,25 +98,25 @@ import Security
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(sidText("Готово", "Done")) { dismiss() } } }
         .confirmationDialog(sidText("Отключить ChatGPT на Mac?", "Disconnect ChatGPT on the Mac?"), isPresented: $confirmDisconnect) { Button(sidText("Отключить", "Disconnect"), role: .destructive) { run(.disconnect) } }
         .confirmationDialog(sidText("Удалить пару с этого устройства?", "Forget this device pairing?"), isPresented: $confirmForget) { Button(sidText("Удалить", "Forget"), role: .destructive, action: forget) }
-        .task { if store.unlocked { connection = PassChatGPTKeychain.read(); selected = UserDefaults.standard.string(forKey: modelKey) ?? ""; if connection != nil { run(.status) } } }
-        .onChange(of: store.unlocked) { _, open in if !open { suspend(); connection = nil; token = ""; origin = ""; workspace = ""; dismiss() } }
-        .onChange(of: phase) { _, value in if value == .background { suspend(); token = "" } else if value == .active, store.unlocked, connection != nil, job == nil { run(.status) } }
+        .task { if allowed { connection = PassChatGPTKeychain.read(); selected = UserDefaults.standard.string(forKey: modelKey) ?? ""; if connection != nil { run(.status) } } }
+        .onChange(of: store.unlocked) { _, open in if !open && !connectionOnly { suspend(); connection = nil; token = ""; origin = ""; workspace = ""; dismiss() } }
+        .onChange(of: phase) { _, value in if value == .background { suspend(); token = "" } else if value == .active, allowed, connection != nil, job == nil { run(.status) } }
         .onDisappear { suspend(); token = "" }
         .privacySensitive().modifier(SIDPrivacyShield())
     }
     private func pair() {
-        guard store.unlocked else { return }
+        guard allowed else { return }
         do {
             let value = try PassChatGPTConnection(origin: origin, workspace: workspace, token: token.trimmingCharacters(in: .whitespacesAndNewlines))
-            try PassChatGPTKeychain.save(value); connection = value; token = ""; workspace = ""; origin = ""; run(.status)
+            try PassChatGPTKeychain.save(value); store.setPassConnection(nil); connection = value; token = ""; workspace = ""; origin = ""; run(.status)
         } catch { errorCode = (error as? PassChatGPTError)?.code ?? "KEYCHAIN_FAILURE" }
     }
     private func forget() {
-        do { try PassChatGPTKeychain.remove(); connection = nil; status = nil; selected = ""; errorCode = nil; UserDefaults.standard.removeObject(forKey: modelKey) }
+        do { try PassChatGPTKeychain.remove(); store.setPassConnection(nil); connection = nil; status = nil; selected = ""; errorCode = nil; UserDefaults.standard.removeObject(forKey: modelKey) }
         catch { errorCode = "KEYCHAIN_FAILURE" }
     }
     private func run(_ action: PassChatGPTAction, model: String? = nil) {
-        guard store.unlocked, job == nil, let connection else { return }
+        guard allowed, job == nil, let connection else { return }
         let client = PassChatGPTClient(connection: connection); let id = UUID(); generation = id
         let op: UUID? = action == .status ? nil : id; activeOperation = op; errorCode = nil
         job = Task { @MainActor in
@@ -128,7 +131,7 @@ import Security
                 if tracking == nil, let previous = value.operation { tracking = UUID(uuidString: previous); activeOperation = tracking }
                 let deadline = Date().addingTimeInterval(930)
                 while true {
-                    guard !Task.isCancelled, generation == id, store.unlocked else { return }
+                    guard !Task.isCancelled, generation == id, allowed else { return }
                     status = value
                     if !value.models.contains(selected) { selected = value.model ?? value.models.first ?? "" }
                     if !value.working { break }
@@ -136,19 +139,25 @@ import Security
                     try await Task.sleep(for: .seconds(1))
                     value = try await client.request(.status, operation: tracking)
                 }
-                if action == .status, value.state == "unverified", value.models.contains(selected), UserDefaults.standard.string(forKey: modelKey) == selected {
+                if (action == .status || action == .start || action == .inspect), value.state == "unverified", value.models.contains(selected), connectionOnly || UserDefaults.standard.string(forKey: modelKey) == selected {
                     let next = UUID(); activeOperation = next
                     value = try await client.request(.test, model: selected, operation: next)
                     while value.working {
-                        guard !Task.isCancelled, generation == id, store.unlocked else { return }
+                        guard !Task.isCancelled, generation == id, allowed else { return }
                         status = value; guard Date() < deadline else { throw PassChatGPTError(code: "NETWORK_FAILURE") }
                         try await Task.sleep(for: .seconds(1)); value = try await client.request(.status, operation: next)
                     }
-                    guard !Task.isCancelled, generation == id, store.unlocked else { return }; status = value
+                    guard !Task.isCancelled, generation == id, allowed else { return }; status = value
                 }
-                if value.verified, let model = value.model { selected = model; UserDefaults.standard.set(model, forKey: modelKey) }
-                if value.code == "DISCONNECTED" { UserDefaults.standard.removeObject(forKey: modelKey) }
-            } catch is CancellationError {} catch { if generation == id, !Task.isCancelled { errorCode = (error as? PassChatGPTError)?.code ?? "NETWORK_FAILURE" } }
+                if let model = value.confirmedModel {
+                    selected = model; UserDefaults.standard.set(model, forKey: modelKey)
+                    store.setPassConnection(model)
+                    if connectionOnly { dismiss() }
+                } else {
+                    store.setPassConnection(nil)
+                    if value.code == "DISCONNECTED" || value.state == "disconnected" { UserDefaults.standard.removeObject(forKey: modelKey) }
+                }
+            } catch is CancellationError {} catch { if generation == id, !Task.isCancelled { store.setPassConnection(nil); errorCode = (error as? PassChatGPTError)?.code ?? "NETWORK_FAILURE" } }
         }
     }
     private func stopRemote() {
@@ -174,5 +183,38 @@ import Security
         case "MODEL_UNAVAILABLE": return sidText("Модель недоступна. Обнови список и выбери другую.", "Model unavailable. Refresh and choose another.")
         default: return sidText("Операция не подтверждена. Проверь подключение и повтори вручную.", "Operation not verified. Check the connection and retry manually.")
         }
+    }
+}
+
+
+/// Provider choice is independent of the encrypted vault and never opens it implicitly.
+@MainActor struct PassProviderCards: View {
+    let checking: Bool
+    let connect: () -> Void
+    let library: () -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(sidText("Подключите интеллект", "Connect intelligence")).font(.largeTitle.bold())
+            Text(sidText("Выберите аккаунт для общения с Spider Pass.", "Choose an account to chat with Spider Pass.")).foregroundStyle(WalletTheme.secondary)
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 12) {
+                    Image("PassChatGPTMark").resizable().renderingMode(.template).scaledToFit().frame(width: 40, height: 40).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) { Text("ChatGPT").font(.title2.bold()); Text("OpenAI").font(.subheadline).foregroundStyle(WalletTheme.secondary) }
+                    Spacer()
+                }
+                if checking { ProgressView().frame(maxWidth: .infinity).accessibilityLabel(sidText("Проверяем подключение", "Checking connection")) }
+                else { Button(sidText("Подключить ChatGPT", "Connect ChatGPT"), action: connect).buttonStyle(SpyderActionButtonStyle(.primary)) }
+            }.padding(20).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    Image(systemName: "sparkle").font(.title)
+                    VStack(alignment: .leading, spacing: 4) { Text("Claude").font(.title2.bold()); Text("Anthropic").font(.subheadline).foregroundStyle(WalletTheme.secondary) }
+                    Spacer()
+                }
+                Text(sidText("Подключение пока недоступно в этой версии.", "Connection is not available in this version yet.")).font(.subheadline).foregroundStyle(WalletTheme.secondary)
+            }.padding(20).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
+            Button(action: library) { Label(sidText("Локальная библиотека", "Local library"), systemImage: "folder").frame(maxWidth: .infinity, minHeight: 44) }.buttonStyle(.plain)
+            Label(sidText("Ваши данные хранятся локально", "Your data stays on this device"), systemImage: "lock.shield").font(.footnote).foregroundStyle(WalletTheme.secondary)
+        }.foregroundStyle(WalletTheme.ink)
     }
 }

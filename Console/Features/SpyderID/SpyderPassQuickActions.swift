@@ -3,7 +3,7 @@ import AppIntents
 import Combine
 
 // Only a route enum crosses the system boundary. No secret parameters/results or donation.
-enum PassQuickMode: String { case capture, search }
+enum PassQuickMode: String { case capture, search, library }
 @MainActor final class PassQuickRouter: ObservableObject {
     static let shared = PassQuickRouter()
     struct Request: Equatable { let id = UUID(); let mode: PassQuickMode; let date = Date() }
