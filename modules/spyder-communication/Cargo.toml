@@ -1,0 +1,47 @@
+[package]
+name = "spyder-communication"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[features]
+default = ["transport"]
+transport = ["dep:libp2p", "dep:tokio", "dep:futures"]
+# Research only; AGPL review and persistent transactional store are release gates.
+signal-lab = ["dep:libsignal-protocol", "dep:rand09"]
+mls-lab = ["dep:openmls", "dep:openmls_rust_crypto", "dep:openmls_basic_credential"]
+
+[dependencies]
+spider-chain = { path = "../spyder-light-node/chain" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+hex = "0.4.3"
+sha2 = "0.10"
+ed25519-dalek = "2.2.0"
+libp2p = { version = "=0.56.0", optional = true, features = ["tokio", "quic", "tcp", "noise", "yamux", "relay", "dcutr", "identify", "ping", "kad", "request-response", "cbor", "macros", "dns", "ed25519"] }
+tokio = { version = "1", optional = true, features = ["rt-multi-thread", "macros", "time", "net", "sync"] }
+futures = { version = "0.3", optional = true }
+libsignal-protocol = { git = "https://github.com/signalapp/libsignal", tag = "v0.86.0", optional = true }
+rand09 = { package = "rand", version = "0.9", optional = true }
+chacha20poly1305 = "0.10.1"
+rand_core = { version = "0.6", features = ["getrandom"] }
+zeroize = "1"
+subtle = "2.6"
+rusqlite = { version = "0.32.1", features = ["bundled"] }
+
+openmls = { version = "=0.7.1", optional = true }
+openmls_rust_crypto = { version = "=0.4.1", optional = true }
+openmls_basic_credential = { version = "=0.4.1", optional = true }
+
+[profile.release]
+overflow-checks = true
+lto = true
+codegen-units = 1
+
+[[bin]]
+name = "spyder-mailbox"
+path = "src/bin/spyder-mailbox.rs"
+required-features = ["transport"]

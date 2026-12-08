@@ -1,0 +1,32 @@
+//! Communication foundation, not yet an enabled Wallet backend.
+pub mod binding;
+pub mod storage;
+pub mod wire;
+pub mod ffi;
+#[cfg(feature = "transport")]
+pub mod transport;
+#[cfg(feature = "signal-lab")]
+pub mod signal_lab;
+
+pub mod messaging;
+
+#[cfg(feature = "transport")]
+pub mod messaging_transport;
+
+pub mod mailbox;
+#[cfg(feature = "transport")]
+pub mod mailbox_transport;
+
+pub mod media;
+
+pub mod device_sync;
+
+pub mod groups;
+
+#[cfg(feature="transport")]
+pub mod media_transport;
+
+pub mod calls;
+
+#[cfg(feature="transport")]
+pub mod runtime;

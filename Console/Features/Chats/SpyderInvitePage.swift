@@ -70,7 +70,7 @@ struct SpyderInvitePage: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Найти человека")
                             .font(.title3.bold())
-                        Text("Найди друга по @username или подключись по приглашению.")
+                        Text(chat.usesCandidateEvents ? "Найди друга по имени .spyder." : "Найди друга по @username или подключись по приглашению.")
                             .font(.subheadline)
                             .foregroundStyle(WalletTheme.secondary)
                     }
@@ -80,7 +80,7 @@ struct SpyderInvitePage: View {
                             Button { open(person) } label: {
                                 HStack(spacing: 12) {
                                     SpyderProfileAvatarView(motion: person.avatar?.motion ?? .quiet, accent: person.avatar?.color ?? .blue, diameter: 44, animate: false, seed: person.avatar?.seed ?? person.id)
-                                    VStack(alignment: .leading) { Text(person.name).font(.headline); if let name = person.username { Text("@" + name).font(.caption).foregroundStyle(WalletTheme.secondary) } }
+                                    VStack(alignment: .leading) { Text(person.name).font(.headline); if let name = person.username { Text(displayHandle(name)).font(.caption).foregroundStyle(WalletTheme.secondary) } }
                                     Spacer(); Image(systemName: "chevron.right").font(.caption)
                                 }.frame(minHeight: 48)
                             }.buttonStyle(.plain)
@@ -88,14 +88,14 @@ struct SpyderInvitePage: View {
                     }
                     if chat.searching { ProgressView("Ищем пользователей…") }
                     if !lookup.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !chat.searching && localContacts.isEmpty && chat.searchResults.isEmpty {
-                        Text("Контакты не найдены. Проверь @username или воспользуйся приглашением.")
+                        Text(chat.usesCandidateEvents ? "Контакты не найдены. Проверь имя .spyder." : "Контакты не найдены. Проверь @username или воспользуйся приглашением.")
                             .font(.footnote).foregroundStyle(WalletTheme.secondary)
                     }
                     ForEach(chat.searchResults.filter { result in !chat.contacts.contains(where: { $0.id == result.id }) }) { person in
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(person.name).font(.headline)
-                                Text("@" + (person.username ?? ""))
+                                Text(displayHandle(person.username ?? ""))
                                     .font(.subheadline)
                                     .foregroundStyle(WalletTheme.secondary)
                             }
@@ -239,7 +239,7 @@ struct SpyderInvitePage: View {
                 .padding(20)
             }
             .background(WalletTheme.canvas.ignoresSafeArea())
-            .searchable(text: $lookup, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Имя или @username")
+            .searchable(text: $lookup, placement: .navigationBarDrawer(displayMode: .automatic), prompt: Text(chat.usesCandidateEvents ? "Имя .spyder" : "Имя или @username"))
             .task(id: lookup) {
                 do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
                 guard !Task.isCancelled else { return }
@@ -336,8 +336,8 @@ struct SpyderInvitePage: View {
     private func connectUsername(_ person: SpyderChatPerson) {
         busy = true
         Task {
-            if await chat.inviteUsername(person.username ?? "") {
-                connectedPeer = person
+            if await chat.inviteUsername(person.username ?? "", expectedIdentity: chat.usesCandidateEvents ? person.id : nil) {
+                connectedPeer = chat.usesCandidateEvents ? chat.lastConnectedPerson : person
                 notice = "Контакт подключён"
                 await chat.loadInviteSettings()
             }
@@ -345,8 +345,14 @@ struct SpyderInvitePage: View {
         }
     }
 
+    private func displayHandle(_ name: String) -> String {
+        guard !name.isEmpty else { return "" }
+        if chat.usesCandidateEvents { return name.hasSuffix(".spyder") ? name : name + ".spyder" }
+        return "@" + name
+    }
+
     private func open(_ person: SpyderChatPerson) {
         onOpen(WalletContact(id: person.id, name: person.name,
-            handle: person.username.map { "@" + $0 } ?? "", letter: String(person.name.prefix(1)), preview: "", time: ""))
+            handle: person.username.map { displayHandle($0) } ?? "", letter: String(person.name.prefix(1)), preview: "", time: ""))
     }
 }

@@ -12,12 +12,13 @@ struct SpyderConversationSummary: Decodable, Identifiable {
 }
 
 enum SpyderMessageReceipt: String {
-    case sent, delivered, read
-    init(deliveredAt: String?, readAt: String?) {
-        self = readAt != nil ? .read : (deliveredAt != nil ? .delivered : .sent)
+    case queued, sent, delivered, read
+    init(deliveredAt: String?, readAt: String?, queued: Bool = false) {
+        self = readAt != nil ? .read : (deliveredAt != nil ? .delivered : (queued ? .queued : .sent))
     }
     var title: String {
         switch self {
+        case .queued: "Ожидает отправки"
         case .sent: "Отправлено"
         case .delivered: "Доставлено"
         case .read: "Прочитано"
@@ -66,8 +67,8 @@ struct SpyderReceiptMark: View {
     let accent: Color
     var body: some View {
         HStack(spacing: -5) {
-            Image(systemName: "checkmark")
-            if state != .sent { Image(systemName: "checkmark") }
+            Image(systemName: state == .queued ? "clock" : "checkmark")
+            if state == .delivered || state == .read { Image(systemName: "checkmark") }
         }
         .font(.system(size: 10, weight: .semibold))
         .foregroundStyle(state == .read ? accent : WalletTheme.secondary)

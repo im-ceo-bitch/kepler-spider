@@ -1,0 +1,274 @@
+//! Block 05: durable one-device messaging state machine. Single writer per local
+//! device database. A transactional, audited Signal adapter is REQUIRED; the
+//! in-memory Block 04 LabSession intentionally does not implement this trait.
+use crate::{binding::VerifiedBinding, storage::Store, wire::CipherFrame};
+use rand_core::{OsRng,RngCore};
+use serde::{Deserialize,Serialize,de::DeserializeOwned};
+use sha2::{Digest,Sha256};
+use std::collections::BTreeMap;
+use zeroize::Zeroizing;
+const MAX_TEXT:usize=16*1024;
+const MAX_EVENT:usize=24*1024;
+const MAX_PENDING:usize=512;
+const MAX_RATCHET_WRITES:usize=40;
+const NS:&str="im-v1";
+const RATCHET:&str="im-ratchet-v1";
+type R<T>=Result<T,String>;
+fn hash(parts:&[&[u8]])->String { let mut h=Sha256::new(); for p in parts {h.update((p.len() as u64).to_be_bytes());h.update(p);} hex::encode(h.finalize()) }
+fn id()->R<String>{let mut b=[0;16];OsRng.try_fill_bytes(&mut b).map_err(|_|"randomness unavailable")?;Ok(hex::encode(b))}
+fn valid_id(s:&str)->bool{s.len()==32&&s.bytes().all(|b| b.is_ascii_digit()||(b'a'..=b'f').contains(&b))}
+fn check_id(s:&str)->R<()> {if valid_id(s){Ok(())}else{Err("invalid event id".into())}}
+fn encode<T:Serialize>(v:&T)->R<Vec<u8>>{serde_json::to_vec(v).map_err(|_|"serialization failed".into())}
+fn load<T:DeserializeOwned>(store:&Store,ns:&str,key:&str)->R<Option<T>>{store.get(ns,key)?.map(|v|serde_json::from_slice(&v).map_err(|_|"invalid stored record".into())).transpose()}
+
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
+#[serde(tag="type",rename_all="snake_case",deny_unknown_fields)]
+pub enum Action {
+    Text { text:String, reply_to:Option<String> },
+    Attachment { manifest:crate::media::Manifest, caption:Option<String>, reply_to:Option<String> },
+    Edit { target:String, text:String, revision:u64 },
+    Reaction { target:String, emoji:Option<String>, revision:u64 },
+    Receipt { target:String, level:ReceiptLevel },
+    Typing { active:bool },
+    Presence { online:bool },
+    CallSignal { signal:crate::calls::Signal },
+}
+#[derive(Clone,Copy,Debug,Serialize,Deserialize,PartialEq,Eq,PartialOrd,Ord)]
+#[serde(rename_all="snake_case")]
+pub enum ReceiptLevel { Delivered, Read }
+#[derive(Clone,Copy,Debug,Serialize,Deserialize,PartialEq,Eq,PartialOrd,Ord)]
+#[serde(rename_all="snake_case")]
+pub enum Status { Queued, Sent, Delivered, Read }
+impl Action {
+    fn validate(&self)->R<()> {
+        let text_ok=|s:&str| !s.trim().is_empty()&&s.len()<=MAX_TEXT;
+        match self {
+            Self::Text{text,reply_to}=>{if !text_ok(text){return Err("invalid text".into())} if let Some(t)=reply_to{check_id(t)?;}},
+            Self::Attachment{manifest,caption,reply_to}=>{manifest.validate()?;if caption.as_ref().is_some_and(|s|!text_ok(s)){return Err("invalid caption".into())}if let Some(t)=reply_to{check_id(t)?;}},
+            Self::Edit{target,text,revision}=>{check_id(target)?;if !text_ok(text)||*revision==0{return Err("invalid edit".into())}},
+            Self::Reaction{target,emoji,revision}=>{check_id(target)?;if *revision==0||emoji.as_ref().is_some_and(|s|s.trim().is_empty()||s.len()>64||s.chars().any(char::is_control)){return Err("invalid reaction".into())}},
+            Self::Receipt{target,..}=>check_id(target)?, Self::CallSignal{signal}=>signal.validate()?, _=>{}
+        } Ok(())
+    }
+    fn ephemeral(&self)->bool{matches!(self,Self::Typing{..}|Self::Presence{..})}
+    fn content(&self)->bool{matches!(self,Self::Text{..}|Self::Attachment{..}|Self::Edit{..}|Self::Reaction{..})}
+}
+#[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Event { pub version:u8,pub id:String,pub created_ms:u64,pub action:Action }
+impl Event {fn new(action:Action,now:u64)->R<Self>{action.validate()?;Ok(Self{version:1,id:id()?,created_ms:now,action})}
+    fn validate(&self)->R<()>{if self.version!=1{return Err("unknown event version".into())}check_id(&self.id)?;self.action.validate()}
+    fn wire_bytes(&self)->R<Zeroizing<Vec<u8>>>{let b=Zeroizing::new(encode(self)?);if b.len()>MAX_EVENT{return Err("event too large".into())}Ok(b)}
+    fn decode(bytes:&[u8])->R<Self>{if bytes.is_empty()||bytes.len()>MAX_EVENT{return Err("invalid event size".into())}let e:Self=serde_json::from_slice(bytes).map_err(|_|"invalid event")?;e.validate()?;Ok(e)}
+}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+pub struct Message {pub id:String,pub outgoing:bool,pub text:String,#[serde(default)] pub attachment:Option<crate::media::Manifest>,pub reply_to:Option<String>,pub created_ms:u64,pub edit_revision:u64,pub local_reaction:Option<String>,pub remote_reaction:Option<String>,pub local_reaction_revision:u64,pub remote_reaction_revision:u64,pub status:Status,pub local_read:bool,pub read_receipt_due:bool,pub hidden:bool}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+struct Pending {event:Event,frame:CipherFrame,crypto_context:String}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+struct QueueEntry {id:String,attempts:u32,next_ms:u64,last_attempt_ms:Option<u64>,receipt:bool,read_receipt:bool}
+#[derive(Clone,Debug)]
+pub struct Dispatch {pub event_id:String,pub frame:CipherFrame,pub attempt:u32}
+#[derive(Clone,Debug,Serialize,Deserialize)]
+pub struct Preferences {pub blocked:bool,pub muted:bool,pub share_read:bool,pub share_activity:bool}
+impl Default for Preferences {fn default()->Self{Self::normal()}}
+impl Preferences { pub fn normal()->Self{Self{blocked:false,muted:false,share_read:true,share_activity:true}} }
+#[derive(Clone,Debug)]
+pub enum Incoming { Duplicate, Content {event:Event, muted:bool}, Receipt {target:String,level:ReceiptLevel}, Activity {event:Event,expires_ms:u64}, CallSignal {signal:crate::calls::Signal,expires_ms:u64}, Ignored }
+
+/// A scoped overlay for protocol records. All writes remain staged until the
+/// message journal and ciphertext queue can commit in the same SQLite tx.
+/// Local/prekey state can be shared by sessions of the same local device.
+/// Never write keys to a second store, mutate an external in-memory ratchet,
+/// publish a prekey consumption, or emit a packet before commit succeeds.
+pub struct RatchetTxn<'a>{store:&'a Store,local:String,writes:BTreeMap<String,Zeroizing<Vec<u8>>>}
+impl<'a> RatchetTxn<'a>{
+    fn new(store:&'a Store,local:String)->Self{Self{store,local,writes:BTreeMap::new()}}
+    fn key(&self,key:&str)->R<String>{if key.is_empty()||key.len()>160||!key.is_ascii(){return Err("invalid protocol record key".into())}Ok(hash(&[self.local.as_bytes(),key.as_bytes()]))}
+    pub fn get(&self,key:&str)->R<Option<Zeroizing<Vec<u8>>>>{let k=self.key(key)?;let raw=if let Some(v)=self.writes.get(&k){Some(Zeroizing::new(v.to_vec()))}else{self.store.get(RATCHET,&k)?};match raw {None=>Ok(None),Some(v) if v.as_slice()==[0]=>Ok(None),Some(v) if v.first()==Some(&1)=>Ok(Some(Zeroizing::new(v[1..].to_vec()))),_=>Err("invalid protocol record".into())}}
+    fn stage(&mut self,key:&str,value:Zeroizing<Vec<u8>>)->R<()>{let k=self.key(key)?;if value.len()>1024*1024+1||(!self.writes.contains_key(&k)&&self.writes.len()>=MAX_RATCHET_WRITES){return Err("protocol record limit".into())}self.writes.insert(k,value);Ok(())}
+    pub fn put(&mut self,key:&str,value:Zeroizing<Vec<u8>>)->R<()>{if value.len()>1024*1024{return Err("protocol record limit".into())}let mut tagged=Zeroizing::new(Vec::with_capacity(value.len()+1));tagged.push(1);tagged.extend_from_slice(&value);self.stage(key,tagged)}
+    /// Logical deletion of consumed prekeys/skipped keys in the same commit.
+    /// Does not promise physical erasure of previous SQLite pages/backups.
+    pub fn delete(&mut self,key:&str)->R<()>{self.stage(key,Zeroizing::new(vec![0]))}
+}
+/// Production implementor MUST authenticate both endpoint identities, enforce
+/// the negotiated E2EE suite and persist all ratchet/prekey/identity changes via
+/// the overlay. No implementation is supplied by Block 05. No plaintext fallback.
+#[allow(async_fn_in_trait)]
+pub trait TransactionalSession {
+    async fn seal(&self,tx:&mut RatchetTxn<'_>,local:&VerifiedBinding,peer:&VerifiedBinding,plain:&[u8])->R<CipherFrame>;
+    async fn open(&self,tx:&mut RatchetTxn<'_>,local:&VerifiedBinding,peer:&VerifiedBinding,frame:&CipherFrame)->R<Zeroizing<Vec<u8>>>;
+}
+#[derive(Clone)]
+struct Scope{local:String,conversation:String,crypto_context:String}
+impl Scope {
+    fn verified(local:&VerifiedBinding,peer:&VerifiedBinding,now:u64)->R<Self>{let a=local.binding();let b=peer.binding();if !local.usable_at(now)||!peer.usable_at(now)||a.chain_id!=b.chain_id||a.genesis_hash!=b.genesis_hash||a.identity_id==b.identity_id{return Err("invalid or stale endpoint proof".into())}Ok(Self{local:hash(&[a.genesis_hash.as_bytes(),a.identity_id.as_bytes(),a.device_key.as_bytes(),a.signal_identity.as_bytes()]),conversation:hash(&[a.genesis_hash.as_bytes(),a.identity_id.as_bytes(),a.device_key.as_bytes(),b.identity_id.as_bytes(),b.device_key.as_bytes()]),crypto_context:hash(&[a.signal_identity.as_bytes(),b.signal_identity.as_bytes()])})}
+    fn from_local_handle(handle:&str)->R<Self>{if handle.len()!=64||!handle.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)){return Err("invalid local conversation handle".into())}Ok(Self{local:String::new(),conversation:handle.into(),crypto_context:String::new()})}
+    fn key(&self,kind:&str,id:&str)->String{hash(&[self.conversation.as_bytes(),kind.as_bytes(),id.as_bytes()])}
+}
+struct Batch{records:BTreeMap<String,Zeroizing<Vec<u8>>>}
+impl Batch{
+    fn new()->Self{Self{records:BTreeMap::new()}}
+    fn put<T:Serialize>(&mut self,k:String,v:&T)->R<()>{self.records.insert(k,Zeroizing::new(encode(v)?));Ok(())}
+    fn get<T:DeserializeOwned>(&self,s:&Store,k:&str)->R<Option<T>>{if let Some(v)=self.records.get(k){return serde_json::from_slice(v).map(Some).map_err(|_|"invalid staged record".into())}load(s,NS,k)}
+    fn commit(self,s:&mut Store,ratchet:BTreeMap<String,Zeroizing<Vec<u8>>>)->R<()>{let mut rows:Vec<(&str,&str,&[u8])>=self.records.iter().map(|(k,v)|(NS,k.as_str(),v.as_slice())).collect();rows.extend(ratchet.iter().map(|(k,v)|(RATCHET,k.as_str(),v.as_slice())));s.put_batch(&rows)}
+}
+fn message(s:&Store,b:&Batch,c:&Scope,id:&str)->R<Message>{b.get(s,&c.key("message",id))?.ok_or("unknown message".into())}
+fn queue(s:&Store,b:&Batch,c:&Scope)->R<Vec<QueueEntry>>{Ok(b.get(s,&c.key("pending",""))?.unwrap_or_default())}
+fn enqueue(s:&Store,b:&mut Batch,c:&Scope,e:Event,frame:CipherFrame,now:u64)->R<()>{frame.validate()?;let mut entries=queue(s,b,c)?;if entries.len()>=MAX_PENDING|| (e.action.content()&&entries.len()>=MAX_PENDING-32)||entries.iter().any(|i|i.id==e.id){return Err("outbox capacity or duplicate event".into())}
+    entries.push(QueueEntry{id:e.id.clone(),attempts:0,next_ms:now,last_attempt_ms:None,receipt:matches!(e.action,Action::Receipt{..}),read_receipt:matches!(e.action,Action::Receipt{level:ReceiptLevel::Read,..})});b.put(c.key("pending",""),&entries)?;b.put(c.key("packet",&e.id),&Pending{event:e,frame,crypto_context:c.crypto_context.clone()})}
+fn remove_pending(s:&Store,b:&mut Batch,c:&Scope,target:&str)->R<()>{let mut entries=queue(s,b,c)?;entries.retain(|i|i.id!=target);b.put(c.key("pending",""),&entries)?; // overwrite old encrypted frame, no unbounded inactive ciphertext retention
+    b.put(c.key("packet",target),&Option::<Pending>::None)}
+fn append(s:&Store,b:&mut Batch,c:&Scope,e:&Event,outgoing:bool)->R<()> {
+    // Every durable content event is unique. Incoming ID collision with a local
+    // event is rejected, preventing a peer from replacing a local message.
+    let event_key=c.key("event",&e.id);if b.get::<(Event,bool)>(s,&event_key)?.is_some(){return Err("event id collision".into())}
+    match &e.action {
+        Action::Text{text,reply_to}=>{
+            let seq:u64=b.get(s,&c.key("seq",""))?.unwrap_or(0);let seq=seq.checked_add(1).ok_or("history limit")?;
+            let m=Message{id:e.id.clone(),outgoing,text:text.clone(),attachment:None,reply_to:reply_to.clone(),created_ms:e.created_ms,edit_revision:0,local_reaction:None,remote_reaction:None,local_reaction_revision:0,remote_reaction_revision:0,status:if outgoing{Status::Queued}else{Status::Delivered},local_read:false,read_receipt_due:false,hidden:false};
+            b.put(c.key("message",&e.id),&m)?;b.put(c.key("seq",""),&seq)?;b.put(c.key("history",&seq.to_string()),&e.id)?;
+        },
+        Action::Attachment{manifest,caption,reply_to}=>{
+            let seq:u64=b.get(s,&c.key("seq",""))?.unwrap_or(0);let seq=seq.checked_add(1).ok_or("history limit")?;
+            let m=Message{id:e.id.clone(),outgoing,text:caption.clone().unwrap_or_default(),attachment:Some(manifest.clone()),reply_to:reply_to.clone(),created_ms:e.created_ms,edit_revision:0,local_reaction:None,remote_reaction:None,local_reaction_revision:0,remote_reaction_revision:0,status:if outgoing{Status::Queued}else{Status::Delivered},local_read:false,read_receipt_due:false,hidden:false};
+            b.put(c.key("message",&e.id),&m)?;b.put(c.key("seq",""),&seq)?;b.put(c.key("history",&seq.to_string()),&e.id)?;
+        },
+        Action::Edit{target,text,revision}=>{let mut m=message(s,b,c,target)?;if m.outgoing!=outgoing{return Err("edit author mismatch".into())}if *revision>m.edit_revision {m.edit_revision=*revision;m.text=text.clone();b.put(c.key("message",target),&m)?;}},
+        Action::Reaction{target,emoji,revision}=>{let mut m=message(s,b,c,target)?;let (r,v)=if outgoing{(&mut m.local_reaction_revision,&mut m.local_reaction)}else{(&mut m.remote_reaction_revision,&mut m.remote_reaction)};if *revision>*r{*r=*revision;*v=emoji.clone();b.put(c.key("message",target),&m)?;}},
+        _=>return Err("not durable content".into()),
+    }
+    b.put(event_key,&(e,outgoing))
+}
+fn apply_receipt(s:&Store,b:&mut Batch,c:&Scope,target:&str,level:ReceiptLevel)->R<()> {
+    let (e,outgoing):(Event,bool)=b.get(s,&c.key("event",target))?.ok_or("receipt target unknown")?;
+    let packet:Option<Pending>=b.get::<Option<Pending>>(s,&c.key("packet",target))?.flatten();if packet.is_some_and(|p|p.crypto_context!=c.crypto_context){return Err("receipt session changed; explicit rekey required".into())}
+    if !outgoing||!e.action.content(){return Err("receipt author mismatch".into())}
+    if level==ReceiptLevel::Read&&!matches!(e.action,Action::Text{..}|Action::Attachment{..}){return Err("read receipt must target message".into())}
+    if matches!(e.action,Action::Text{..}|Action::Attachment{..}) {let mut m=message(s,b,c,target)?;m.status=m.status.max(if level==ReceiptLevel::Read{Status::Read}else{Status::Delivered});b.put(c.key("message",target),&m)?;}
+    remove_pending(s,b,c,target)
+}
+fn e_is_ephemeral_result(r:&Incoming)->bool{matches!(r,Incoming::Activity{..}|Incoming::CallSignal{..}|Incoming::Ignored)}
+fn wire_key(c:&Scope,f:&CipherFrame)->String{c.key("wire",&hash(&[c.crypto_context.as_bytes(),&[f.version,f.kind],&f.ciphertext]))}
+
+/// One instance per local device DB; drive from one actor/task. All public
+/// mutating operations serialize through &mut self. Never open a second writer.
+pub struct Messenger {store:Store}
+impl Messenger {
+    pub fn new(store:Store)->Self{Self{store}}
+    fn prefs(&self,c:&Scope)->R<Preferences>{Ok(load(&self.store,NS,&c.key("prefs",""))?.unwrap_or_else(Preferences::normal))}
+    /// Host persists this opaque handle with local contact state. It is NOT a
+    /// remote identity proof. Offline access requires an unlocked local DB.
+    pub fn conversation_handle(local:&VerifiedBinding,peer:&VerifiedBinding,now:u64)->R<String>{Ok(Scope::verified(local,peer,now)?.conversation)}
+    pub fn set_preferences_local(&mut self,handle:&str,p:Preferences)->R<()>{let c=Scope::from_local_handle(handle)?;let mut b=Batch::new();b.put(c.key("prefs",""),&p)?;b.commit(&mut self.store,BTreeMap::new())}
+    pub fn set_preferences(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,p:Preferences)->R<()>{let c=Scope::verified(local,peer,now)?;let mut b=Batch::new();b.put(c.key("prefs",""),&p)?;b.commit(&mut self.store,BTreeMap::new())}
+    pub fn preferences(&self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64)->R<Preferences>{self.prefs(&Scope::verified(local,peer,now)?)}
+    /// A durable send is successful only after encrypted queue + history + ratchet commit.
+    pub async fn send<S:TransactionalSession>(&mut self,engine:&S,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,action:Action)->R<Event>{
+        self.send_internal(engine,local,peer,now,action,None).await
+    }
+    /// UI retries MUST reuse a stable client ID. A retry after a lost response
+    /// or process restart returns the already committed event, without advancing
+    /// the ratchet or creating another message. IDs are scoped to a conversation.
+    pub async fn send_with_client_id<S:TransactionalSession>(&mut self,engine:&S,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,action:Action,client_id:&str)->R<Event>{
+        let canonical=valid_id(client_id) || (client_id.len()==36 && client_id.bytes().enumerate().all(|(i,b)|if matches!(i,8|13|18|23){b==b'-'}else{b.is_ascii_digit()||(b'a'..=b'f').contains(&b)}));
+        if !canonical{return Err("invalid client id".into())}
+        self.send_internal(engine,local,peer,now,action,Some(client_id)).await
+    }
+    async fn send_internal<S:TransactionalSession>(&mut self,engine:&S,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,action:Action,client_id:Option<&str>)->R<Event>{
+        let c=Scope::verified(local,peer,now)?;if !action.content(){return Err("send disallowed".into())}action.validate()?;
+        let mut b=Batch::new();
+        let client_key=client_id.map(|id|c.key("client-id",id));
+        if let Some(k)=&client_key {
+            if let Some((id,context))=b.get::<(String,String)>(&self.store,k)? {
+                if context!=c.crypto_context{return Err("client id session changed".into())}
+                let (old,local_author):(Event,bool)=b.get(&self.store,&c.key("event",&id))?.ok_or("client id journal missing")?;
+                if !local_author||old.action!=action{return Err("client id conflicts with committed action".into())}return Ok(old)
+            }
+        }
+        if self.prefs(&c)?.blocked{return Err("send disallowed".into())}let e=Event::new(action,now)?;
+        append(&self.store,&mut b,&c,&e,true)?;
+        let mut tx=RatchetTxn::new(&self.store,c.local.clone());let bytes=e.wire_bytes()?;let frame=engine.seal(&mut tx,local,peer,&bytes).await?;
+        enqueue(&self.store,&mut b,&c,e.clone(),frame,now)?;
+        if let Some(k)=client_key{b.put(k,&(e.id.clone(),c.crypto_context.clone()))?;}
+        let writes=tx.writes;if writes.is_empty(){return Err("missing ratchet update".into())}b.commit(&mut self.store,writes)?;Ok(e)
+    }
+    /// Call only after transport peer binding authorization (or authenticated
+    /// relay envelope routing). ACK the transport only after this returns Ok.
+    /// A replay of identical ciphertext does not advance ratchet or duplicate UI.
+    pub async fn receive<S:TransactionalSession>(&mut self,engine:&S,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,frame:&CipherFrame)->R<Incoming>{
+        let c=Scope::verified(local,peer,now)?;frame.validate()?;let prefs=self.prefs(&c)?;if prefs.blocked{return Err("blocked contact".into())}
+        let wk=wire_key(&c,frame);if load::<bool>(&self.store,NS,&wk)?.unwrap_or(false){return Ok(Incoming::Duplicate)}
+        let mut tx=RatchetTxn::new(&self.store,c.local.clone());let plain=engine.open(&mut tx,local,peer,frame).await?;let e=Event::decode(&plain)?;
+        let mut b=Batch::new();let result=if e.action.content(){
+            if let Some((old,local_author))=b.get::<(Event,bool)>(&self.store,&c.key("event",&e.id))?{if local_author||old!=e{return Err("conflicting event id".into())}Incoming::Duplicate}
+            else{append(&self.store,&mut b,&c,&e,false)?;let receipt=Event::new(Action::Receipt{target:e.id.clone(),level:ReceiptLevel::Delivered},now)?;
+                let bytes=receipt.wire_bytes()?;let encrypted=engine.seal(&mut tx,local,peer,&bytes).await?;
+                enqueue(&self.store,&mut b,&c,receipt,encrypted,now)?;Incoming::Content{event:e,muted:prefs.muted}}
+        }else if let Action::Receipt{target,level}=&e.action {apply_receipt(&self.store,&mut b,&c,target,*level)?;Incoming::Receipt{target:target.clone(),level:*level}}
+        else if let Action::CallSignal{signal}=&e.action {
+            let expires=e.created_ms.saturating_add(crate::calls::SIGNAL_TTL_MS);
+            // Signal only after authenticated E2EE open, never add to history or
+            // offline queue. Activity privacy does not disable calls.
+            if e.created_ms>now.saturating_add(2_000)||expires<=now {Incoming::Ignored}
+            else {Incoming::CallSignal{signal:signal.clone(),expires_ms:expires}}
+        }
+        else { // Activity is ephemeral: ignore expired/future events; never create a history row.
+            let ttl=if matches!(e.action,Action::Typing{..}){5_000}else{30_000};let expires=e.created_ms.saturating_add(ttl);
+            if !prefs.share_activity||e.created_ms>now.saturating_add(2_000)||expires<=now {Incoming::Ignored}else{Incoming::Activity{event:e,expires_ms:expires}}
+        };
+        if !e_is_ephemeral_result(&result){b.put(wk,&true)?;}let writes=tx.writes;if writes.is_empty(){return Err("missing ratchet update".into())}b.commit(&mut self.store,writes)?;Ok(result)
+    }
+    /// Read receipt is an authenticated control event, queued durably. User can
+    /// disable it; a local read flag still persists. Never read-mark on receive.
+    pub fn mark_read_local(&mut self,handle:&str,target:&str)->R<()> {check_id(target)?;let c=Scope::from_local_handle(handle)?;let p=self.prefs(&c)?;let mut b=Batch::new();let mut m=message(&self.store,&b,&c,target)?;if m.outgoing||m.local_read{return Ok(())}m.local_read=true;m.read_receipt_due=p.share_read&&!p.blocked;b.put(c.key("message",target),&m)?;b.commit(&mut self.store,BTreeMap::new())}
+    pub async fn mark_read<S:TransactionalSession>(&mut self,engine:&S,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,target:&str)->R<()> {
+        check_id(target)?;let c=Scope::verified(local,peer,now)?;self.mark_read_local(&c.conversation,target)?;let p=self.prefs(&c)?;let mut b=Batch::new();let mut m=message(&self.store,&b,&c,target)?;if m.outgoing||!m.read_receipt_due{return Ok(())}
+        m.read_receipt_due=false;b.put(c.key("message",target),&m)?;
+        let mut tx=RatchetTxn::new(&self.store,c.local.clone());if p.share_read&&!p.blocked {let e=Event::new(Action::Receipt{target:target.into(),level:ReceiptLevel::Read},now)?;let bytes=e.wire_bytes()?;let f=engine.seal(&mut tx,local,peer,&bytes).await?;enqueue(&self.store,&mut b,&c,e,f,now)?;if tx.writes.is_empty(){return Err("missing ratchet update".into())}}
+        let writes=tx.writes;b.commit(&mut self.store,writes)
+    }
+    /// Ephemeral events are never queued. Persist crypto advance before emitting
+    /// frame; host sends once only, coalesces activity and enforces rate limits.
+    pub async fn activity<S:TransactionalSession>(&mut self,engine:&S,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,action:Action)->R<CipherFrame>{let c=Scope::verified(local,peer,now)?;let p=self.prefs(&c)?;if !action.ephemeral()||p.blocked||!p.share_activity{return Err("activity disallowed".into())}let e=Event::new(action,now)?;let bytes=e.wire_bytes()?;let mut tx=RatchetTxn::new(&self.store,c.local);let f=engine.seal(&mut tx,local,peer,&bytes).await?;f.validate()?;let writes=tx.writes;if writes.is_empty(){return Err("missing ratchet update".into())}Batch::new().commit(&mut self.store,writes)?;Ok(f)}
+    /// Seal a live call signal using the SAME transactional ratchet as messages.
+    /// Host sends via authenticated live transport, never mailbox, never logs
+    /// SDP. Retry only the same ciphertext within SIGNAL_TTL_MS.
+    pub async fn call_signal<S:TransactionalSession>(&mut self,engine:&S,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,signal:crate::calls::Signal)->R<CipherFrame>{
+        let c=Scope::verified(local,peer,now)?;if self.prefs(&c)?.blocked{return Err("blocked contact".into())}
+        let e=Event::new(Action::CallSignal{signal},now)?;let bytes=e.wire_bytes()?;let mut tx=RatchetTxn::new(&self.store,c.local);let f=engine.seal(&mut tx,local,peer,&bytes).await?;f.validate()?;let writes=tx.writes;if writes.is_empty(){return Err("missing ratchet update".into())}Batch::new().commit(&mut self.store,writes)?;Ok(f)
+    }
+    /// Persist backoff before handoff. Never re-encrypt on retry. Host drives
+    /// this on connection/timer/wakeup events, not via central HTTP polling.
+    /// Persist a network wakeup epoch. Each pending item may bypass its old
+    /// backoff once; the host should call only on a real offline->online transition.
+    pub fn network_reconnected(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64)->R<()>{let c=Scope::verified(local,peer,now)?;let prev:u64=load(&self.store,NS,&c.key("wake",""))?.unwrap_or(0);if now<=prev{return Ok(())}let mut b=Batch::new();b.put(c.key("wake",""),&now)?;b.commit(&mut self.store,BTreeMap::new())}
+    pub fn due(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,limit:usize)->R<Vec<Dispatch>>{
+        let c=Scope::verified(local,peer,now)?;if limit==0||limit>16{return Err("invalid dispatch limit".into())}let prefs=self.prefs(&c)?;if prefs.blocked{return Ok(vec![])}
+        let mut b=Batch::new();let mut entries=queue(&self.store,&b,&c)?;let wake:u64=load(&self.store,NS,&c.key("wake",""))?.unwrap_or(0);let mut result=vec![];let mut cancel=vec![];
+        // Receipt priority; stable FIFO order within each class. Inspect the
+        // small encrypted index, open only selected ciphertext records.
+        let mut order:Vec<usize>=(0..entries.len()).collect();order.sort_by_key(|i|!entries[*i].receipt);
+        for i in order {if result.len()==limit||cancel.len()>=32{break}let entry=&mut entries[i];
+            if !prefs.share_read&&entry.read_receipt{cancel.push(entry.id.clone());continue}
+            if entry.next_ms>now&&!entry.last_attempt_ms.is_some_and(|last|last<wake&&wake<=now){continue}
+            let p:Pending=b.get(&self.store,&c.key("packet",&entry.id))?.ok_or("missing queued packet")?;p.frame.validate()?;if p.crypto_context!=c.crypto_context{return Err("queued session changed; explicit rekey required".into())}
+            entry.attempts=entry.attempts.saturating_add(1);let delay=500u64.saturating_mul(1u64<<entry.attempts.min(7)).min(60_000);entry.next_ms=now.saturating_add(delay);entry.last_attempt_ms=Some(now);result.push(Dispatch{event_id:entry.id.clone(),frame:p.frame,attempt:entry.attempts});
+        }
+        if !result.is_empty()||!cancel.is_empty(){entries.retain(|i|!cancel.contains(&i.id));for id in cancel{b.put(c.key("packet",&id),&Option::<Pending>::None)?;}b.put(c.key("pending",""),&entries)?;b.commit(&mut self.store,BTreeMap::new())?;}Ok(result)
+    }
+    /// Called after an authenticated direct peer transport ACK for the matching
+    /// request. Relay acceptance must NOT call this API. ACK != delivered.
+    /// Only authenticated E2EE Receipt events advance Delivered/Read.
+    pub fn direct_ack(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,event_id:&str)->R<()> {check_id(event_id)?;let c=Scope::verified(local,peer,now)?;let mut b=Batch::new();let Some(entry)=queue(&self.store,&b,&c)?.into_iter().find(|i|i.id==event_id)else{return Ok(())};let p:Pending=b.get(&self.store,&c.key("packet",event_id))?.ok_or("missing queued packet")?;
+        if entry.attempts==0||p.crypto_context!=c.crypto_context{return Err("invalid ack context".into())}if matches!(p.event.action,Action::Receipt{..}){remove_pending(&self.store,&mut b,&c,event_id)?;}else if matches!(p.event.action,Action::Text{..}|Action::Attachment{..}){let mut m=message(&self.store,&b,&c,event_id)?;m.status=m.status.max(Status::Sent);b.put(c.key("message",event_id),&m)?;}else{return Ok(())}b.commit(&mut self.store,BTreeMap::new())
+    }
+    /// Local-only hide. Does not pretend to delete a remote copy or erase backups.
+    pub fn hide(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,target:&str)->R<()> {let c=Scope::verified(local,peer,now)?;self.hide_local(&c.conversation,target)}
+    pub fn hide_local(&mut self,handle:&str,target:&str)->R<()> {check_id(target)?;let c=Scope::from_local_handle(handle)?;let mut b=Batch::new();let mut m=message(&self.store,&b,&c,target)?;m.hidden=true;b.put(c.key("message",target),&m)?;b.commit(&mut self.store,BTreeMap::new())}
+    /// Newest-first history, bounded scanning even when all records are hidden.
+    /// Cursor is the last inspected local sequence; pass it as `before` next time.
+    pub fn history(&self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,before:Option<u64>,limit:usize)->R<(Vec<Message>,Option<u64>)>{let c=Scope::verified(local,peer,now)?;self.history_local(&c.conversation,before,limit)}
+    pub fn history_local(&self,handle:&str,before:Option<u64>,limit:usize)->R<(Vec<Message>,Option<u64>)>{let c=Scope::from_local_handle(handle)?;if limit==0||limit>100{return Err("invalid history limit".into())}let b=Batch::new();let end:u64=load(&self.store,NS,&c.key("seq",""))?.unwrap_or(0);let mut seq=before.map(|n|n.saturating_sub(1).min(end)).unwrap_or(end);let mut items=vec![];let mut scanned=0;while seq>0&&items.len()<limit&&scanned<500{let id:String=load(&self.store,NS,&c.key("history",&seq.to_string()))?.ok_or("history gap")?;let m=message(&self.store,&b,&c,&id)?;if !m.hidden{items.push(m)}seq-=1;scanned+=1;}Ok((items,if seq>0{Some(seq+1)}else{None}))}
+}

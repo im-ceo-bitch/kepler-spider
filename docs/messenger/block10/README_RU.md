@@ -1,0 +1,33 @@
+# Block 10 — Security & Production Readiness
+
+**Итог: накопительный кандидат исходного кода 01–10. Не production, не TestFlight, не переключение.** Десятый этап не закрыт по функциональным критериям. Прежний backend сохранён, `SPYDER_MESSENGER_V2` не включён. Это сознательное решение, чтобы не выпустить отключённый или небезопасный чат.
+
+## Изменения Block 10
+
+- `messaging.rs`: `send_with_client_id` использует стабильный идентификатор клиента, принимает canonical lowercase 32 hex либо UUID 36 знаков. Связывает его с committed Event и crypto context в той же SQLite-транзакции, что история, очередь и ratchet. После повторного вызова возвращает ранее сохранённый event, не шифрует заново. Конфликт содержимого, контекста и неверный ID отклоняются. `runtime.rs` предоставляет соответствующий метод хосту. Нативный Swift provider ещё не реализован: вызов не задействован в текущем UI. Тест Rust `client_retry_is_atomic_across_restart` добавлен, не запускался.
+- `SpyderCheckpointPolicy.swift`: проверяет pin anchor, нижнюю границу высоты, корректность хешей, отсутствие отката высоты/времени и конфликта checkpoint на одинаковой высоте. `SpyderCheckpointKeychain.swift`: кандидат Apple-адаптера в отдельном namespace, `WhenUnlockedThisDeviceOnly`, без iCloud-синхронизации, без автоматического обнуления. Не подключён к приложению; требует локальной Rust-верификации перед persist, единственного writer, доверенного внешнего high-water mark и explicit recovery. Не обещает абсолютную rollback protection против атак на привилегированное устройство или удаление всего локального состояния. Политика протестирована на Swift Linux; реализация Keychain только синтаксически проверена, без Apple SDK.
+- `verify_block10.sh`: режим `local` выполняет baseline, 73 Node tests, Swift cutover (50), calls (10), checkpoint (14), синтаксические проверки; `rust` дополнительно проверяет chain и FFI по lockfile, communication no-default/default/all-features и сборку всех targets. В research mode разрешается разрешение зависимостей, но lock необходимо проверить и закрепить до release. `release` требует lock и завершённую приёмку; для этого кандидата обязательно возвращает nonzero. Скрипт не публикует приложение, не меняет флаг и не удаляет старый чат.
+- Добавлен **новый отдельный** ручной workflow `.github/workflows/messenger-candidate-validation.yml`. Без signing secrets, автоматического TestFlight и изменения существующих workflows. Candidate-tests и release-approval разделены; release-approval намеренно заблокирован. Сам workflow не запускался. GitHub Actions workflow_dispatch может требовать наличия workflow на default branch; при невозможности запуска используй скрипт локально на Mac. Не объединять ветку с production только ради запуска.
+- `release-status.json` и `ci/messenger_release_status.py` перечисляют открытые gates. Скрипт специально запрещает одобрение данного кандидата независимо от изменения JSON или флагов. Это не криптографическая аттестация и не gate действующего TestFlight; текущий TestFlight не изменён. Не запускать действующий workflow для этого кандидата.
+
+## Как использовать
+
+1. Создать отдельные локальные копии исходных Wallet и Blockchain или отдельные экспериментальные ветки с базой именно тех репозиториев, что были переданы в работу. Не распаковывать на main/devnet-production. Архивы являются overlay, а не полными репозиториями. Проверить diff и сохранить backups.
+2. Распаковать Wallet 01–10 в корень Wallet; Blockchain 02–03 в корень Blockchain. Внешний архив содержит оба, не предназначен для auto-unpack. Не смешивать репозитории. Не переименовывать под `console-update*.zip` (auto-unpack).
+3. Из корня Wallet: `bash modules/spyder-communication/tools/verify_block10.sh local`. На Mac с Rust, Swift, Node 22 и зависимостями из workflow: `bash modules/spyder-communication/tools/verify_block10.sh rust`. Сохранить полный лог и разрешённый Cargo.lock для ревью. Из корня отдельного Blockchain: `cargo test --locked --all-targets`.
+4. Закрыть реальные блокеры, указанные ниже; только после этого подготовить отдельный release commit и выполнить полный тест на iPhone 11 / 13 mini и MacBook, затем согласовать cutover. Не удалять legacy историю/ключи до решения политики миграции. Запрещено имитировать delivery/verified статусы, заменять crypto на stub или включать candidate без provider.
+
+## Обязательный порядок завершения до TestFlight
+
+1. Компиляция всей Rust-кодовой базы, разрешение версий зависимостей, ревью license и Cargo.lock; исправление ошибок компиляции. Не скрывать ошибки отключением feature tests.
+2. Durable upstream Signal adapter: реализовать все protocol stores поверх RatchetTxn, provisioning/rotation/pinning/consumption prekeys, crash tests с реальным PQXDH/Ratchet, отсутствие reuse ключей. TestOnlySession и LabSession не использовать в shipping.
+3. Нативный FFI runtime и Swift provider: single owner, bounded command/event stream, idempotent client ID, account scope, secure lifecycle; проверка блокировки и stale callback. Изолированный trust store и Light Node sync + production name registry. Не активировать экспериментальный names devnet на действующей финансовой сети.
+4. Независимые mailbox operators и authenticated discovery/receipt completion; offline blob delivery, persistent MLS group membership/epochs, trusted-device sync and merge, реальные WebRTC/Opus/ICE/TURN, CallKit/PushKit/APNs. iOS APNs — платформенная зависимость для фоновой доставки.
+5. Сборки iOS device/simulator и Mac Catalyst с настоящим provider, затем E2E на физических устройствах: сообщения, доставлено/прочитано, потеря ACK, restart, офлайн, shutdown relay, сетевые переключения, stale proof/revoked device, группы, фото, файлы, синхронизация, звонки, отсутствие legacy HTTP запросов, сохранность финансов и профилей. Внешний аудит, fuzzing, измерения p95/энергии, independent operators и rehearsal rollback. Spyder OS — отдельный реальный репозиторий и platform adapters, здесь не собрана.
+
+## Проверки на момент подготовки
+
+- Baseline Wallet: 739 из 745 оригинальных файлов неизменны; 6 approved replacements из Block 09. Block 10 не меняет ни один из оригинальных файлов. Все прежние GitHub Workflows, project.yml, bundle ID, финансовый код сохранены.
+- Node: 73/73. Swift: 50/50 cutover, 10/10 calls, 14/14 checkpoint (74 проверки Swift всего). Все эти проверки локальные; не подтверждают новый сетевой runtime.
+- Cargo/rustc/Xcode недоступны. Rust, Keychain Apple SDK, WebRTC, физические устройства, GitHub workflow и публикация не проверены. Никакого подтверждения production-ready нет.
+- Blockchain overlay 02–03 без изменений; embedded chain сравнен с отдельным overlay. Активная сеть не менялась.

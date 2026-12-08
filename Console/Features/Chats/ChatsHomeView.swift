@@ -97,6 +97,13 @@ struct SpyderDevnetChatsHomeView: View {
             chat.resumeDecryption()
             await chat.updatePresence(active: true)
             await chat.refresh()
+            if chat.usesCandidateEvents {
+                for await _ in chat.candidateChanges() {
+                    guard !Task.isCancelled, scenePhase == .active, isActive else { break }
+                    await chat.refresh()
+                }
+                return
+            }
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(chat.connected ? 10 : 6)) }
                 catch { break }

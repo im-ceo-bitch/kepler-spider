@@ -195,6 +195,17 @@ struct ChatDetailView: View {
             loadedOnce = true
             await chat.loadConversationSummaries()
             acknowledgeVisible()
+            if chat.usesCandidateEvents {
+                // New engine publishes local journal changes; no HTTP polling.
+                await chat.updatePresence(active: true)
+                for await _ in chat.candidateChanges() {
+                    guard !Task.isCancelled, sectionActive, pageVisible, scenePhase == .active, isVisible else { break }
+                    await chat.loadMessages(peer: contact.id)
+                    await chat.loadConversationSummaries()
+                    acknowledgeVisible()
+                }
+                return
+            }
             while !Task.isCancelled {
                 await chat.updatePresence(active: true)
                 do { try await Task.sleep(for: .seconds(3)) } catch { break }
@@ -378,7 +389,7 @@ struct ChatDetailView: View {
                     Text(SpyderChatClock.text(message.created_at)).font(.caption2)
                         .foregroundStyle(darkBubble ? Color.white.opacity(0.78) : WalletTheme.secondary)
                     if outgoing && message.verified {
-                        SpyderReceiptMark(state: SpyderMessageReceipt(deliveredAt: message.delivered_at, readAt: message.read_at), accent: darkBubble ? .white : WalletTheme.ink)
+                        SpyderReceiptMark(state: SpyderMessageReceipt(deliveredAt: message.delivered_at, readAt: message.read_at, queued: message.queued == true), accent: darkBubble ? .white : WalletTheme.ink)
                     }
                 }
             }

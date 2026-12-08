@@ -1,0 +1,99 @@
+#if canImport(WebRTC) && os(iOS)
+import Foundation
+import WebRTC
+
+/// Optional native adapter. The host owns the verified Rust call controller,
+/// serialized delegate callbacks, permissions, CallKit audio-session activation,
+/// capture and renderer lifecycle. No separate signaling service or plaintext SDP.
+/// Compile against a reviewed, pinned upstream WebRTC build before activation.
+@MainActor public final class SpyderWebRTCAdapter {
+    public enum Failure: Error { case peerConnection, noDescription, closed }
+    private let factory: RTCPeerConnectionFactory
+    private let peer: RTCPeerConnection
+    private let policy: SpyderCallPolicy
+    private let audio: RTCAudioTrack
+    private var video: RTCVideoTrack?
+    private var consent = false
+    private var audioActivated = false
+    private var microphoneRequested = true
+    private var closed = false
+    public init(factory: RTCPeerConnectionFactory, policy: SpyderCallPolicy, delegate: RTCPeerConnectionDelegate) throws {
+        self.factory = factory; self.policy = policy
+        // One active call per process. Manual audio keeps capture/playout off
+        // until the platform has activated the audio session and user consent.
+        RTCAudioSession.sharedInstance().useManualAudio = true
+        RTCAudioSession.sharedInstance().isAudioEnabled = false
+        let config = RTCConfiguration()
+        config.sdpSemantics = .unifiedPlan
+        config.iceTransportPolicy = policy.privacy == .relayOnly ? .relay : .all
+        config.iceServers = policy.servers.map { RTCIceServer(urlStrings: $0.urls, username: $0.username, credential: $0.credential) }
+        let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
+        guard let connection = factory.peerConnection(with: config, constraints: constraints, delegate: delegate) else { throw Failure.peerConnection }
+        peer = connection
+        let source = factory.audioSource(with: constraints)
+        audio = factory.audioTrack(with: source, trackId: "spyder-audio")
+        audio.isEnabled = false
+        guard connection.add(audio, streamIds: ["spyder-call"]) != nil else { connection.close(); throw Failure.peerConnection }
+    }
+    /// Called only on outgoing user action or acceptance of authenticated call.
+    /// CallKit activation is independent. Keep microphone disabled until both.
+    public func grantConsent() { guard !closed else { return }; consent = true; updateAudio() }
+    public func setAudioSessionActive(_ active: Bool) { audioActivated = active; updateAudio() }
+    public func setMicrophoneEnabled(_ enabled: Bool) { microphoneRequested = enabled; updateAudio() }
+    private func updateAudio() {
+        let active = !closed && consent && audioActivated
+        RTCAudioSession.sharedInstance().isAudioEnabled = active
+        audio.isEnabled = active && microphoneRequested
+    }
+    /// Host creates track and capturer using WebRTC. It must not start camera
+    /// capture without permission and explicit consent. Attach before offer.
+    public func attachVideo(_ track: RTCVideoTrack) throws {
+        guard !closed, consent, video == nil else { throw SpyderCallConfigurationError.noConsent }
+        track.isEnabled = false
+        guard peer.add(track, streamIds: ["spyder-call"]) != nil else { throw Failure.peerConnection }
+        video = track
+    }
+    public func setVideoEnabled(_ enabled: Bool) { video?.isEnabled = !closed && consent && enabled }
+    /// Callback caller must return to host actor. ICE candidate callbacks can
+    /// arrive before the SDP; buffer and send after the matching generation offer.
+    public func offer(restart: Bool, completion: @escaping (Result<String, Error>) -> Void) {
+        guard !closed, consent else { completion(.failure(SpyderCallConfigurationError.noConsent)); return }
+        if restart { peer.restartIce() }
+        let constraints = RTCMediaConstraints(mandatoryConstraints: restart ? ["IceRestart": "true"] : nil, optionalConstraints: nil)
+        peer.offer(for: constraints) { [weak self] description, error in
+            DispatchQueue.main.async { self?.finishLocal(description, error, completion) }
+        }
+    }
+    public func answer(completion: @escaping (Result<String, Error>) -> Void) {
+        guard !closed, consent else { completion(.failure(SpyderCallConfigurationError.noConsent)); return }
+        peer.answer(for: RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)) { [weak self] description, error in
+            DispatchQueue.main.async { self?.finishLocal(description, error, completion) }
+        }
+    }
+    private func finishLocal(_ description: RTCSessionDescription?, _ error: Error?, _ completion: @escaping (Result<String, Error>) -> Void) {
+        guard !closed else { completion(.failure(Failure.closed)); return }
+        if let error = error { completion(.failure(error)); return }
+        guard let description = description else { completion(.failure(Failure.noDescription)); return }
+        do { try policy.validateLocalSDP(description.sdp) } catch { close(); completion(.failure(error)); return }
+        peer.setLocalDescription(description) { error in
+            if let error = error { completion(.failure(error)) } else { completion(.success(description.sdp)) }
+        }
+    }
+    /// Only the host's verified, decrypted CallSignal may reach these methods.
+    /// WebRTC validates DTLS certificate against the received SDP fingerprint.
+    public func applyAuthenticatedRemoteSDP(_ sdp: String, isOffer: Bool, completion: @escaping (Error?) -> Void) {
+        guard !closed, consent else { completion(SpyderCallConfigurationError.noConsent); return }
+        peer.setRemoteDescription(RTCSessionDescription(type: isOffer ? .offer : .answer, sdp: sdp), completionHandler: completion)
+    }
+    public func addAuthenticatedRemoteICE(_ candidate: String, mid: String, mline: Int32, completion: @escaping (Error?) -> Void) {
+        guard !closed, consent else { completion(SpyderCallConfigurationError.noConsent); return }
+        peer.add(RTCIceCandidate(sdp: candidate, sdpMLineIndex: mline, sdpMid: mid), completionHandler: completion)
+    }
+    /// Must be called by host before sending *any* local candidate. A policy
+    /// failure closes the connection; never silently downgrade to direct ICE.
+    public func validateLocalICE(_ candidate: String) throws {
+        do { try policy.validateLocalCandidate(candidate) } catch { close(); throw error }
+    }
+    public func close() { guard !closed else { return }; closed = true; updateAudio(); video?.isEnabled = false; peer.close() }
+}
+#endif

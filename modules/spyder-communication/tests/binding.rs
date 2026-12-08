@@ -1,0 +1,370 @@
+use ed25519_dalek::{SigningKey,Signer};
+use spyder_communication::binding::{self,Binding,SignedBinding,SUITE};
+use spider_chain::{
+    bft_phase2::{Ballot, Phase2Quorum, Phase2VoteGuard},
+    bft_proposal::SignedProposal,
+    bft_rounds::proposer,
+    consensus::{Validator, ValidatorSet, VoteGuard},
+    crypto,
+    finality_gate::FinalityEvidence,
+    identity::{
+        commitment::IDENTITY_CHAIN_ID,
+        device::{pairing_payload, public_key, recover_all, PairingRequest},
+        registry::IdentityRegistry,
+        DeviceRole, Operation, Payload, SignedOperation, VERSION,
+    },
+    ledger::{Asset, Genesis, Ledger},
+    light_node::{FreshnessPolicy, LightNode, TrustAnchor, BalanceSnapshot},
+    SPD,
+};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+};
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+struct Scratch(PathBuf);
+impl Scratch {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "identity-305-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+fn sk(n: u8) -> SigningKey {
+    SigningKey::from_bytes(&[n; 32])
+}
+fn genesis(chain: &str) -> Genesis {
+    Genesis {
+        chain_id: chain.into(),
+        timestamp_ms: 10,
+        assets: vec![Asset {
+            id: SPD.into(),
+            decimals: 9,
+            initial_supply: 0,
+        }],
+        accounts: BTreeMap::new(),
+    }
+}
+fn register(reg: &IdentityRegistry, root: &SigningKey, controller: &SigningKey) -> SignedOperation {
+    let height = reg.height() + 1;
+    let p = Payload {
+        version: VERSION,
+        chain_id: reg.chain_id().into(),
+        genesis_hash: reg.genesis_hash().into(),
+        identity_id: public_key(root),
+        sequence: 0,
+        valid_from: height,
+        valid_until: height + 10,
+        author_key: public_key(root),
+        operation: Operation::IdentityRegister {
+            controller_key: public_key(controller),
+        },
+    };
+    SignedOperation {
+        signature: hex::encode(crypto::sign(root, &p.signing_bytes().unwrap())),
+        key_proof: Some(hex::encode(crypto::sign(
+            controller,
+            &p.key_proof_bytes().unwrap(),
+        ))),
+        payload: p,
+    }
+}
+fn pair(
+    reg: &IdentityRegistry,
+    root: &SigningKey,
+    controller: &SigningKey,
+    device: &SigningKey,
+) -> SignedOperation {
+    let p = pairing_payload(
+        reg,
+        &public_key(root),
+        &public_key(device),
+        DeviceRole::Wallet,
+        reg.height() + 10,
+    )
+    .unwrap();
+    let request = PairingRequest::create(p, device).unwrap();
+    let qr = serde_json::to_vec(&request).unwrap();
+    PairingRequest::from_wire(&qr)
+        .unwrap()
+        .approve(controller, reg)
+        .unwrap()
+}
+fn fixture() -> (Genesis, ValidatorSet, Vec<SigningKey>) {
+    let g = genesis(IDENTITY_CHAIN_ID);
+    let ledger = Ledger::from_genesis(g.clone()).unwrap();
+    let keys: Vec<_> = (71..75).map(sk).collect();
+    let set = ValidatorSet::new(
+        ledger.chain_id,
+        ledger.genesis_hash,
+        keys.iter()
+            .map(|k| Validator {
+                public_key: public_key(k),
+                power: 1,
+            })
+            .collect(),
+    )
+    .unwrap();
+    (g, set, keys)
+}
+fn evidence(
+    scratch: &Scratch,
+    ledger: &Ledger,
+    set: &ValidatorSet,
+    keys: &[SigningKey],
+    block: spider_chain::block::Block,
+) -> FinalityEvidence {
+    let height = block.height;
+    let nominated = proposer(set, height, 0).unwrap();
+    let key = keys.iter().find(|k| public_key(k) == nominated).unwrap();
+    let proposal = SignedProposal::sign(
+        set,
+        key,
+        &VoteGuard::open(scratch.0.join("proposals")).unwrap(),
+        ledger,
+        0,
+        block,
+    )
+    .unwrap();
+    let guard = Phase2VoteGuard::open(scratch.0.join("votes")).unwrap();
+    let target = Ballot::Block(proposal.block.hash.clone());
+    let prevotes = Phase2Quorum {
+        votes: keys
+            .iter()
+            .take(3)
+            .map(|k| guard.prevote(set, k, height, 0, target.clone()).unwrap())
+            .collect(),
+    };
+    let precommits = Phase2Quorum {
+        votes: keys
+            .iter()
+            .take(3)
+            .map(|k| {
+                guard
+                    .precommit(set, k, height, 0, target.clone(), &prevotes)
+                    .unwrap()
+            })
+            .collect(),
+    };
+    FinalityEvidence {
+        proposal,
+        prevotes,
+        precommits,
+        view_changes: vec![],
+    }
+}
+fn anchor(set: &ValidatorSet) -> TrustAnchor {
+    TrustAnchor {
+        chain_id: set.chain_id.clone(),
+        genesis_hash: set.genesis_hash.clone(),
+        validator_set_hash: set.hash(),
+    }
+}
+fn wire(proof: &FinalityEvidence) -> Vec<u8> {
+    serde_json::to_vec(proof).unwrap()
+}
+fn freshness(now: u64) -> FreshnessPolicy {
+    FreshnessPolicy { now_ms: now, max_age_ms: 5, max_future_ms: 1, min_height: 2 }
+}
+
+#[test]
+fn certified_device_binding_rejects_substitution_and_stale_proofs() {
+    let scratch=Scratch::new(); let (g,set,keys)=fixture();
+    let mut ledger=Ledger::from_genesis(g).unwrap();
+    let mut node=LightNode::new(anchor(&set),set.clone()).unwrap();
+    let (root,controller,device,transport)=(sk(11),sk(12),sk(13),sk(14));
+    let first=ledger.make_block_with_identity(vec![],vec![register(ledger.identity_registry().unwrap(),&root,&controller)],11).unwrap();
+    let p1=evidence(&scratch,&ledger,&set,&keys,first); node.follow_wire(&wire(&p1)).unwrap();ledger.apply_block(p1.proposal.block).unwrap();
+    let second=ledger.make_block_with_identity(vec![],vec![pair(ledger.identity_registry().unwrap(),&root,&controller,&device)],12).unwrap();
+    let p2=evidence(&scratch,&ledger,&set,&keys,second);node.follow_wire(&wire(&p2)).unwrap();ledger.apply_block(p2.proposal.block).unwrap();
+    let snap=ledger.identity_registry().unwrap().snapshot_bytes().unwrap();let id=public_key(&root);
+    let b=Binding{chain_id:set.chain_id.clone(),genesis_hash:set.genesis_hash.clone(),identity_id:id.clone(),device_key:public_key(&device),transport_public_key:public_key(&transport),signal_identity:format!("05{}","12".repeat(32)),issued_ms:11,expires_ms:22,suite:SUITE.into()};
+    let signed=SignedBinding{signature:hex::encode(device.sign(&b.signing_bytes().unwrap()).to_bytes()),binding:b};
+    let verified=binding::verify(&node,&snap,&signed,&id,DeviceRole::Wallet,freshness(12)).unwrap();
+    assert_eq!(verified.height(),2);assert_eq!(verified.usable_until_ms(),17);assert!(!verified.usable_at(17));
+    let mut changed=signed.clone();changed.binding.transport_public_key=public_key(&sk(15));
+    assert!(binding::verify(&node,&snap,&changed,&id,DeviceRole::Wallet,freshness(12)).is_err());
+    assert!(binding::verify(&node,&snap,&signed,&id,DeviceRole::Os,freshness(12)).is_err());
+    assert!(binding::verify(&node,&snap,&signed,&public_key(&sk(21)),DeviceRole::Wallet,freshness(12)).is_err());
+    assert!(binding::verify(&node,&snap,&signed,&id,DeviceRole::Wallet,freshness(18)).is_err());
+    let reset=recover_all(ledger.identity_registry().unwrap(),&root,&sk(22),10).unwrap();
+    let third=ledger.make_block_with_identity(vec![],vec![reset],13).unwrap();
+    let p3=evidence(&scratch,&ledger,&set,&keys,third);node.follow_wire(&wire(&p3)).unwrap();ledger.apply_block(p3.proposal.block).unwrap();
+    let snap=ledger.identity_registry().unwrap().snapshot_bytes().unwrap();
+    assert!(binding::verify(&node,&snap,&signed,&id,DeviceRole::Wallet,freshness(13)).is_err());
+}
+#[test]
+fn independent_signature_vector() {
+    let f:serde_json::Value=serde_json::from_str(include_str!("../test-vectors/binding-v1.json")).unwrap();
+    let b:SignedBinding=serde_json::from_value(f["signed_binding"].clone()).unwrap();
+    assert_eq!(hex::encode(b.binding.signing_bytes().unwrap()), f["signing_bytes_hex"].as_str().unwrap());
+    let sig=ed25519_dalek::Signature::from_bytes(&hex::decode(&b.signature).unwrap().try_into().unwrap());
+    sk(13).verifying_key().verify_strict(&b.binding.signing_bytes().unwrap(),&sig).unwrap();
+}
+
+#[cfg(all(feature="signal-lab",feature="transport"))]
+#[tokio::test]
+async fn pqxdh_ratchet_roundtrip_and_replay() {
+    use spyder_communication::signal_lab::LabSession;
+    use std::time::{SystemTime,UNIX_EPOCH};
+    let now=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+    let scratch=Scratch::new();let (g,set,keys)=fixture();let mut ledger=Ledger::from_genesis(g).unwrap();let mut node=LightNode::new(anchor(&set),set.clone()).unwrap();
+    let (ar,ac,ad,at)=(sk(31),sk(32),sk(33),sk(34));let (br,bc,bd,bt)=(sk(41),sk(42),sk(43),sk(44));
+    for (i,(r,c,d)) in [(&ar,&ac,&ad),(&br,&bc,&bd)].into_iter().enumerate(){
+        let first=ledger.make_block_with_identity(vec![],vec![register(ledger.identity_registry().unwrap(),r,c)],now+i as u64*2).unwrap();
+        let p=evidence(&scratch,&ledger,&set,&keys,first);node.follow_wire(&wire(&p)).unwrap();ledger.apply_block(p.proposal.block).unwrap();
+        let second=ledger.make_block_with_identity(vec![],vec![pair(ledger.identity_registry().unwrap(),r,c,d)],now+i as u64*2+1).unwrap();
+        let p=evidence(&scratch,&ledger,&set,&keys,second);node.follow_wire(&wire(&p)).unwrap();ledger.apply_block(p.proposal.block).unwrap();
+    }
+    let (mut alice,_,a_public)=LabSession::generate().await.unwrap();let (mut bob,bundle,b_public)=LabSession::generate().await.unwrap();
+    let snap=ledger.identity_registry().unwrap().snapshot_bytes().unwrap();
+    let make=|r:&SigningKey,d:&SigningKey,t:&SigningKey,s:String|{
+        let id=public_key(r);let b=Binding{chain_id:set.chain_id.clone(),genesis_hash:set.genesis_hash.clone(),identity_id:id.clone(),device_key:public_key(d),transport_public_key:public_key(t),signal_identity:s,issued_ms:now,expires_ms:now+60000,suite:SUITE.into()};
+        let signed=SignedBinding{signature:hex::encode(d.sign(&b.signing_bytes().unwrap()).to_bytes()),binding:b};
+        binding::verify(&node,&snap,&signed,&id,DeviceRole::Wallet,FreshnessPolicy{now_ms:now+3,max_age_ms:60000,max_future_ms:1000,min_height:4}).unwrap()
+    };
+    let a=make(&ar,&ad,&at,a_public);let b=make(&br,&bd,&bt,b_public);
+    assert!(alice.establish(&a,&bundle).await.is_err());alice.establish(&b,&bundle).await.unwrap();
+    let f=alice.seal(&b,b"hello").await.unwrap();assert_eq!(f.kind,3);
+    let mut bad=f.clone();let last=bad.ciphertext.len()-1;bad.ciphertext[last]^=1;assert!(bob.open(&a,&bad).await.is_err());
+    assert_eq!(bob.open(&a,&f).await.unwrap(),b"hello");assert!(bob.open(&a,&f).await.is_err());
+    let f=bob.seal(&a,b"reply").await.unwrap();assert_eq!(alice.open(&b,&f).await.unwrap(),b"reply");
+    let f1=alice.seal(&b,b"one").await.unwrap();let f2=alice.seal(&b,b"two").await.unwrap();
+    assert_eq!(bob.open(&a,&f2).await.unwrap(),b"two");assert_eq!(bob.open(&a,&f1).await.unwrap(),b"one");
+}
+
+// Block 05: deterministic journal/dispatch tests. The deliberately fake session
+// is compiled ONLY into this integration test, never into a product binary.
+// Tests validate state transitions and crash/commit behavior, not Signal security.
+#[cfg(feature="transport")]
+mod instant_messaging {
+    use super::*;
+    use spyder_communication::{binding::VerifiedBinding,messaging::{Action,Incoming,Messenger,Preferences,RatchetTxn,ReceiptLevel,Status,TransactionalSession},storage::Store,wire::CipherFrame};
+    use zeroize::Zeroizing;
+    use std::path::Path;
+    struct TestOnlySession;
+    impl TestOnlySession {
+        fn advance(tx:&mut RatchetTxn<'_>,key:&str)->Result<(),String>{let n=match tx.get(key)?{None=>0,Some(v)=>u64::from_be_bytes(v.as_slice().try_into().map_err(|_|"invalid counter")?)};tx.put(key,Zeroizing::new((n+1).to_be_bytes().to_vec()))}
+    }
+    impl TransactionalSession for TestOnlySession {
+        async fn seal(&self,tx:&mut RatchetTxn<'_>,local:&VerifiedBinding,peer:&VerifiedBinding,plain:&[u8])->Result<CipherFrame,String>{
+            Self::advance(tx,"send")?;let mut v=local.binding().identity_id.as_bytes().to_vec();v.extend_from_slice(peer.binding().identity_id.as_bytes());v.extend_from_slice(plain);Ok(CipherFrame{version:1,kind:2,ciphertext:v})
+        }
+        async fn open(&self,tx:&mut RatchetTxn<'_>,local:&VerifiedBinding,peer:&VerifiedBinding,frame:&CipherFrame)->Result<Zeroizing<Vec<u8>>,String>{
+            if frame.ciphertext.len()<128||&frame.ciphertext[..64]!=peer.binding().identity_id.as_bytes()||&frame.ciphertext[64..128]!=local.binding().identity_id.as_bytes(){return Err("fixture endpoint mismatch".into())}Self::advance(tx,"receive")?;Ok(Zeroizing::new(frame.ciphertext[128..].to_vec()))
+        }
+    }
+    fn bindings(scratch:&Scratch)->(VerifiedBinding,VerifiedBinding){
+        let(g,set,keys)=fixture();let mut ledger=Ledger::from_genesis(g).unwrap();let mut node=LightNode::new(anchor(&set),set.clone()).unwrap();let (ar,ac,ad,at)=(sk(31),sk(32),sk(33),sk(34));let(br,bc,bd,bt)=(sk(41),sk(42),sk(43),sk(44));
+        for(i,(r,c,d))in[(&ar,&ac,&ad),(&br,&bc,&bd)].into_iter().enumerate(){let first=ledger.make_block_with_identity(vec![],vec![register(ledger.identity_registry().unwrap(),r,c)],11+i as u64*2).unwrap();let p=evidence(scratch,&ledger,&set,&keys,first);node.follow_wire(&wire(&p)).unwrap();ledger.apply_block(p.proposal.block).unwrap();let second=ledger.make_block_with_identity(vec![],vec![pair(ledger.identity_registry().unwrap(),r,c,d)],12+i as u64*2).unwrap();let p=evidence(scratch,&ledger,&set,&keys,second);node.follow_wire(&wire(&p)).unwrap();ledger.apply_block(p.proposal.block).unwrap();}
+        let snap=ledger.identity_registry().unwrap().snapshot_bytes().unwrap();
+        let make=|r:&SigningKey,d:&SigningKey,t:&SigningKey|{let id=public_key(r);let b=Binding{chain_id:set.chain_id.clone(),genesis_hash:set.genesis_hash.clone(),identity_id:id.clone(),device_key:public_key(d),transport_public_key:public_key(t),signal_identity:format!("05{}","12".repeat(32)),issued_ms:11,expires_ms:60000,suite:SUITE.into()};let signed=SignedBinding{signature:hex::encode(d.sign(&b.signing_bytes().unwrap()).to_bytes()),binding:b};binding::verify(&node,&snap,&signed,&id,DeviceRole::Wallet,FreshnessPolicy{now_ms:14,max_age_ms:60000,max_future_ms:1,min_height:4}).unwrap()};(make(&ar,&ad,&at),make(&br,&bd,&bt))
+    }
+    fn open(path:&Path,key:u8)->Messenger{Messenger::new(Store::open(path,Zeroizing::new([key;32])).unwrap())}
+    fn text(t:&str)->Action{Action::Text{text:t.into(),reply_to:None}}
+    #[tokio::test]
+    async fn durable_retry_receipt_order_and_reopen(){
+        let scratch=Scratch::new();let(a,b)=bindings(&scratch);let ap=scratch.0.join("a.db");let bp=scratch.0.join("b.db");let mut alice=open(&ap,7);let mut bob=open(&bp,8);let s=TestOnlySession;let ah=Messenger::conversation_handle(&a,&b,14).unwrap();let bh=Messenger::conversation_handle(&b,&a,14).unwrap();
+        let e=alice.send(&s,&a,&b,15,text("message survives restart")).await.unwrap();assert_eq!(alice.history_local(&ah,None,10).unwrap().0[0].status,Status::Queued);
+        assert!(alice.direct_ack(&a,&b,15,&e.id).is_err());let first=alice.due(&a,&b,15,1).unwrap().remove(0);assert_eq!(first.attempt,1);drop(alice);let mut alice=open(&ap,7);
+        assert!(alice.due(&a,&b,500,1).unwrap().is_empty());let retry=alice.due(&a,&b,1015,1).unwrap().remove(0);assert_eq!(retry.frame.ciphertext,first.frame.ciphertext);assert_eq!(retry.attempt,2);
+        assert!(matches!(bob.receive(&s,&b,&a,1015,&retry.frame).await.unwrap(),Incoming::Content{..}));drop(bob);let mut bob=open(&bp,8);assert!(matches!(bob.receive(&s,&b,&a,1016,&retry.frame).await.unwrap(),Incoming::Duplicate));assert_eq!(bob.history_local(&bh,None,10).unwrap().0.len(),1);
+        alice.direct_ack(&a,&b,1016,&e.id).unwrap();assert_eq!(alice.history_local(&ah,None,10).unwrap().0[0].status,Status::Sent);
+        bob.mark_read_local(&bh,&e.id).unwrap();bob.mark_read(&s,&b,&a,1017,&e.id).await.unwrap();let receipts=bob.due(&b,&a,1017,10).unwrap();assert_eq!(receipts.len(),2);
+        // Read arrives before Delivered; subsequent old receipt cannot regress.
+        assert!(matches!(alice.receive(&s,&a,&b,1018,&receipts[1].frame).await.unwrap(),Incoming::Receipt{level:ReceiptLevel::Read,..}));
+        assert!(matches!(alice.receive(&s,&a,&b,1019,&receipts[0].frame).await.unwrap(),Incoming::Receipt{level:ReceiptLevel::Delivered,..}));
+        assert_eq!(alice.history_local(&ah,None,10).unwrap().0[0].status,Status::Read);assert!(alice.due(&a,&b,5000,10).unwrap().is_empty());
+        // Recipient only drops receipt queue after authenticated direct ACK.
+        for r in receipts{bob.direct_ack(&b,&a,1020,&r.event_id).unwrap();}assert!(bob.due(&b,&a,5000,10).unwrap().is_empty());
+        // Local history remains available without a current chain proof.
+        assert!(alice.history(&a,&b,60001,None,10).is_err());assert_eq!(alice.history_local(&ah,None,10).unwrap().0.len(),1);
+    }
+    #[tokio::test]
+    async fn edits_reactions_activity_privacy_and_paging(){
+        let scratch=Scratch::new();let(a,b)=bindings(&scratch);let mut alice=open(&scratch.0.join("a.db"),7);let mut bob=open(&scratch.0.join("b.db"),8);let s=TestOnlySession;let ah=Messenger::conversation_handle(&a,&b,14).unwrap();let bh=Messenger::conversation_handle(&b,&a,14).unwrap();
+        let e=alice.send(&s,&a,&b,15,text("one")).await.unwrap();let r=alice.send(&s,&a,&b,16,Action::Text{text:"two".into(),reply_to:Some(e.id.clone())}).await.unwrap();
+        alice.send(&s,&a,&b,17,Action::Edit{target:e.id.clone(),text:"new".into(),revision:2}).await.unwrap();alice.send(&s,&a,&b,18,Action::Edit{target:e.id.clone(),text:"stale".into(),revision:1}).await.unwrap();let packets=alice.due(&a,&b,18,10).unwrap();
+        // Unknown mutation target is retriable; no ratchet/receipt committed.
+        assert!(bob.receive(&s,&b,&a,19,&packets[2].frame).await.is_err());for p in &packets{bob.receive(&s,&b,&a,20,&p.frame).await.unwrap();}
+        let page=bob.history_local(&bh,None,1).unwrap();assert_eq!(page.0[0].id,r.id);let page2=bob.history_local(&bh,page.1,1).unwrap();assert_eq!(page2.0[0].text,"new");assert!(page2.1.is_none());
+        assert!(bob.send(&s,&b,&a,21,Action::Edit{target:e.id.clone(),text:"forged".into(),revision:10}).await.is_err());
+        let reaction=bob.send(&s,&b,&a,22,Action::Reaction{target:e.id.clone(),emoji:Some("👍".into()),revision:1}).await.unwrap();for p in bob.due(&b,&a,22,16).unwrap(){if p.event_id==reaction.id{alice.receive(&s,&a,&b,23,&p.frame).await.unwrap();}}
+        assert_eq!(alice.history_local(&ah,None,10).unwrap().0[1].remote_reaction.as_deref(),Some("👍"));
+        let f=alice.activity(&s,&a,&b,24,Action::Typing{active:true}).await.unwrap();assert!(matches!(bob.receive(&s,&b,&a,25,&f).await.unwrap(),Incoming::Activity{..}));let f=alice.activity(&s,&a,&b,26,Action::Typing{active:true}).await.unwrap();assert!(matches!(bob.receive(&s,&b,&a,6000,&f).await.unwrap(),Incoming::Ignored));
+        let mut p=Preferences::normal();p.share_read=false;p.muted=true;bob.set_preferences_local(&bh,p.clone()).unwrap();bob.mark_read(&s,&b,&a,6001,&e.id).await.unwrap();let m=&bob.history_local(&bh,None,10).unwrap().0[1];assert!(m.local_read&&!m.read_receipt_due);
+        bob.hide(&b,&a,6002,&e.id).unwrap();assert_eq!(bob.history_local(&bh,None,10).unwrap().0.len(),1);
+        p.blocked=true;bob.set_preferences_local(&bh,p).unwrap();assert!(bob.due(&b,&a,6003,16).unwrap().is_empty());assert!(bob.send(&s,&b,&a,6003,text("blocked")).await.is_err());assert!(bob.receive(&s,&b,&a,6003,&packets[0].frame).await.is_err());
+    }
+    #[tokio::test]
+    async fn call_signals_are_live_only_and_not_activity_or_history(){
+        use spyder_communication::calls::{Signal,Body,EndReason,SIGNAL_TTL_MS};
+        let scratch=Scratch::new();let(a,b)=bindings(&scratch);let mut alice=open(&scratch.0.join("a.db"),7);let mut bob=open(&scratch.0.join("b.db"),8);let engine=TestOnlySession;
+        let ah=Messenger::conversation_handle(&a,&b,14).unwrap();let bh=Messenger::conversation_handle(&b,&a,14).unwrap();
+        let mut prefs=Preferences::normal();prefs.share_activity=false;alice.set_preferences_local(&ah,prefs.clone()).unwrap();bob.set_preferences_local(&bh,prefs.clone()).unwrap();
+        let signal=Signal{call_id:"a".repeat(32),generation:0,body:Body::End{reason:EndReason::Hangup}};
+        assert!(alice.activity(&engine,&a,&b,15,Action::CallSignal{signal:signal.clone()}).await.is_err());
+        let frame=alice.call_signal(&engine,&a,&b,15,signal.clone()).await.unwrap();
+        assert!(matches!(bob.receive(&engine,&b,&a,16,&frame).await.unwrap(),Incoming::CallSignal{signal:s,..} if s==signal));
+        assert!(matches!(bob.receive(&engine,&b,&a,15+SIGNAL_TTL_MS,&frame).await.unwrap(),Incoming::Ignored));
+        assert!(alice.due(&a,&b,16,10).unwrap().is_empty());assert!(bob.due(&b,&a,16,10).unwrap().is_empty());
+        assert!(alice.history_local(&ah,None,10).unwrap().0.is_empty());assert!(bob.history_local(&bh,None,10).unwrap().0.is_empty());
+        prefs.blocked=true;bob.set_preferences_local(&bh,prefs).unwrap();assert!(bob.receive(&engine,&b,&a,17,&frame).await.is_err());
+    }
+    struct FailSeal;
+    impl TransactionalSession for FailSeal {
+        async fn seal(&self,tx:&mut RatchetTxn<'_>,_:&VerifiedBinding,_:&VerifiedBinding,_:&[u8])->Result<CipherFrame,String>{tx.put("failed-stage",Zeroizing::new(vec![42]))?;Err("fixture failure".into())}
+        async fn open(&self,_:&mut RatchetTxn<'_>,_:&VerifiedBinding,_:&VerifiedBinding,_:&CipherFrame)->Result<Zeroizing<Vec<u8>>,String>{Err("fixture failure".into())}
+    }
+    #[tokio::test]
+    async fn client_retry_is_atomic_across_restart(){
+        let scratch=Scratch::new();let(a,b)=bindings(&scratch);let path=scratch.0.join("a.db");let mut alice=open(&path,7);
+        let id="12345678-1234-1234-1234-123456789abc";
+        assert!(alice.send_with_client_id(&FailSeal,&a,&b,15,text("one"),id).await.is_err());
+        let e=alice.send_with_client_id(&TestOnlySession,&a,&b,16,text("one"),id).await.unwrap();
+        drop(alice);let mut alice=open(&path,7);
+        let retry=alice.send_with_client_id(&FailSeal,&a,&b,17,text("one"),id).await.unwrap();assert_eq!(e,retry);
+        assert!(alice.send_with_client_id(&TestOnlySession,&a,&b,18,text("different"),id).await.is_err());
+        assert!(alice.send_with_client_id(&TestOnlySession,&a,&b,19,text("one"),"invalid").await.is_err());
+        assert_eq!(alice.history(&a,&b,20,None,10).unwrap().0.len(),1);
+        assert_eq!(alice.due(&a,&b,20,10).unwrap().len(),1);
+    }
+    #[tokio::test]
+    async fn failed_crypto_does_not_commit_history_and_reconnect_retries_once(){
+        let scratch=Scratch::new();let(a,b)=bindings(&scratch);let ap=scratch.0.join("a.db");let mut alice=open(&ap,7);let ah=Messenger::conversation_handle(&a,&b,14).unwrap();
+        assert!(alice.send(&FailSeal,&a,&b,15,text("must not persist")).await.is_err());drop(alice);let mut alice=open(&ap,7);assert!(alice.history_local(&ah,None,10).unwrap().0.is_empty());assert!(alice.due(&a,&b,16,10).unwrap().is_empty());
+        let db=rusqlite::Connection::open(&ap).unwrap();let count:i64=db.query_row("SELECT count(*) FROM sealed_records WHERE namespace='im-ratchet-v1'",[],|r|r.get(0)).unwrap();assert_eq!(count,0);drop(db);
+        let e=alice.send(&TestOnlySession,&a,&b,20,text("wake test")).await.unwrap();let f=alice.due(&a,&b,20,1).unwrap().remove(0);assert!(alice.due(&a,&b,21,1).unwrap().is_empty());alice.network_reconnected(&a,&b,22).unwrap();let retry=alice.due(&a,&b,22,1).unwrap().remove(0);assert_eq!(retry.event_id,e.id);assert_eq!(retry.frame.ciphertext,f.frame.ciphertext);assert!(alice.due(&a,&b,23,1).unwrap().is_empty());
+    }
+
+}
+
+#[test]
+fn same_identity_sync_and_group_key_authorization(){
+    use spyder_communication::{device_sync::{self,HistoryPage,Import},groups::GroupCredential,messaging::{Message,Status},storage::Store};
+    use zeroize::Zeroizing;
+    let scratch=Scratch::new();let(g,set,keys)=fixture();let mut ledger=Ledger::from_genesis(g).unwrap();let mut node=LightNode::new(anchor(&set),set.clone()).unwrap();
+    let (root,controller,d1,d2,t1,t2)=(sk(11),sk(12),sk(13),sk(14),sk(15),sk(16));
+    let op=register(ledger.identity_registry().unwrap(),&root,&controller);let block=ledger.make_block_with_identity(vec![],vec![op],11).unwrap();let p=evidence(&scratch,&ledger,&set,&keys,block);node.follow_wire(&wire(&p)).unwrap();ledger.apply_block(p.proposal.block).unwrap();
+    for (i,d) in [&d1,&d2].into_iter().enumerate(){let op=pair(ledger.identity_registry().unwrap(),&root,&controller,d);let block=ledger.make_block_with_identity(vec![],vec![op],12+i as u64).unwrap();let p=evidence(&scratch,&ledger,&set,&keys,block);node.follow_wire(&wire(&p)).unwrap();ledger.apply_block(p.proposal.block).unwrap();}
+    let snap=ledger.identity_registry().unwrap().snapshot_bytes().unwrap();let id=public_key(&root);
+    let make=|d:&SigningKey,t:&SigningKey,s:&str|{let b=Binding{chain_id:set.chain_id.clone(),genesis_hash:set.genesis_hash.clone(),identity_id:id.clone(),device_key:public_key(d),transport_public_key:public_key(t),signal_identity:format!("05{}",s.repeat(32)),issued_ms:11,expires_ms:22,suite:SUITE.into()};let signed=SignedBinding{signature:hex::encode(d.sign(&b.signing_bytes().unwrap()).to_bytes()),binding:b};binding::verify(&node,&snap,&signed,&id,DeviceRole::Wallet,FreshnessPolicy{now_ms:13,max_age_ms:5,max_future_ms:1,min_height:3}).unwrap()};
+    let a=make(&d1,&t1,"12");let b=make(&d2,&t2,"13");let key=Zeroizing::new([44;32]);
+    let mut sa=Store::open(&scratch.0.join("source.db"),Zeroizing::new([3;32])).unwrap();let mut sb=Store::open(&scratch.0.join("dest.db"),Zeroizing::new([4;32])).unwrap();
+    let page=HistoryPage{conversation:"a1".repeat(32),messages:vec![Message{id:"ab".repeat(16),outgoing:true,text:"history".into(),attachment:None,reply_to:None,created_ms:13,edit_revision:0,local_reaction:None,remote_reaction:None,local_reaction_revision:0,remote_reaction_revision:0,status:Status::Read,local_read:false,read_receipt_due:false,hidden:false}]};
+    assert!(device_sync::prepare(&mut sa,&a,&a,13,&key,&page).is_err());let packet=device_sync::prepare(&mut sa,&a,&b,13,&key,&page).unwrap();assert!(device_sync::prepare(&mut sa,&a,&b,13,&key,&page).is_err());assert_eq!(device_sync::pending(&sa,&a,&b,13).unwrap().unwrap().ciphertext,packet.ciphertext);
+    let mut corrupt=packet.clone();corrupt.ciphertext[24]^=1;assert!(device_sync::receive(&mut sb,&a,&b,13,&key,&corrupt).is_err());assert!(device_sync::receive(&mut sb,&b,&a,13,&key,&packet).is_err());assert!(device_sync::receive(&mut sb,&a,&b,18,&key,&packet).is_err());assert_eq!(device_sync::receive(&mut sb,&a,&b,13,&key,&packet).unwrap(),Import::Stored);drop(sb);
+    let mut sb=Store::open(&scratch.0.join("dest.db"),Zeroizing::new([4;32])).unwrap();assert_eq!(device_sync::receive(&mut sb,&a,&b,13,&key,&packet).unwrap(),Import::Duplicate);assert_eq!(device_sync::archived_page(&sb,&a,&b,13,1).unwrap().unwrap().messages[0].text,"history");assert!(device_sync::acknowledge(&mut sa,&a,&b,13,2).is_err());device_sync::acknowledge(&mut sa,&a,&b,13,1).unwrap();assert!(device_sync::pending(&sa,&a,&b,13).unwrap().is_none());
+    let mut credential=GroupCredential{chain_id:set.chain_id.clone(),genesis_hash:set.genesis_hash.clone(),identity_id:id,device_key:public_key(&d1),mls_key:sk(17).verifying_key().to_bytes(),expires_ms:17,signature:vec![]};credential.signature=d1.sign(&credential.signing_bytes().unwrap()).to_bytes().to_vec();assert!(credential.verify(&a,13).is_ok());assert!(credential.verify(&b,13).is_err());assert!(credential.verify(&a,17).is_err());credential.mls_key=sk(18).verifying_key().to_bytes();assert!(credential.verify(&a,13).is_err());
+}

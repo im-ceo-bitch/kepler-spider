@@ -169,6 +169,10 @@ struct ConsoleApp: App {
             }
             .onChange(of: walletAccess.activeWalletID) { _, id in
                 transfers.cancelAuthorization()
+                if SpyderMessengerCutoverPolicy.candidate {
+                    SpyderMessengerCandidateRegistry.lock()
+                    spyderChat.clearDecryptedCache()
+                }
                 guard walletAccess.sessionReady else { return }
                 publicAssets.resetForAccountChange()
                 walletHistory.clear()
@@ -191,6 +195,10 @@ struct ConsoleApp: App {
                     spiderDevnet.clear()
                 }
                 if !unlocked { walletPush.clearEvents() }
+                if !unlocked && SpyderMessengerCutoverPolicy.candidate {
+                    SpyderMessengerCandidateRegistry.lock()
+                    spyderChat.clearDecryptedCache()
+                }
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
@@ -210,6 +218,7 @@ struct ConsoleApp: App {
                     walletChains.clear()
                     publicAssets.resetForAccountChange()
                     walletHistory.clear()
+                    if SpyderMessengerCutoverPolicy.candidate { SpyderMessengerCandidateRegistry.lock() }
                     spyderChat.clearDecryptedCache()
                     spiderDevnet.clear()
                 }

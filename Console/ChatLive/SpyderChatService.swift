@@ -52,6 +52,7 @@ struct SpyderServerMessage: Codable, Identifiable, Hashable {
     var delivered_at: String? = nil
     var read_at: String? = nil
     var verified = true
+    var queued: Bool? = nil // new backend: durable local commit, not sent
 }
 
 struct SpyderContactPreferences: Decodable {
@@ -199,6 +200,7 @@ final class SpyderChatStore: ObservableObject {
     private var lastRegisteredPushToken: Data?
 
     var hasConfiguredServer: Bool {
+        if SpyderMessengerCutoverPolicy.candidate { return SpyderMessengerCandidateRegistry.provider != nil }
         guard let url = URL(string: serverAddress), url.scheme == "https", url.host != nil else { return false }
         return true
     }
@@ -253,6 +255,7 @@ final class SpyderChatStore: ObservableObject {
         self.decryptionAllowed = !persistsSelection
         self.persistsSelection = persistsSelection
         self.conversationOwnerID = conversationOwnerID
+        if SpyderMessengerCutoverPolicy.candidate { return } // never read legacy account or bind its keys
         let bundled = Bundle.main.object(forInfoDictionaryKey: "SpyderChatServerURL") as? String
         let saved = UserDefaults.standard.string(forKey: Self.serverKey)
         if let data = SpyderChatKeychain.load(),
@@ -281,6 +284,7 @@ final class SpyderChatStore: ObservableObject {
     }
 
     func configureServer() throws {
+        try SpyderMessengerCutoverPolicy.requireLegacy()
         guard let normalized = SpyderChatEndpoint.normalized(serverAddress) else {
             throw SpyderChatNetworkError.invalidServer
         }
@@ -298,6 +302,7 @@ final class SpyderChatStore: ObservableObject {
     }
 
     private func endpoint(_ path: String) throws -> URL {
+        try SpyderMessengerCutoverPolicy.requireLegacy()
         guard let base = URL(string: serverAddress), base.scheme == "https" else {
             throw SpyderChatNetworkError.invalidServer
         }
@@ -366,6 +371,7 @@ final class SpyderChatStore: ObservableObject {
     }
 
     func register(name: String, username: String, discoverable: Bool = false) async {
+        if SpyderMessengerCutoverPolicy.candidate { errorMessage = SpyderMessengerCutoverPolicy.Failure.unsupported.localizedDescription; return }
         guard !working, identity == nil else { return }
         working = true
         defer { working = false }
@@ -406,6 +412,7 @@ final class SpyderChatStore: ObservableObject {
     /// Registers a truly separate server account and E2EE keypair, not an alias.
     /// Secondary accounts are invite-only and do not register APNs tokens.
     func createPrivatePersona(name: String) async -> Bool {
+        if SpyderMessengerCutoverPolicy.candidate { errorMessage = SpyderMessengerCutoverPolicy.Failure.unsupported.localizedDescription; return false }
         guard hasIdentity, !working, personaIDs.count < 8 else { return false }
         let cleaned = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(36))
         guard !cleaned.isEmpty else { errorMessage = "Укажи имя приватной личности"; return false }
@@ -439,6 +446,7 @@ final class SpyderChatStore: ObservableObject {
     }
 
     func activatePersona(_ id: String) async {
+        if SpyderMessengerCutoverPolicy.candidate { errorMessage = SpyderMessengerCutoverPolicy.Failure.unsupported.localizedDescription; return }
         guard personaIDs.contains(id), id != identity?.id else { return }
         guard let data = SpyderChatKeychain.load(account: identityAccount(for: id)),
               let next = try? JSONDecoder().decode(SpyderChatIdentity.self, from: data) else {
@@ -672,6 +680,9 @@ final class SpyderChatStore: ObservableObject {
     }
 
     func refresh() async {
+        if SpyderMessengerCutoverPolicy.candidate {
+            await refreshCandidate(); return
+        }
         reloadLocalPersonaMetadata()
         guard !refreshing else { return }
         let expectedIdentity = identity?.id
@@ -774,6 +785,7 @@ final class SpyderChatStore: ObservableObject {
     }
 
     func claimUsername(_ value: String) async -> Bool {
+        if SpyderMessengerCutoverPolicy.candidate { errorMessage = SpyderMessengerCutoverPolicy.Failure.unsupported.localizedDescription; return false }
         let expectedID = identity?.id
         do {
             struct Payload: Encodable { let username: String }
@@ -790,6 +802,20 @@ final class SpyderChatStore: ObservableObject {
     }
 
     func searchUsers(_ term: String) async {
+        if SpyderMessengerCutoverPolicy.candidate {
+            let run = UUID(); searchGeneration = run; searchResults = []; searching = true
+            if term.trimmingCharacters(in: .whitespacesAndNewlines).count < 2 { searching = false; return }
+            let epoch = cacheEpoch, owner = activePersonaID
+            defer { if searchGeneration == run { searching = false } }
+            do {
+                let q = try SpyderMessengerCutoverPolicy.name(term, prefix: true)
+                let backend = try SpyderMessengerCandidateRegistry.require()
+                let results = try await backend.search(prefix: q)
+                guard searchGeneration == run, candidateCurrent(epoch, owner), !Task.isCancelled else { return }
+                searchResults = Array(results.prefix(50))
+            } catch SpyderMessengerCutoverPolicy.Failure.invalidName { /* partial/invalid search is not an alert */ } catch { if searchGeneration == run && candidateCurrent(epoch, owner) { errorMessage = error.localizedDescription } }
+            return
+        }
         let q = term.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().replacingOccurrences(of: "@", with: "")
         let run = UUID(); searchGeneration = run
         let expectedID = identity?.id
@@ -811,7 +837,20 @@ final class SpyderChatStore: ObservableObject {
         }
     }
 
-    func inviteUsername(_ username: String) async -> Bool {
+    func inviteUsername(_ username: String, expectedIdentity: String? = nil) async -> Bool {
+        if SpyderMessengerCutoverPolicy.candidate {
+            let epoch = cacheEpoch, owner = activePersonaID
+            do {
+                let name = try SpyderMessengerCutoverPolicy.name(username, prefix: false)
+                let backend = try SpyderMessengerCandidateRegistry.require()
+                let person = try await backend.connect(name: name, expectedIdentity: expectedIdentity)
+                guard expectedIdentity == nil || person.id == expectedIdentity else { throw SpyderMessengerCutoverPolicy.Failure.contextChanged }
+                guard candidateCurrent(epoch, owner), !Task.isCancelled else { return false }
+                lastConnectedPerson = person
+                if !contacts.contains(where: { $0.id == person.id }) { contacts.append(person) }
+                return true
+            } catch { if candidateCurrent(epoch, owner) { errorMessage = error.localizedDescription }; return false }
+        }
         let expected = identity?.id
         do {
             struct Payload: Encodable { let username: String }
@@ -915,6 +954,19 @@ final class SpyderChatStore: ObservableObject {
     }
 
     func loadMessages(peer: String) async {
+        if SpyderMessengerCutoverPolicy.candidate {
+            let epoch = cacheEpoch, owner = activePersonaID
+            guard candidateCurrent(epoch, owner) else { return }
+            do {
+                let backend = try SpyderMessengerCandidateRegistry.require()
+                let history = try await backend.history(peer: peer)
+                guard candidateCurrent(epoch, owner), !Task.isCancelled else { return }
+                // Backend only supplies authenticated records. Defense in depth:
+                // reject records crossing the selected conversation or account.
+                messageByPeer[peer] = history.filter { $0.verified && (($0.sender_id == peer && $0.recipient_id == owner) || ($0.sender_id == owner && $0.recipient_id == peer)) }
+            } catch { if candidateCurrent(epoch, owner) { errorMessage = error.localizedDescription } }
+            return
+        }
         let epoch = cacheEpoch
         guard decryptionAllowed, hasIdentity, let own = identity else { return }
         do {
@@ -978,6 +1030,7 @@ final class SpyderChatStore: ObservableObject {
     }
 
     func mediaSupported() async -> Bool {
+        if SpyderMessengerCutoverPolicy.candidate { return false } // native attachment adapter not registered
         struct Capabilities: Decodable { let version: Int; let max_bytes: Int; let retention_days: Int }
         let expected = identity?.id, origin = serverAddress
         guard let caps: Capabilities = try? await perform("/v4/media/capabilities"), expected != nil,
@@ -986,6 +1039,7 @@ final class SpyderChatStore: ObservableObject {
     }
 
     func sendAttachment(to peer: String, data: Data, kind: SpyderChatAttachment.Kind, name: String) async throws {
+        try SpyderMessengerCutoverPolicy.requireLegacy()
         guard let owner = identity?.id, decryptionAllowed else { throw SpyderChatAttachment.Error.stale }
         let epoch = cacheEpoch
         let (item, encrypted) = try SpyderChatAttachment.prepare(data, kind: kind, name: name)
@@ -1002,6 +1056,7 @@ final class SpyderChatStore: ObservableObject {
     }
 
     func downloadAttachment(_ item: SpyderChatAttachment, message: SpyderServerMessage, peer: String) async throws -> Data {
+        try SpyderMessengerCutoverPolicy.requireLegacy()
         guard let own = identity?.id, decryptionAllowed, message.verified,
               messageByPeer[peer]?.contains(where: { $0.id == message.id && $0.verified && $0.text == message.text && $0.sender_id == message.sender_id && $0.recipient_id == message.recipient_id }) == true, SpyderChatAttachment.decode(message.text) == item,
               (message.sender_id == own && message.recipient_id == peer) || (message.sender_id == peer && message.recipient_id == own) else { throw SpyderChatAttachment.Error.stale }
@@ -1016,6 +1071,18 @@ final class SpyderChatStore: ObservableObject {
     }
 
     func sendMessage(to peer: String, text: String, clientID: String = UUID().uuidString.lowercased(), requiredEpoch: Int? = nil) async -> Bool {
+        if SpyderMessengerCutoverPolicy.candidate {
+            let epoch = cacheEpoch, owner = activePersonaID
+            let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard candidateCurrent(epoch, owner), requiredEpoch == nil || requiredEpoch == epoch,
+                  !clean.isEmpty, clean.utf8.count <= 10_000, !Task.isCancelled else { return false }
+            do {
+                let backend = try SpyderMessengerCandidateRegistry.require()
+                try await backend.send(peer: peer, text: clean, clientID: clientID)
+                if candidateCurrent(epoch, owner) { await loadMessages(peer: peer) }
+                return true // durable queue commit, not a recipient ACK
+            } catch { if candidateCurrent(epoch, owner) { errorMessage = error.localizedDescription }; return false }
+        }
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty, let own = identity else { return false }
         guard clean.count <= 2000, clean.utf8.count <= 10000 else {
@@ -1044,6 +1111,18 @@ final class SpyderChatStore: ObservableObject {
     }
 
     func loadConversationSummaries() async {
+        if SpyderMessengerCutoverPolicy.candidate {
+            let epoch = cacheEpoch, owner = activePersonaID
+            guard candidateCurrent(epoch, owner) else { return }
+            do {
+                let backend = try SpyderMessengerCandidateRegistry.require()
+                let items = try await backend.conversations()
+                guard candidateCurrent(epoch, owner), !Task.isCancelled else { return }
+                conversations = items
+                for item in items { contactPreferences[item.peer.id] = item.preferences }
+            } catch { if candidateCurrent(epoch, owner) { errorMessage = error.localizedDescription } }
+            return
+        }
         let epoch = cacheEpoch
         guard let own = identity else { return }
         do {
@@ -1089,6 +1168,13 @@ final class SpyderChatStore: ObservableObject {
     }
 
     func markRead(peer: String, visibleIDs: Set<String>) async {
+        if SpyderMessengerCutoverPolicy.candidate {
+            let epoch = cacheEpoch, owner = activePersonaID
+            guard candidateCurrent(epoch, owner), UIApplication.shared.applicationState == .active else { return }
+            let ids = Set((messageByPeer[peer] ?? []).filter { $0.verified && $0.sender_id == peer && $0.recipient_id == owner && visibleIDs.contains($0.id) }.map(\.id))
+            if !ids.isEmpty { try? await SpyderMessengerCandidateRegistry.require().markRead(peer: peer, ids: ids) }
+            return
+        }
         guard decryptionAllowed, UIApplication.shared.applicationState == .active else { return }
         let expected = identity?.id
         let ids = (messageByPeer[peer] ?? []).filter {
@@ -1116,6 +1202,9 @@ final class SpyderChatStore: ObservableObject {
     }
 
     func updatePresence(active: Bool) async {
+        if SpyderMessengerCutoverPolicy.candidate {
+            try? await SpyderMessengerCandidateRegistry.require().presence(active: active); return
+        }
         guard hasIdentity else { return }
         struct Payload: Encodable { let active: Bool }
         let _: SpyderChatKeysAck? = try? await perform("/v3/presence", method: "POST",
@@ -1123,6 +1212,10 @@ final class SpyderChatStore: ObservableObject {
     }
 
     func updateTyping(peer: String, active: Bool) async {
+        if SpyderMessengerCutoverPolicy.candidate {
+            guard decryptionAllowed else { return }
+            try? await SpyderMessengerCandidateRegistry.require().typing(peer: peer, active: active); return
+        }
         guard hasIdentity else { return }
         struct Payload: Encodable { let peer_id: String; let active: Bool }
         let _: SpyderChatKeysAck? = try? await perform("/v3/typing", method: "POST",
@@ -1131,6 +1224,7 @@ final class SpyderChatStore: ObservableObject {
 
     /// A scoped store keeps chat selection separate from the home carousel and wallet.
     func selectChatPersona(_ id: String, peer: WalletContact) async -> Bool {
+        if SpyderMessengerCutoverPolicy.candidate { return activePersonaID == id }
         guard !id.isEmpty, personaIDs.contains(id) else { return false }
         if id == activePersonaID { return true }
         let candidate = SpyderChatStore(personaID: id, persistsSelection: false)
@@ -1156,6 +1250,7 @@ final class SpyderChatStore: ObservableObject {
     }
 
     func sendNextMessage(to peer: String, text: String, personaID: String) async -> Bool {
+        if SpyderMessengerCutoverPolicy.candidate { guard activePersonaID == personaID else { return false }; return await sendMessage(to: peer, text: text) }
         guard personaIDs.contains(personaID) else { return false }
         let scoped = SpyderChatStore(personaID: personaID, persistsSelection: false)
         guard scoped.activePersonaID == personaID else { return false }
@@ -1185,5 +1280,32 @@ final class SpyderChatStore: ObservableObject {
         "spyder.chat.conversation.persona.v1." + owner + "." + peer
     }
 
-    func isOutgoing(_ message: SpyderServerMessage) -> Bool { message.sender_id == identity?.id }
+    func isOutgoing(_ message: SpyderServerMessage) -> Bool { message.sender_id == (SpyderMessengerCutoverPolicy.candidate ? activePersonaID : identity?.id) }
+
+    private func candidateCurrent(_ epoch: Int, _ owner: String?) -> Bool {
+        SpyderMessengerCandidateRegistry.provider != nil && SpyderMessengerCutoverPolicy.sameContext(epoch: epoch, current: cacheEpoch, owner: owner, active: activePersonaID, unlocked: decryptionAllowed)
+    }
+    var usesCandidateEvents: Bool { SpyderMessengerCutoverPolicy.candidate }
+    func candidateChanges() -> AsyncStream<Void> {
+        guard let backend = try? SpyderMessengerCandidateRegistry.require() else { return AsyncStream { $0.finish() } }
+        return backend.changes()
+    }
+    private func refreshCandidate() async {
+        guard !refreshing else { return }; refreshing = true; defer { refreshing = false }
+        let epoch = cacheEpoch
+        do {
+            let backend = try SpyderMessengerCandidateRegistry.require()
+            let profile = try await backend.profile()
+            let list = try await backend.contacts()
+            guard !Task.isCancelled, epoch == cacheEpoch, SpyderMessengerCandidateRegistry.provider === backend else { return }
+            activePersonaID = profile.id; personaIDs = [profile.id]; hasIdentity = true
+            myName = profile.name; myUsername = profile.username ?? ""; contacts = list
+            myBio = profile.bio ?? ""; myAvatar = profile.avatar
+            connected = true; encryptionReady = true; serverStatus = nil
+            await loadConversationSummaries()
+        } catch {
+            guard epoch == cacheEpoch else { return }
+            connected = false; encryptionReady = false; serverStatus = error.localizedDescription
+        }
+    }
 }
