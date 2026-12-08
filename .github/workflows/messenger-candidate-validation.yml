@@ -1,0 +1,42 @@
+name: Spider Messenger — Candidate validation
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate-tests:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Rust and build dependencies
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          brew install protobuf cmake ninja
+          cargo --version
+          rustc --version
+          swiftc --version
+      - name: Candidate tests (not release approval)
+        shell: bash
+        run: bash modules/spyder-communication/tools/verify_block10.sh rust
+      - name: Preserve resolved dependency lock for review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: messenger-candidate-cargo-lock
+          path: modules/spyder-communication/Cargo.lock
+          if-no-files-found: warn
+  release-approval:
+    needs: candidate-tests
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Explicit production status — currently blocked
+        run: python3 ci/messenger_release_status.py
