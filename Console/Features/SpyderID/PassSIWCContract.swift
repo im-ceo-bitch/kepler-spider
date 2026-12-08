@@ -7,35 +7,53 @@ struct PassSIWCConfiguration: Equatable, Sendable {
     static let scope = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
     let clientID: String
     let redirect: URL
+    static let dynamicClient = "dynamic_agent_client"
+    static func issuedID(_ value: String) -> Bool {
+        value.range(of: "^oaiapp_[A-Za-z0-9_-]{1,160}$", options: .regularExpression) != nil
+    }
     init(clientID: String, redirect: String) throws {
-        guard clientID.range(of: "^oaiapp_[A-Za-z0-9_-]{1,160}$", options: .regularExpression) != nil,
-              let c = URLComponents(string: redirect), c.scheme == "https", let host = c.host,
-              host.contains("."), host != "localhost", c.port == nil, c.user == nil, c.password == nil,
-              c.query == nil, c.fragment == nil, !c.path.isEmpty, c.path != "/", let url = c.url else {
-            throw PassChatGPTError(code: "SIWC_NOT_CONFIGURED")
-        }
+        guard let c = URLComponents(string: redirect), let host = c.host,
+              c.user == nil, c.password == nil, c.query == nil, c.fragment == nil,
+              let url = c.url else { throw PassChatGPTError(code:"INVALID_CALLBACK") }
+        let loopback = c.scheme == "http" && host == "127.0.0.1" && c.path == "/auth/callback" && c.port.map { (1...65535).contains($0) } == true
+        let registered = c.scheme == "https" && host.contains(".") && host != "localhost" && c.port == nil && !c.path.isEmpty && c.path != "/"
+        guard (loopback && (clientID == Self.dynamicClient || Self.issuedID(clientID))) || (registered && Self.issuedID(clientID)) else { throw PassChatGPTError(code:"INVALID_CALLBACK") }
         self.clientID = clientID; self.redirect = url
     }
-    static func bundled() throws -> Self {
-        try Self(clientID: Bundle.main.object(forInfoDictionaryKey: "PassSIWCClientID") as? String ?? "",
-                 redirect: Bundle.main.object(forInfoDictionaryKey: "PassSIWCRedirectURI") as? String ?? "")
+    static func loopback(port: UInt16, clientID: String = dynamicClient) throws -> Self {
+        try Self(clientID:clientID, redirect:"http://127.0.0.1:\(port)/auth/callback")
     }
-    func authorizationURL(state: String, nonce: String, challenge: String, hostID: String) throws -> URL {
+    func authorizationURL(state: String, nonce: String, challenge: String, hostID: String, idTokenHint: String? = nil) throws -> URL {
         var c = URLComponents(); c.scheme = "https"; c.host = "auth.openai.com"; c.path = "/api/accounts/authorize"
-        c.queryItems = ["client_id":clientID,"redirect_uri":redirect.absoluteString,"response_type":"code","scope":Self.scope,"resource":Self.resource,"state":state,"nonce":nonce,"code_challenge":challenge,"code_challenge_method":"S256","ext_agent_host_id":hostID].sorted { $0.key < $1.key }.map { URLQueryItem(name:$0.key,value:$0.value) }
+        var query = ["client_id":clientID,"redirect_uri":redirect.absoluteString,"response_type":"code","scope":Self.scope,"resource":Self.resource,"state":state,"nonce":nonce,"code_challenge":challenge,"code_challenge_method":"S256","ext_agent_host_id":hostID]
+        if clientID == Self.dynamicClient { query["agent_name_hint"] = "Spyder Pass" }
+        else if let idTokenHint { query["id_token_hint"] = idTokenHint }
+        c.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name:$0.key,value:$0.value) }
         guard let url = c.url else { throw PassChatGPTError(code:"INVALID_ACTION") }; return url
     }
-    func code(from callback: URL, state: String) throws -> String {
+    func registration(from callback: URL, state: String) throws -> (code: String, clientID: String) {
         guard let a = URLComponents(url: callback, resolvingAgainstBaseURL: false), let b = URLComponents(url: redirect, resolvingAgainstBaseURL: false),
               a.scheme == b.scheme, a.host == b.host, a.port == b.port, a.percentEncodedPath == b.percentEncodedPath,
               a.fragment == nil, a.user == nil, a.password == nil, let items = a.queryItems else { throw PassChatGPTError(code:"INVALID_CALLBACK") }
         func one(_ key:String) -> String? { let matches = items.filter { $0.name == key }; return matches.count == 1 ? matches[0].value : nil }
         guard !state.isEmpty, one("state") == state, Set(items.map(\.name)).count == items.count else { throw PassChatGPTError(code:"INVALID_CALLBACK") }
-        if items.contains(where: {$0.name == "error"}) { throw PassChatGPTError(code:"AUTH_CANCELLED") }
         if let issuer = one("iss"), issuer != Self.issuer { throw PassChatGPTError(code:"INVALID_CALLBACK") }
-        if let client = one("client_id"), client != clientID { throw PassChatGPTError(code:"INVALID_CALLBACK") }
-        guard let code = one("code"), !code.isEmpty, code.utf8.count <= 8192, !code.unicodeScalars.contains(where: {CharacterSet.controlCharacters.contains($0)}) else { throw PassChatGPTError(code:"INVALID_CALLBACK") }
-        return code
+        if items.contains(where: {$0.name == "error"}) { throw PassChatGPTError(code:"AUTH_CANCELLED") }
+        let issued = one("client_id") ?? clientID
+        guard Self.issuedID(issued), clientID == Self.dynamicClient || issued == clientID,
+              let code = one("code"), !code.isEmpty, code.utf8.count <= 8192, !code.unicodeScalars.contains(where: {CharacterSet.controlCharacters.contains($0)}) else { throw PassChatGPTError(code:"INVALID_CALLBACK") }
+        return (code,issued)
+    }
+    func code(from callback: URL, state: String) throws -> String { try registration(from:callback,state:state).code }
+    /// Only accept a browser GET to this attempt's exact loopback callback; no arbitrary proxying.
+    func httpCallback(_ data: Data) throws -> URL {
+        guard data.count <= 32768, let text=String(data:data,encoding:.utf8), let end=text.range(of:"\r\n\r\n"), end.upperBound == text.endIndex else {throw PassChatGPTError(code:"INVALID_CALLBACK")}
+        let lines=text[..<end.lowerBound].components(separatedBy:"\r\n")
+        let parts=lines.first?.split(separator:" ",omittingEmptySubsequences:false) ?? []
+        guard parts.count==3,parts[0]=="GET",parts[2]=="HTTP/1.1" || parts[2]=="HTTP/1.0",parts[1].hasPrefix("/auth/callback?"),let port=redirect.port else {throw PassChatGPTError(code:"INVALID_CALLBACK")}
+        let hosts=lines.dropFirst().filter{$0.lowercased().hasPrefix("host:")}
+        guard hosts.count==1,hosts[0].dropFirst(5).trimmingCharacters(in:.whitespaces)=="127.0.0.1:\(port)",let url=URL(string:"http://127.0.0.1:\(port)"+String(parts[1])),url.fragment==nil else {throw PassChatGPTError(code:"INVALID_CALLBACK")}
+        return url
     }
     static func hasPlanScope(_ scope: String) -> Bool {
         let values = Set(scope.split(whereSeparator: \.isWhitespace).map(String.init))

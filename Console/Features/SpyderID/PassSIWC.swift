@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
-import AuthenticationServices
+import SafariServices
+import Network
 import Security
 import CryptoKit
 import UIKit
@@ -9,42 +10,120 @@ private final class PassSIWCNoRedirect: NSObject, URLSessionTaskDelegate, @unche
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 }
 
-@MainActor final class PassSIWCBrowser: NSObject, ASWebAuthenticationPresentationContextProviding {
-    private var session: ASWebAuthenticationSession?
-    private var continuation: CheckedContinuation<URL, Error>?
-    private var anchor: ASPresentationAnchor?
+/// Apple's browser UI keeps the app's loopback listener available during sign-in.
+/// No embedded credential form, no access to browser cookies, no remote gateway.
+@MainActor final class PassSIWCBrowser: NSObject, SFSafariViewControllerDelegate {
+    private var listener: NWListener?
+    private var safari: SFSafariViewController?
+    private var pending: CheckedContinuation<(URL, PassSIWCConfiguration), Error>?
     private var attempt: UUID?
-    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { anchor ?? ASPresentationAnchor() }
-    private func finish(_ result: Result<URL,Error>, id: UUID?) {
-        guard let id, attempt == id, let c = continuation else {return}
-        continuation=nil;attempt=nil;session=nil;anchor=nil;c.resume(with:result)
+    private var timeout: Task<Void,Never>?
+    private var peers: [UUID:NWConnection] = [:]
+    private var config: PassSIWCConfiguration?
+    private var expectedState = ""
+    private func finish(_ result: Result<(URL,PassSIWCConfiguration),Error>, id: UUID) {
+        guard attempt == id, let continuation=pending else {return}
+        attempt=nil; pending=nil; timeout?.cancel(); timeout=nil
+        listener?.cancel(); listener=nil
+        for peer in peers.values {peer.cancel()}; peers.removeAll()
+        let browser=safari; safari=nil; config=nil; expectedState=""
+        if let browser, browser.presentingViewController != nil {
+            browser.dismiss(animated:true) {continuation.resume(with:result)}
+        } else {continuation.resume(with:result)}
     }
-    func cancel() {let old=session;finish(.failure(CancellationError()),id:attempt);old?.cancel()}
-    func open(_ url:URL, redirect:URL) async throws -> URL {
-        guard #available(iOS 17.4, macCatalyst 17.4, *) else {throw PassChatGPTError(code:"SIWC_OS_REQUIRED")}
-        guard session == nil, let host=redirect.host,
-              let window=UIApplication.shared.connectedScenes.compactMap({$0 as? UIWindowScene}).filter({$0.activationState == .foregroundActive}).flatMap({$0.windows}).first(where:{$0.isKeyWindow}) else {throw PassChatGPTError(code:"AUTH_BROWSER_UNAVAILABLE")}
-        let id=UUID();attempt=id;anchor=window
+    func cancel() {if let id=attempt {finish(.failure(CancellationError()),id:id)}}
+    func safariViewControllerDidFinish(_ controller:SFSafariViewController) {
+        if controller === safari,let id=attempt {finish(.failure(PassChatGPTError(code:"AUTH_CANCELLED")),id:id)}
+    }
+    private func presenter() -> UIViewController? {
+        guard var top=UIApplication.shared.connectedScenes.compactMap({$0 as? UIWindowScene}).filter({$0.activationState == .foregroundActive}).flatMap({$0.windows}).first(where:{$0.isKeyWindow})?.rootViewController else{return nil}
+        while let next=top.presentedViewController {top=next}; return top
+    }
+    func open(clientID:String, state:String, nonce:String, challenge:String, hostID:String, idTokenHint:String?) async throws -> (URL,PassSIWCConfiguration) {
+        guard attempt==nil else {throw PassChatGPTError(code:"STATE_BUSY")}
+        try Task.checkCancellation()
+        let parameters=NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host:"127.0.0.1",port:.any)
+        let server=try NWListener(using:parameters)
+        let id=UUID(); attempt=id; listener=server; expectedState=state
         return try await withTaskCancellationHandler(operation:{
-            try await withCheckedThrowingContinuation { (c:CheckedContinuation<URL,Error>) in
-                continuation=c
-                let browser=ASWebAuthenticationSession(url:url, callback:.https(host:host,path:redirect.path)) { [weak self] callback,error in
+            try await withCheckedThrowingContinuation { (continuation:CheckedContinuation<(URL,PassSIWCConfiguration),Error>) in
+                pending=continuation
+                timeout=Task { @MainActor [weak self] in
+                    do {try await Task.sleep(for:.seconds(300))} catch {return}
+                    self?.finish(.failure(PassChatGPTError(code:"AUTH_TIMEOUT")),id:id)
+                }
+                server.stateUpdateHandler = { [weak self, weak server] status in
                     Task { @MainActor in
-                        if let callback {self?.finish(.success(callback),id:id)}
-                        else if (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin {self?.finish(.failure(PassChatGPTError(code:"AUTH_CANCELLED")),id:id)}
-                        else {self?.finish(.failure(error ?? PassChatGPTError(code:"AUTH_CANCELLED")),id:id)}
+                        guard let self, self.attempt==id else{return}
+                        switch status {
+                        case .ready:
+                            guard self.safari==nil, let port=server?.port?.rawValue,let presenter=self.presenter() else {self.finish(.failure(PassChatGPTError(code:"AUTH_BROWSER_UNAVAILABLE")),id:id);return}
+                            do {
+                                let c=try PassSIWCConfiguration.loopback(port:port,clientID:clientID)
+                                let url=try c.authorizationURL(state:state,nonce:nonce,challenge:challenge,hostID:hostID,idTokenHint:idTokenHint)
+                                self.config=c
+                                let controller=SFSafariViewController(url:url); controller.delegate=self;controller.modalPresentationStyle = .formSheet;controller.isModalInPresentation=true
+                                self.safari=controller;presenter.present(controller,animated:true)
+                            } catch {self.finish(.failure(error),id:id)}
+                        case .failed: self.finish(.failure(PassChatGPTError(code:"AUTH_LISTENER_FAILURE")),id:id)
+                        default:break
+                        }
                     }
                 }
-                browser.presentationContextProvider=self;browser.prefersEphemeralWebBrowserSession=false;session=browser
-                if !browser.start() {finish(.failure(PassChatGPTError(code:"AUTH_BROWSER_UNAVAILABLE")),id:id)}
+                server.newConnectionHandler = { [weak self] connection in
+                    Task { @MainActor in
+                        guard let self,self.attempt==id,self.peers.count<8 else {connection.cancel();return}
+                        let peer=UUID(); self.peers[peer]=connection; connection.start(queue:.main)
+                        self.receive(connection,peer:peer,id:id,data:Data())
+                        Task { @MainActor [weak self] in
+                            try? await Task.sleep(for:.seconds(10));self?.closePeer(peer)
+                        }
+                    }
+                }
+                server.start(queue:.main)
+                if Task.isCancelled {cancel()}
             }
-        },onCancel:{Task { @MainActor [weak self] in if self?.attempt == id {self?.cancel()} }})
+        },onCancel:{Task { @MainActor [weak self] in if self?.attempt==id {self?.cancel()} }})
+    }
+    private func closePeer(_ peer:UUID) {peers.removeValue(forKey:peer)?.cancel()}
+    private func receive(_ connection:NWConnection,peer:UUID,id:UUID,data:Data) {
+        connection.receive(minimumIncompleteLength:1,maximumLength:8192) { [weak self] chunk,_,complete,error in
+            Task { @MainActor in
+                guard let self,self.attempt==id,self.peers[peer] != nil else {connection.cancel();return}
+                var buffer=data; if let chunk {buffer.append(chunk)}
+                guard buffer.count<=32768,error==nil else {self.closePeer(peer);return}
+                if buffer.range(of:Data([13,10,13,10])) == nil {
+                    if complete {self.closePeer(peer)} else {self.receive(connection,peer:peer,id:id,data:buffer)};return
+                }
+                var result:Result<(URL,PassSIWCConfiguration),Error>?
+                if let config=self.config,let url=try? config.httpCallback(buffer) {
+                    do {_=try config.registration(from:url,state:self.expectedState);result = .success((url,config))}
+                    catch let e as PassChatGPTError where e.code=="AUTH_CANCELLED" {result = .failure(e)}
+                    catch {}
+                }
+                let accepted=result != nil
+                let text=accepted ? "Return to Spyder Pass." : "Invalid callback."
+                let reply="HTTP/1.1 \(accepted ? "200 OK" : "400 Bad Request")\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\nContent-Length: \(text.utf8.count)\r\n\r\n\(text)"
+                // Consume a valid callback exactly once, before any asynchronous write completes.
+                if let result {
+                    self.config=nil
+                    connection.send(content:Data(reply.utf8),completion:.contentProcessed { _ in
+                        Task { @MainActor [weak self] in self?.finish(result,id:id) }
+                    })
+                    Task { @MainActor [weak self] in
+                        try? await Task.sleep(for:.milliseconds(500));self?.finish(result,id:id)
+                    }
+                }
+                else {connection.send(content:Data(reply.utf8),completion:.contentProcessed { _ in Task { @MainActor [weak self] in self?.closePeer(peer) } })}
+            }
+        }
     }
 }
 
 private struct PassSIWCCredential: Codable, Sendable {
     let clientID:String; let redirect:String; let subject:String; let email:String?
-    let access:String; let refresh:String; let scope:String; let expiry:Date
+    let idToken:String?; let access:String; let refresh:String; let scope:String; let expiry:Date
 }
 private struct PassSIWCTokens: Decodable {
     let access_token:String; let refresh_token:String?; let id_token:String?; let token_type:String; let expires_in:Double; let scope:String?
@@ -81,16 +160,17 @@ private enum PassSIWCKeychain {
     private var forceRefresh=false
     private init(){let c=URLSessionConfiguration.ephemeral;c.urlCache=nil;c.httpCookieStorage=nil;c.httpShouldSetCookies=false;c.urlCredentialStorage=nil;c.requestCachePolicy = .reloadIgnoringLocalCacheData;c.timeoutIntervalForRequest=45;c.timeoutIntervalForResource=120;session=URLSession(configuration:c,delegate:PassSIWCNoRedirect(),delegateQueue:nil)}
     private func credential() -> PassSIWCCredential? {
-        guard let config=try? PassSIWCConfiguration.bundled(),let value=PassSIWCKeychain.read(),value.clientID==config.clientID,value.redirect==config.redirect.absoluteString,PassSIWCConfiguration.hasPlanScope(value.scope) else{return nil};return value
+        guard let value=PassSIWCKeychain.read(),PassSIWCConfiguration.issuedID(value.clientID),let config=try? PassSIWCConfiguration(clientID:value.clientID,redirect:value.redirect),config.redirect.host=="127.0.0.1",PassSIWCConfiguration.hasPlanScope(value.scope) else{return nil};return value
     }
     var connected:Bool {credential() != nil}
     var email:String? {credential()?.email}
     func cancelLogin(){browser.cancel()}
     private func random() throws -> String {var b=[UInt8](repeating:0,count:32);let status=b.withUnsafeMutableBytes{SecRandomCopyBytes(kSecRandomDefault,$0.count,$0.baseAddress!)};guard status==errSecSuccess else{throw PassChatGPTError(code:"AUTH_RANDOM_FAILURE")};return PassSIWCConfiguration.base64URL(Data(b))}
     private func hostID()->String {let key="spyder.pass.siwc.host.v1";if let saved=UserDefaults.standard.string(forKey:key),saved.hasPrefix("urn:uuid:"),UUID(uuidString:String(saved.dropFirst(9))) != nil{return saved};let value="urn:uuid:"+UUID().uuidString.lowercased();UserDefaults.standard.set(value,forKey:key);return value}
-    private func checkedData(_ request:URLRequest, limit:Int=256_000) async throws -> Data {
+    private func checkedData(_ request:URLRequest, limit:Int=256_000, allowEmpty:Bool=false) async throws -> Data {
         let (bytes,response)=try await session.bytes(for:request)
         guard let http=response as? HTTPURLResponse else{throw PassChatGPTError(code:"NETWORK_FAILURE")}
+        if allowEmpty && http.statusCode==204{return Data()}
         guard http.statusCode==200 else{throw PassChatGPTError(code:http.statusCode==401 ? "AUTH_EXPIRED" : http.statusCode==429 ? "USAGE_LIMIT" : http.statusCode==403 ? "PLAN_ACCESS_DENIED" : "OAUTH_REQUEST_FAILED")}
         guard response.expectedContentLength<=Int64(limit) else{throw PassChatGPTError(code:"OAUTH_REQUEST_FAILED")};var data=Data();for try await byte in bytes {guard data.count<limit else{throw PassChatGPTError(code:"OAUTH_REQUEST_FAILED")};data.append(byte)};return data
     }
@@ -114,18 +194,23 @@ private enum PassSIWCKeychain {
     }
     func signIn() async throws -> String {
         guard !signingIn,refreshJob==nil else{throw PassChatGPTError(code:"STATE_BUSY")};signingIn=true;defer{signingIn=false}
-        let config=try PassSIWCConfiguration.bundled(),state=try random(),nonce=try random(),verifier=try random()
+        let old=credential(),state=try random(),nonce=try random(),verifier=try random()
         let challenge=PassSIWCConfiguration.base64URL(Data(SHA256.hash(data:Data(verifier.utf8))))
-        let url=try config.authorizationURL(state:state,nonce:nonce,challenge:challenge,hostID:hostID())
-        let callback=try await browser.open(url,redirect:config.redirect);try Task.checkCancellation()
-        let code=try config.code(from:callback,state:state)
-        let tokens=try await exchange(["grant_type":"authorization_code","client_id":config.clientID,"redirect_uri":config.redirect.absoluteString,"code_verifier":verifier,"code":code,"resource":PassSIWCConfiguration.resource])
+        let (callback,pending)=try await browser.open(clientID:old?.clientID ?? PassSIWCConfiguration.dynamicClient,state:state,nonce:nonce,challenge:challenge,hostID:hostID(),idTokenHint:old?.idToken)
+        try Task.checkCancellation()
+        let registration=try pending.registration(from:callback,state:state)
+        let config=try PassSIWCConfiguration(clientID:registration.clientID,redirect:pending.redirect.absoluteString)
+        let tokens=try await exchange(["grant_type":"authorization_code","client_id":config.clientID,"redirect_uri":config.redirect.absoluteString,"code_verifier":verifier,"code":registration.code,"resource":PassSIWCConfiguration.resource])
         guard let scope=tokens.scope,PassSIWCConfiguration.hasPlanScope(scope),let refresh=tokens.refresh_token,!refresh.isEmpty,let idToken=tokens.id_token else{throw PassChatGPTError(code:"PLAN_ACCESS_DENIED")}
         let (subject,email)=try await verifyIdentity(idToken,config:config,nonce:nonce);try Task.checkCancellation()
-        let value=PassSIWCCredential(clientID:config.clientID,redirect:config.redirect.absoluteString,subject:subject,email:email,access:tokens.access_token,refresh:refresh,scope:scope,expiry:Date().addingTimeInterval(tokens.expires_in))
-        generation=UUID();verifiedModel=nil;verifiedSubject=nil;models=[];forceRefresh=false;try PassSIWCKeychain.save(value);UserDefaults.standard.set("direct",forKey:Self.selectionKey)
-        return try await verify()
+        guard old==nil || old?.subject==subject else{throw PassChatGPTError(code:"ACCOUNT_MISMATCH")}
+        let value=PassSIWCCredential(clientID:config.clientID,redirect:config.redirect.absoluteString,subject:subject,email:email,idToken:idToken,access:tokens.access_token,refresh:refresh,scope:scope,expiry:Date().addingTimeInterval(tokens.expires_in))
+        let available=try await catalog(value);guard let model=available.first else{throw PassChatGPTError(code:"MODEL_UNAVAILABLE")}
+        _=try await response("Reply with exactly OK.",model:model,value:value);try Task.checkCancellation()
+        try PassSIWCKeychain.save(value);generation=UUID();verifiedModel=model;verifiedSubject=subject;models=available;forceRefresh=false;UserDefaults.standard.set("direct",forKey:Self.selectionKey)
+        return model
     }
+
     private func fresh() async throws -> PassSIWCCredential {
         guard let old=credential() else{throw PassChatGPTError(code:"AUTH_EXPIRED")};if !forceRefresh && old.expiry.timeIntervalSinceNow>90{return old}
         if let job=refreshJob{return try await job.value}
@@ -133,7 +218,7 @@ private enum PassSIWCKeychain {
         let job=Task { @MainActor () throws -> PassSIWCCredential in
             let t=try await self.exchange(["grant_type":"refresh_token","client_id":old.clientID,"refresh_token":old.refresh,"resource":PassSIWCConfiguration.resource])
             let scope=t.scope ?? old.scope;guard PassSIWCConfiguration.hasPlanScope(scope),self.generation==id else{throw PassChatGPTError(code:"AUTH_EXPIRED")}
-            let value=PassSIWCCredential(clientID:old.clientID,redirect:old.redirect,subject:old.subject,email:old.email,access:t.access_token,refresh:t.refresh_token ?? old.refresh,scope:scope,expiry:Date().addingTimeInterval(t.expires_in))
+            let value=PassSIWCCredential(clientID:old.clientID,redirect:old.redirect,subject:old.subject,email:old.email,idToken:old.idToken,access:t.access_token,refresh:t.refresh_token ?? old.refresh,scope:scope,expiry:Date().addingTimeInterval(t.expires_in))
             guard !value.refresh.isEmpty else{throw PassChatGPTError(code:"INVALID_TOKEN")};try PassSIWCKeychain.save(value);self.forceRefresh=false;return value
         };refreshJob=job;defer{if generation==id{refreshJob=nil}};return try await job.value
     }
@@ -170,7 +255,7 @@ private enum PassSIWCKeychain {
         let old=credential();generation=UUID();refreshJob=nil;verifiedModel=nil;verifiedSubject=nil;models=[];try PassSIWCKeychain.remove();UserDefaults.standard.set("direct",forKey:Self.selectionKey)
         guard let old else{return}
         // Discover the official revocation endpoint. Do not send a token to an arbitrary host.
-        do {let data=try await checkedData(URLRequest(url:URL(string:"https://auth.openai.com/.well-known/openid-configuration")!));guard let obj=try JSONSerialization.jsonObject(with:data) as? [String:Any],obj["issuer"] as? String==PassSIWCConfiguration.issuer,let raw=obj["revocation_endpoint"] as? String,let c=URLComponents(string:raw),c.scheme=="https",c.host=="auth.openai.com",c.user==nil,c.password==nil,c.port==nil,c.query==nil,c.fragment==nil,let url=c.url else{throw PassChatGPTError(code:"REVOCATION_UNCONFIRMED")};var req=URLRequest(url:url);req.httpMethod="POST";req.setValue("application/x-www-form-urlencoded",forHTTPHeaderField:"Content-Type");req.httpBody=PassSIWCConfiguration.form(["token":old.refresh,"token_type_hint":"refresh_token","client_id":old.clientID]);_=try await checkedData(req)} catch {throw PassChatGPTError(code:"REVOCATION_UNCONFIRMED")}
+        do {let data=try await checkedData(URLRequest(url:URL(string:"https://auth.openai.com/.well-known/openid-configuration")!));guard let obj=try JSONSerialization.jsonObject(with:data) as? [String:Any],obj["issuer"] as? String==PassSIWCConfiguration.issuer,let raw=obj["revocation_endpoint"] as? String,let c=URLComponents(string:raw),c.scheme=="https",c.host=="auth.openai.com",c.user==nil,c.password==nil,c.port==nil,c.query==nil,c.fragment==nil,let url=c.url else{throw PassChatGPTError(code:"REVOCATION_UNCONFIRMED")};var req=URLRequest(url:url);req.httpMethod="POST";req.setValue("application/x-www-form-urlencoded",forHTTPHeaderField:"Content-Type");req.httpBody=PassSIWCConfiguration.form(["token":old.refresh,"token_type_hint":"refresh_token","client_id":old.clientID]);_=try await checkedData(req,allowEmpty:true)} catch {throw PassChatGPTError(code:"REVOCATION_UNCONFIRMED")}
     }
 }
 
@@ -178,10 +263,7 @@ private enum PassSIWCKeychain {
 @MainActor enum PassChatGPTRoute {
     case direct, bridge(PassChatGPTClient)
     static func current()->Self? {
-        let choice=UserDefaults.standard.string(forKey:PassSIWCAccount.selectionKey)
-        if choice != "bridge", PassSIWCAccount.shared.connected {return .direct}
-        if choice=="direct" {return nil}
-        if let pair=PassChatGPTKeychain.read(){return .bridge(PassChatGPTClient(connection:pair))};return nil
+        if PassSIWCAccount.shared.connected {return .direct}; return nil
     }
     func request(_ action:PassChatGPTAction,model:String?=nil,operation:UUID?=nil) async throws -> PassChatGPTStatus {
         switch self {case .bridge(let client):return try await client.request(action,model:model,operation:operation)

@@ -8,6 +8,14 @@ import Foundation
             precondition((try? PassChatGPTConnection(origin: url, workspace: id, token: token)) == nil)
         }
         precondition((try? PassChatGPTConnection(origin: good.origin, workspace: id, token: "bad")) == nil)
+        let setup = "SPIDERPASS1." + (try JSONEncoder().encode(good)).base64EncodedString()
+        let decoded = try PassChatGPTConnection.fromSetupCode(setup)
+        precondition(decoded == good)
+        for invalid in ["", "SPIDERPASS1.bad", "wrong." + setup, "SPIDERPASS1." + String(repeating: "a", count: 4097)] {
+            precondition((try? PassChatGPTConnection.fromSetupCode(invalid)) == nil)
+        }
+        let badSetup = "SPIDERPASS1." + Data("{\"origin\":\"http://example.com\",\"workspace\":\"\(id)\",\"token\":\"\(token)\"}".utf8).base64EncodedString()
+        precondition((try? PassChatGPTConnection.fromSetupCode(badSetup)) == nil)
         let raw = Data(#"{"state":"awaiting","code":"DEVICE_AUTH_REQUIRED","models":[],"deviceCode":"ABCD-EFGH","url":"https://auth.openai.com/codex/device"}"#.utf8)
         let value = try JSONDecoder().decode(PassChatGPTStatus.self, from: raw)
         precondition(value.valid && value.officialDeviceCode == "ABCD-EFGH" && !value.verified)

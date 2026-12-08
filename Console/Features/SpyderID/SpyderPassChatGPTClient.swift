@@ -17,6 +17,16 @@ struct PassChatGPTConnection: Codable, Equatable, Sendable {
               token.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil else { throw PassChatGPTError(code: "INVALID_PAIRING") }
         self.origin = url.absoluteString; self.workspace = id; self.token = token
     }
+    static func fromSetupCode(_ code: String) throws -> Self {
+        let text = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prefix = "SPIDERPASS1."
+        guard text.hasPrefix(prefix), text.utf8.count <= 4096,
+              let data = Data(base64Encoded: String(text.dropFirst(prefix.count))),
+              let decoded = try? JSONDecoder().decode(Self.self, from: data) else {
+            throw PassChatGPTError(code: "INVALID_PAIRING")
+        }
+        return try Self(origin: decoded.origin, workspace: decoded.workspace.uuidString, token: decoded.token)
+    }
     func endpoint() throws -> URL {
         // Revalidate decoded Keychain contents as well as initial input.
         let checked = try Self(origin: origin, workspace: workspace.uuidString, token: token)

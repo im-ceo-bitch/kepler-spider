@@ -44,7 +44,7 @@ final class SpyderIDStore: ObservableObject {
                 status = try await client.awaitCompletion(status, operation: op, deadline: deadline)
             }
             guard !Task.isCancelled, passConnectionGeneration == id else { return }
-            if let saved, status.state == "unverified", status.models.contains(saved) {
+            if status.state == "unverified", let saved = [saved, status.model, status.models.first].compactMap({ $0 }).first(where: { status.models.contains($0) }) {
                 let op = UUID(); status = try await client.request(.test, model: saved, operation: op)
                 status = try await client.awaitCompletion(status, operation: op, deadline: deadline)
             }

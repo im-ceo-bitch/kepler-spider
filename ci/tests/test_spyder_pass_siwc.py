@@ -26,7 +26,10 @@ class MobileSIWC(unittest.TestCase):
                 with self.assertRaises(ValueError):config.configure(Path(tmp),client,uri,team,Path(tmp)/'out')
     def test_wiring_and_signing_unchanged(self):
         view=(B/'SpyderPassChatGPTSettings.swift').read_text(); direct=view.split('@MainActor struct PassChatGPTSettingsView: View {',1)[1].split('/// Provider choice',1)[0]
-        self.assertIn('Continue with ChatGPT',direct);self.assertNotIn('TextField(',direct);self.assertIn('if connectionOnly && !started',direct);self.assertIn('store.setPassConnection(model)',direct)
+        self.assertIn('account.signIn()',direct);self.assertIn('store.setPassConnection(model)',direct);self.assertNotIn('fromSetupCode',direct);self.assertNotIn('SecureField',direct)
         self.assertIn('PassChatGPTRoute.current()',(B/'SpyderIDStore.swift').read_text());self.assertIn('PassChatGPTRoute.current()',(B/'SpyderVaultChatView.swift').read_text())
-        swift=(B/'PassSIWC.swift').read_text();self.assertIn('ASWebAuthenticationSession(url:url, callback:.https',swift);self.assertIn('SecKeyVerifySignature',swift);self.assertIn('"store":false,"stream":true',swift);self.assertIn('kSecAttrAccessibleWhenUnlockedThisDeviceOnly',swift);self.assertNotIn('backend-api',swift)
+        swift=(B/'PassSIWC.swift').read_text();self.assertIn('SFSafariViewController(url:url)',swift);self.assertIn('requiredLocalEndpoint = .hostPort(host:"127.0.0.1",port:.any)',swift);self.assertIn('SecKeyVerifySignature',swift);self.assertIn('"store":false,"stream":true',swift);self.assertIn('kSecAttrAccessibleWhenUnlockedThisDeviceOnly',swift);self.assertNotIn('backend-api',swift);self.assertNotIn('PassSIWCConfiguration.bundled()',swift)
+        self.assertLess(swift.index('_=try await response("Reply with exactly OK."'),swift.index('try PassSIWCKeychain.save(value);generation=UUID()'))
+        self.assertIn('if PassSIWCAccount.shared.connected {return .direct}',swift)
+
 if __name__=='__main__':unittest.main()

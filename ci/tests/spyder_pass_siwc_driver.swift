@@ -30,6 +30,26 @@ import Foundation
         check((try? stream([delta,end,delta]))==nil,"late delta")
         check((try? stream([end]))==nil,"empty reply")
         check((try? stream([delta,#"{"type":"response.completed","response":{"status":"failed"}}"#]))==nil,"failed status")
+        let dynamic=try PassSIWCConfiguration.loopback(port:43210)
+        let url=try dynamic.authorizationURL(state:"state",nonce:"nonce",challenge:"challenge",hostID:"urn:uuid:123")
+        let dynamicQ=Dictionary(uniqueKeysWithValues:URLComponents(url:url,resolvingAgainstBaseURL:false)!.queryItems!.map{($0.name,$0.value!)})
+        check(dynamicQ["client_id"]=="dynamic_agent_client","dynamic first sign in")
+        check(dynamicQ["agent_name_hint"]=="Spyder Pass","own app identity")
+        check(dynamicQ["redirect_uri"]=="http://127.0.0.1:43210/auth/callback","loopback exact")
+        let good=dynamic.redirect.absoluteString+"?code=abc%2B123&state=state&client_id=oaiapp_fixture"
+        let registration=try dynamic.registration(from:URL(string:good)!,state:"state")
+        check(registration.code=="abc+123" && registration.clientID=="oaiapp_fixture","issued client exchange")
+        for bad in ["?code=abc&state=state","?code=abc&state=state&client_id=dynamic_agent_client","?code=abc&state=wrong&client_id=oaiapp_fixture","?code=abc&state=state&client_id=oaiapp_a&client_id=oaiapp_b"] {check((try? dynamic.registration(from:URL(string:dynamic.redirect.absoluteString+bad)!,state:"state"))==nil,"reject invalid registration")}
+        let returning=try PassSIWCConfiguration.loopback(port:43211,clientID:registration.clientID)
+        let returningURL=try returning.authorizationURL(state:"new",nonce:"n",challenge:"c",hostID:"urn:uuid:123",idTokenHint:"hint")
+        let returningQ=Dictionary(uniqueKeysWithValues:URLComponents(url:returningURL,resolvingAgainstBaseURL:false)!.queryItems!.map{($0.name,$0.value!)})
+        check(returningQ["client_id"]=="oaiapp_fixture" && returningQ["agent_name_hint"]==nil && returningQ["id_token_hint"]=="hint","returning client")
+        check((try? returning.registration(from:URL(string:returning.redirect.absoluteString+"?code=abc&state=new&client_id=oaiapp_wrong")!,state:"new"))==nil,"reject substituted issued ID")
+        let request="GET /auth/callback?code=abc%2B123&state=state&client_id=oaiapp_fixture HTTP/1.1\r\nHost: 127.0.0.1:43210\r\n\r\n"
+        let parsed=try dynamic.httpCallback(Data(request.utf8))
+        check(parsed.absoluteString==good,"HTTP callback")
+        for bad in [request.replacingOccurrences(of:"GET",with:"POST"),request.replacingOccurrences(of:"43210",with:"43211"),request.replacingOccurrences(of:"/auth/callback?",with:"/other?"),request+"body",request.replacingOccurrences(of:"Host:",with:"X-Host:"),request.replacingOccurrences(of:"127.0.0.1",with:"localhost")] {check((try? dynamic.httpCallback(Data(bad.utf8)))==nil,"reject invalid HTTP callback")}
+        for bad in ["http://localhost:43210/auth/callback","http://0.0.0.0:43210/auth/callback","http://127.0.0.1:43210/other","https://example.com/auth/callback"] {check((try? PassSIWCConfiguration(clientID:PassSIWCConfiguration.dynamicClient,redirect:bad))==nil,"reject unsafe dynamic redirect")}
         print("PASS \(n) mobile SIWC contract scenarios")
     }
 }

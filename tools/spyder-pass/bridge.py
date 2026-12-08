@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Spider Pass BLOCK 02/03: isolated OpenClaw OAuth and approved chat prompts; no vault access."""
 import argparse
+import base64
+import getpass
+import subprocess
+from urllib.parse import urlsplit
 import hashlib
 import hmac
 import json
@@ -114,11 +118,21 @@ def write_private(path, obj):
     finally:
         if tmp.exists(): tmp.unlink()
 
+def setup_code(origin, workspace, token):
+    u = urlsplit(origin)
+    if u.scheme != 'https' or not u.hostname or u.username is not None or u.password is not None or u.path not in ('', '/') or u.query or u.fragment or any(c.isspace() for c in origin) or len(origin) > 512:
+        raise ValueError('Private HTTPS origin required')
+    if str(uuid.UUID(workspace)) != workspace or not re.fullmatch(r'[a-f0-9]{64}', token):
+        raise ValueError('Invalid pair')
+    return 'SPIDERPASS1.' + base64.b64encode(json.dumps({'origin': origin, 'workspace': workspace, 'token': token}, separators=(',', ':')).encode()).decode()
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
     cfg = sub.add_parser('configure'); cfg.add_argument('--executable', required=True)
-    sub.add_parser('pair'); sub.add_parser('revoke')
+    pair = sub.add_parser('pair'); pair.add_argument('--origin')
+    code = sub.add_parser('pair-code'); code.add_argument('--origin', required=True)
+    sub.add_parser('login'); sub.add_parser('revoke')
     serve = sub.add_parser('serve'); serve.add_argument('--port', type=int, default=8766)
     args = parser.parse_args(); os.umask(0o077); home = cg.private_dir(HOME)
     if args.command == 'configure':
@@ -130,8 +144,19 @@ def main():
     elif args.command == 'pair':
         if (home / 'pair.json').exists(): raise SystemExit('Pair already exists; revoke explicitly before rotating.')
         token = secrets.token_hex(32); workspace = str(uuid.uuid4())
+        code = setup_code(args.origin, workspace, token) if args.origin else None
         write_private(home / 'pair.json', {'workspace': workspace, 'digest': hashlib.sha256(token.encode()).hexdigest()})
         print('Workspace: ' + workspace + '\nPairing token: ' + token + '\nKeep private. Enter only into Spider Pass.')
+        if code: print('Setup code: ' + code)
+    elif args.command == 'pair-code':
+        conf = load_pair(home); token = getpass.getpass('Existing pairing token: ')
+        if not authorize(home, token, conf['workspace']): raise SystemExit('Invalid pairing token')
+        print('Setup code: ' + setup_code(args.origin, conf['workspace'], token))
+    elif args.command == 'login':
+        conf = load_pair(home); account = cg.Account(home, conf, lambda: load_pair(home) == conf)
+        exe, root, env = account.env()
+        print('Opening official ChatGPT sign-in in the Spider Pass OpenClaw profile on this Mac. Do not run bridge requests concurrently.', flush=True)
+        raise SystemExit(subprocess.call([exe, 'models', 'auth', 'login', '--provider', 'openai', '--method', 'siwc'], cwd=root, env=env))
     elif args.command == 'revoke':
         (home / 'pair.json').unlink(missing_ok=True); print('Pairing revoked. OAuth files remain on the Mac; disconnect before revoking to log out.')
     else:

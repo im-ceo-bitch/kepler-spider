@@ -10,7 +10,7 @@ class NativeEntryTests(unittest.TestCase):
         self.assertIn('PassChatGPTSettingsView(connectionOnly: true)',root)
         self.assertIn('if store.passVerifiedModel != nil {\n                NativeComposerHost',chat)
         self.assertIn('store.passVerifiedModel != nil, phase == .active',chat)
-        self.assertIn('if let model = value.confirmedModel',settings)
+        self.assertIn('model=try await account.signIn()',settings)
         self.assertIn('if connectionOnly { dismiss() }',settings)
         self.assertIn('Connection is not available in this version yet.',settings)
     def test_library_and_background(self):
