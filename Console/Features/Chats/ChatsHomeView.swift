@@ -46,7 +46,7 @@ struct SpyderDevnetChatsHomeView: View {
             if (left.preferences.pinned == true) != (right.preferences.pinned == true) {
                 return left.preferences.pinned == true
             }
-            let l = left.last_message?.created_at ?? "", r = right.last_message?.created_at ?? ""
+            let l = left.lastTimestamp ?? "", r = right.lastTimestamp ?? ""
             return l == r ? left.peer.name.localizedCaseInsensitiveCompare(right.peer.name) == .orderedAscending : l > r
         }
     }
@@ -334,12 +334,14 @@ struct SpyderDevnetChatsHomeView: View {
                     HStack {
                         Text(item.peer.name).font(.headline).lineLimit(1)
                         Spacer()
-                        if let timestamp = item.last_message?.created_at {
+                        if let timestamp = item.lastTimestamp {
                             Text(SpyderConversationClock.text(timestamp)).font(.caption).foregroundStyle(WalletTheme.secondary)
                         }
                     }
                     HStack {
-                        if let message = item.last_message, message.sender_id == chat.activePersonaID {
+                        if let message = item.nativeLastMessage, message.sender_id == chat.activePersonaID {
+                            SpyderReceiptMark(state: SpyderMessageReceipt(deliveredAt: message.delivered_at, readAt: message.read_at, queued: message.queued == true), accent: WalletTheme.ink)
+                        } else if let message = item.last_message, message.sender_id == chat.activePersonaID {
                             SpyderReceiptMark(state: SpyderMessageReceipt(deliveredAt: message.delivered_at,
                                 readAt: message.read_at), accent: WalletTheme.ink)
                         }

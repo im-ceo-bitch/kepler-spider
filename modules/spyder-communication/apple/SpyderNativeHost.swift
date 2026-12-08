@@ -1,0 +1,84 @@
+import Foundation
+import Dispatch
+import SpyderCommunicationFFI
+
+/// Native candidate transport. Explicit trusted configuration and checkpoint
+/// writer required. No legacy account, wallet mnemonic, or payment keys.
+/// All blocking C calls run on a private queue; a close joins the Rust worker.
+public final class SpyderNativeHost: @unchecked Sendable {
+    public enum Failure: Error { case invalidInput, startup, closed, rejected, bridge, malformed }
+    private final class PersistBox: @unchecked Sendable {
+        let save: @Sendable (Data) throws -> Void
+        init(_ save: @escaping @Sendable (Data) throws -> Void) { self.save = save }
+    }
+    private static let persist: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Int32 = { context, bytes, length in
+        guard let context, let bytes, length > 0, length <= 16 * 1024 else { return 0 }
+        let box = Unmanaged<PersistBox>.fromOpaque(context).takeUnretainedValue()
+        do { try box.save(Data(bytes: bytes, count: length)); return 1 } catch { return 0 }
+    }
+    private let queue = DispatchQueue(label: "com.spyder.messenger.native")
+    // Only the serial queue may access the pointer, except deinit, which
+    // cannot overlap a queued operation because closures retain self.
+    private var handle: OpaquePointer?
+    private let checkpoint: PersistBox
+    private init(checkpoint: PersistBox) { self.checkpoint = checkpoint }
+    deinit { if let handle { spyder_comm_host_close_v1(handle) } }
+
+    /// The callback runs synchronously on the Rust worker. It must use trusted
+    /// rollback-checked storage, and must never call the bridge recursively.
+    /// Keys must be generated/stored by the trusted device enrollment layer.
+    public static func open(config: Data, storageKey: Data, transportKey: Data,
+                            persistCheckpoint: @escaping @Sendable (Data) throws -> Void) async throws -> SpyderNativeHost {
+        guard !config.isEmpty, config.count <= 128 * 1024, storageKey.count == 32,
+              !transportKey.isEmpty, transportKey.count <= 512 else { throw Failure.invalidInput }
+        let host = SpyderNativeHost(checkpoint: PersistBox(persistCheckpoint))
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            host.queue.async {
+                host.handle = config.withUnsafeBytes { c in
+                    storageKey.withUnsafeBytes { k in
+                        transportKey.withUnsafeBytes { t in
+                            spyder_comm_host_open_v1(c.bindMemory(to: UInt8.self).baseAddress, c.count,
+                                k.bindMemory(to: UInt8.self).baseAddress,
+                                t.bindMemory(to: UInt8.self).baseAddress, t.count,
+                                Self.persist, Unmanaged.passUnretained(host.checkpoint).toOpaque())
+                        }
+                    }
+                }
+                if host.handle != nil { continuation.resume() } else { continuation.resume(throwing: Failure.startup) }
+            }
+        }
+        return host
+    }
+    /// Do not retry a mutating operation after a lost response, except using its
+    /// original client ID where the Rust contract explicitly allows this.
+    public func command(_ data: Data) async throws -> Data {
+        guard !data.isEmpty, data.count <= 48 * 1024 * 1024 else { throw Failure.invalidInput }
+        try Task.checkCancellation()
+        return try await withCheckedThrowingContinuation { continuation in
+            queue.async { [self] in
+                guard let handle else { continuation.resume(throwing: Failure.closed); return }
+                var out = Data(count: 4 * 1024 * 1024)
+                let count = data.withUnsafeBytes { input in
+                    out.withUnsafeMutableBytes { output in
+                        spyder_comm_host_command_v1(handle, input.bindMemory(to: UInt8.self).baseAddress,
+                            input.count, output.bindMemory(to: UInt8.self).baseAddress, output.count)
+                    }
+                }
+                guard count > 0, count <= out.count else { continuation.resume(throwing: Failure.bridge); return }
+                out.count = count
+                guard let json = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any],
+                      let ok = json["ok"] as? Bool else { continuation.resume(throwing: Failure.malformed); return }
+                guard ok else { continuation.resume(throwing: Failure.rejected); return }
+                continuation.resume(returning: out)
+            }
+        }
+    }
+    public func close() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            queue.async { [self] in
+                if let handle { spyder_comm_host_close_v1(handle); self.handle = nil }
+                continuation.resume()
+            }
+        }
+    }
+}

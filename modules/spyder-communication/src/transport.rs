@@ -13,6 +13,7 @@ pub struct Behaviour {
     pub discovery: kad::Behaviour<kad::store::MemoryStore>,
     pub mailboxes: crate::mailbox_transport::BehaviourType,
     pub media: crate::media_transport::BehaviourType,
+    pub prekeys: crate::prekey::BehaviourType,
     pub messages: request_response::cbor::Behaviour<CipherFrame, TransportAck>,
 }
 pub fn build(key: identity::Keypair) -> Result<Swarm<Behaviour>, Box<dyn std::error::Error + Send + Sync>> {
@@ -35,6 +36,7 @@ pub fn build(key: identity::Keypair) -> Result<Swarm<Behaviour>, Box<dyn std::er
                 discovery,
                 mailboxes: crate::mailbox_transport::behaviour(request_response::ProtocolSupport::Outbound),
                 media: crate::media_transport::behaviour(),
+                prekeys: crate::prekey::behaviour(),
                 messages: request_response::cbor::Behaviour::new([(StreamProtocol::new(PROTOCOL),request_response::ProtocolSupport::Full)],request_response::Config::default().with_request_timeout(Duration::from_secs(15)).with_max_concurrent_streams(32)),
             }
         })?

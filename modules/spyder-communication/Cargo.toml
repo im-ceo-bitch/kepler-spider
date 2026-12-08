@@ -11,10 +11,11 @@ crate-type = ["rlib", "staticlib"]
 default = ["transport"]
 transport = ["dep:libp2p", "dep:tokio", "dep:futures"]
 # Research only; AGPL review and persistent transactional store are release gates.
-signal-lab = ["dep:libsignal-protocol", "dep:rand09"]
+signal-lab = ["dep:libsignal-protocol", "dep:rand09", "dep:async-trait"]
 mls-lab = ["dep:openmls", "dep:openmls_rust_crypto", "dep:openmls_basic_credential"]
 
 [dependencies]
+async-trait = { version = "=0.1.92", optional = true }
 spider-chain = { path = "../spyder-light-node/chain" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -5,7 +5,7 @@ from pathlib import Path
 root=Path(__file__).resolve().parents[1]
 base=json.loads((root/'docs/messenger/block01/baseline.json').read_text())['sha256']
 delta=json.loads((root/'docs/messenger/block09/original-delta.json').read_text())
-allowed={'Console/ChatLive/SpyderChatService.swift','Console/ConsoleApp.swift','Console/Features/Chats/ChatDetailView.swift','Console/Features/Chats/ChatsHomeView.swift','Console/Features/Chats/SpyderConversationModels.swift','Console/Features/Chats/SpyderInvitePage.swift'}
+allowed={'Console/ChatLive/SpyderChatService.swift','Console/ConsoleApp.swift','Console/Features/Chats/ChatDetailView.swift','Console/Features/Chats/ChatsHomeView.swift','Console/Features/Chats/SpyderConversationModels.swift','Console/Features/Chats/SpyderInvitePage.swift','Packages/SpyderCore/Sources/SpyderCore/LocalIdentityStore.swift'}
 assert set(delta)==allowed
 errors=[]
 for name, digest in base.items():

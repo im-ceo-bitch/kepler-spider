@@ -27,13 +27,34 @@ import Foundation
     // No default/stub backend: enabling the candidate without an actual
     // native provider fails closed. Production registration is a release gate.
     private(set) static var provider: (any SpyderMessengerCandidateBackend)?
+    private static var pending: UUID?
     static func install(_ backend: any SpyderMessengerCandidateBackend) throws {
-        guard SpyderMessengerCutoverPolicy.candidate, provider == nil else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+        guard SpyderMessengerCutoverPolicy.candidate, provider == nil, pending == nil else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
         provider = backend
     }
     static func require() throws -> any SpyderMessengerCandidateBackend {
         guard SpyderMessengerCutoverPolicy.candidate, let provider else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
         return provider
     }
-    static func lock() { provider?.lock(); provider = nil }
+    /// Provision exactly one candidate for the current unlocked Wallet context.
+    /// A lock/profile change invalidates the ticket even while startup is suspended.
+    /// Never install a late result or replace another active provider.
+    static func provision(expectedIdentity: String,
+                          stillUnlocked: @escaping @MainActor () -> Bool,
+                          create: @MainActor () async throws -> any SpyderMessengerCandidateBackend) async throws -> any SpyderMessengerCandidateBackend {
+        guard SpyderMessengerCutoverPolicy.candidate, provider == nil, pending == nil,
+              stillUnlocked(), !Task.isCancelled else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+        let ticket = UUID(); pending = ticket
+        defer { if pending == ticket { pending = nil } }
+        let backend = try await create()
+        do {
+            guard pending == ticket, provider == nil, stillUnlocked(), !Task.isCancelled else { throw SpyderMessengerCutoverPolicy.Failure.contextChanged }
+            let profile = try await backend.profile()
+            guard profile.id == expectedIdentity, pending == ticket, provider == nil,
+                  stillUnlocked(), !Task.isCancelled else { throw SpyderMessengerCutoverPolicy.Failure.contextChanged }
+            provider = backend; pending = nil
+            return backend
+        } catch { backend.lock(); throw error }
+    }
+    static func lock() { pending = nil; provider?.lock(); provider = nil }
 }

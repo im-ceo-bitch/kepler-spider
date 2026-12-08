@@ -30,3 +30,14 @@ pub mod calls;
 
 #[cfg(feature="transport")]
 pub mod runtime;
+
+#[cfg(feature="signal-lab")]
+pub mod signal_durable;
+
+#[cfg(all(feature="transport",feature="signal-lab"))]
+pub mod native_host;
+
+pub mod prekey;
+
+#[cfg(all(feature="transport",feature="signal-lab"))]
+mod call_host;

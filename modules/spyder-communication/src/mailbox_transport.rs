@@ -12,6 +12,7 @@ pub fn behaviour(support:request_response::ProtocolSupport)->BehaviourType{
 }
 /// One independent node per route. Capabilities never enter the public DHT.
 pub struct WriteRoute{pub relay:PeerId,pub mailbox:Digest32,pub write:Zeroizing<Digest32>}
+#[derive(Clone)]
 pub struct ReadRoute{pub relay:PeerId,pub read:Zeroizing<Digest32>,pub conversation:String}
 #[derive(Default)]
 pub struct Uploads{pending:HashMap<OutboundRequestId,(PeerId,Digest32)>}
@@ -43,6 +44,8 @@ pub async fn accept<S:TransactionalSession>(messenger:&mut Messenger,engine:&S,l
 #[derive(Default)]
 pub struct Fetches{pending:HashMap<OutboundRequestId,(PeerId,Digest32,String)>}
 impl Fetches{
+    pub(crate) fn context(&self,id:OutboundRequestId)->Option<(PeerId,Digest32,String)>{self.pending.get(&id).cloned()}
+
     pub fn fetch(&mut self,swarm:&mut Swarm<Behaviour>,route:&ReadRoute)->bool{
         let id=mailbox::mailbox_id(&route.read);if self.pending.len()>=32||self.pending.values().any(|(p,m,_)|*p==route.relay&&*m==id){return false}
         let request=swarm.behaviour_mut().mailboxes.send_request(&route.relay,Request::Fetch{read:*route.read,limit:mailbox::FETCH_LIMIT});self.pending.insert(request,(route.relay,id,route.conversation.clone()));true

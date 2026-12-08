@@ -1,19 +1,67 @@
 {
   "schema": 1,
-  "candidate": "messenger-01-10",
+  "candidate": "messenger-apple-cutover",
   "production_ready": false,
   "gates": [
-    {"id":"rust", "state":"blocked", "reason":"Rust not compiled in authoring environment; reviewed communication Cargo.lock absent"},
-    {"id":"license", "state":"blocked", "reason":"libsignal AGPL distribution review and exact dependency audit incomplete"},
-    {"id":"e2ee", "state":"blocked", "reason":"Durable TransactionalSession and prekey lifecycle not implemented"},
-    {"id":"identity", "state":"blocked", "reason":"Chain sync, checkpoint host integration, production name registry, enrollment and proof refresh not wired"},
-    {"id":"runtime", "state":"blocked", "reason":"Native runtime host and real Swift candidate provider/FFI absent"},
-    {"id":"relay", "state":"blocked", "reason":"Discovery, provisioning, authenticated receipt completion and live offline delivery incomplete"},
-    {"id":"media", "state":"blocked", "reason":"Offline blob delivery, persistent MLS and live history synchronization incomplete"},
-    {"id":"calls", "state":"blocked", "reason":"Native WebRTC, CallKit/PushKit/APNs and physical call tests incomplete"},
-    {"id":"apple", "state":"blocked", "reason":"Apple SDK linking, iOS/Catalyst builds and physical device tests not run"},
-    {"id":"migration", "state":"blocked", "reason":"Legacy history migration/retention decision and cutover/rollback rehearsal incomplete"},
-    {"id":"security", "state":"blocked", "reason":"External audit, fuzzing, independent nodes, load/latency/energy and adversarial tests incomplete"},
-    {"id":"os", "state":"blocked", "reason":"Actual Spyder OS source/platform integration not supplied in this task"}
+    {
+      "id": "rust",
+      "state": "blocked",
+      "reason": "Changed durable session, discovery and call host require locked compilation and real integration tests"
+    },
+    {
+      "id": "license",
+      "state": "blocked",
+      "reason": "libsignal AGPL distribution review and exact dependency audit incomplete"
+    },
+    {
+      "id": "e2ee",
+      "state": "blocked",
+      "reason": "Authenticated direct one-time allocation and persistent retry prepared; offline first contact, lifetime allocation retirement, simultaneous initiation, recovery and real tests required"
+    },
+    {
+      "id": "identity",
+      "state": "blocked",
+      "reason": "Client mirror lookup and authenticated peer prekey exchange prepared; actual public profile publication/mirrors, trusted endpoints/pins, on-chain enrollment/SNS activation, refresh and inbound contacts remain required"
+    },
+    {
+      "id": "runtime",
+      "state": "blocked",
+      "reason": "Native bootstrap/provider and prekey exchange prepared; real network/Apple linkage and checkpoint persistence wiring, refresh and route provisioning still required"
+    },
+    {
+      "id": "relay",
+      "state": "blocked",
+      "reason": "Native commands accept pre-provisioned independent mailbox routes; automatic provisioning and relay receipt completion remain blocked"
+    },
+    {
+      "id": "media",
+      "state": "blocked",
+      "reason": "Offline blob delivery, persistent MLS and live history synchronization incomplete"
+    },
+    {
+      "id": "calls",
+      "state": "blocked",
+      "reason": "Foreground authenticated Rust call control and Swift media port prepared; locked Rust build, native WebRTC/CallKit linkage, generation-safe delegate/renderer routing, PushKit/APNs, TURN provisioning and physical calls required"
+    },
+    {
+      "id": "apple",
+      "state": "blocked",
+      "reason": "Unsigned candidate XcodeGen and static XCFramework build pipeline prepared for iOS/simulator/Catalyst; Apple SDK compile/link and physical tests not executed"
+    },
+    {
+      "id": "migration",
+      "state": "blocked",
+      "reason": "Candidate provider registration now guards stale startup/lock and owner changes; trusted app startup, actual activation, persisted contacts and migration/rollback rehearsal incomplete"
+    },
+    {
+      "id": "security",
+      "state": "blocked",
+      "reason": "External audit, fuzzing, independent nodes, load/latency/energy and adversarial tests incomplete"
+    },
+    {
+      "id": "os",
+      "state": "blocked",
+      "reason": "Actual Spyder OS source/platform integration not supplied in this task"
+    }
   ]
 }

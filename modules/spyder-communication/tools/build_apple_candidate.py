@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Compile/link the isolated Wallet candidate; never sign, archive or publish.
+No fake libraries, no dependency upgrades, no change to project.yml.
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import plistlib
+import re
+import shlex
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[3]
+MODULE = ROOT / 'modules/spyder-communication'
+PROJECT = ROOT / 'ConsoleMessengerCandidate.xcodeproj'
+MATRIX = {
+    'device': ('iphoneos', ('aarch64-apple-ios',), ('arm64',), 'generic/platform=iOS', 'ios', None),
+    'simulator': ('iphonesimulator', ('aarch64-apple-ios-sim', 'x86_64-apple-ios'), ('arm64', 'x86_64'), 'generic/platform=iOS Simulator', 'ios', 'simulator'),
+    'catalyst': ('macosx', ('aarch64-apple-ios-macabi', 'x86_64-apple-ios-macabi'), ('arm64', 'x86_64'), 'generic/platform=macOS,variant=Mac Catalyst', 'ios', 'maccatalyst'),
+}
+SYMBOLS = ('spyder_comm_verify_peer_v1', 'spyder_comm_generate_keys_v1', 'spyder_comm_host_open_v1', 'spyder_comm_host_command_v1', 'spyder_comm_host_close_v1')
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def run(args, *, cwd=ROOT, env=None, capture=False):
+    print('+', shlex.join(map(str, args)), flush=True)
+    result = subprocess.run(list(map(str, args)), cwd=cwd, env=env, check=True,
+                            stdout=subprocess.PIPE if capture else None,
+                            stderr=subprocess.STDOUT if capture else None, text=True)
+    return result.stdout if capture else ''
+
+
+def native_flags(log):
+    matches = re.findall(r'native-static-libs:\s*([^\r\n]+)', log)
+    if not matches:
+        raise RuntimeError('rustc did not report native static linker dependencies')
+    flags = shlex.split(matches[-1]); result = []
+    i = 0
+    while i < len(flags):
+        f = flags[i]
+        if re.fullmatch(r'-l[A-Za-z0-9_+.\-]+', f):
+            result.append(f); i += 1
+        elif f == '-framework' and i+1 < len(flags) and re.fullmatch(r'[A-Za-z0-9_]+', flags[i+1]):
+            result.extend(flags[i:i+2]); i += 2
+        else:
+            raise RuntimeError('Unreviewed native linker argument: ' + f)
+    return tuple(result)
+
+
+def validate_xcframework(path, selected):
+    with (path / 'Info.plist').open('rb') as f:
+        entries = plistlib.load(f)['AvailableLibraries']
+    if len(entries) != len(selected):
+        raise RuntimeError('Unexpected number of XCFramework platform slices')
+    for name in selected:
+        _, _, archs, _, os_name, variant = MATRIX[name]
+        matched = [e for e in entries if e.get('SupportedPlatform') == os_name and e.get('SupportedPlatformVariant') == variant]
+        if len(matched) != 1 or set(matched[0]['SupportedArchitectures']) != set(archs):
+            raise RuntimeError('Wrong architecture or platform slice: ' + name)
+        e = matched[0]; libdir = path / e['LibraryIdentifier']
+        if not (libdir / e['LibraryPath']).is_file() or not (libdir / e['HeadersPath'] / 'module.modulemap').is_file():
+            raise RuntimeError('Missing library or module map: ' + name)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--platform', choices=['all', *MATRIX], default='all')
+    parser.add_argument('--plan', action='store_true', help='Print targets without running any build tools')
+    args = parser.parse_args()
+    selected = list(MATRIX) if args.platform == 'all' else [args.platform]
+    if args.plan:
+        print(json.dumps({n: {'rust_targets': MATRIX[n][1], 'architectures': MATRIX[n][2], 'destination': MATRIX[n][3]} for n in selected}, indent=2))
+        return
+    if platform.system() != 'Darwin':
+        raise SystemExit('BLOCKED: Apple candidate requires macOS/Xcode; no build was performed')
+    for tool in ('cargo', 'rustup', 'rustc', 'ruby', 'xcodegen', 'xcodebuild', 'xcrun', 'protoc', 'cmake', 'ninja'):
+        if not shutil.which(tool):
+            raise SystemExit('BLOCKED: missing ' + tool)
+    if PROJECT.exists() or PROJECT.is_symlink():
+        raise SystemExit('Refusing to replace existing ' + str(PROJECT))
+    lock = MODULE / 'Cargo.lock'; original_lock = sha(lock); original_project = sha(ROOT / 'project.yml')
+    base = ROOT / '.build'; base.mkdir(exist_ok=True)
+    output = Path(tempfile.mkdtemp(prefix='messenger-apple-', dir=base))
+    env = os.environ.copy(); env.update(CARGO_TARGET_DIR=str(output / 'cargo'), CARGO_TERM_COLOR='never', IPHONEOS_DEPLOYMENT_TARGET='17.0')
+    # Clear any stale SDK from the calling shell; set SDKROOT per destination below.
+    env.pop('SDKROOT', None); env.pop('MACOSX_DEPLOYMENT_TARGET', None)
+    targets = [t for n in selected for t in MATRIX[n][1]]
+    run(['rustup', 'target', 'add', *targets], cwd=MODULE, env=env)
+    run(['cargo', '-V'], cwd=MODULE, env=env); run(['rustc', '-Vv'], cwd=MODULE, env=env); run(['xcodebuild', '-version'])
+    framework = output / 'SpyderCommunication.xcframework'
+    xcargs = ['xcodebuild', '-create-xcframework']; flags_by_platform = {}
+    spec = None
+    try:
+        for name in selected:
+            sdk, ts, archs, _, _, _ = MATRIX[name]
+            target_env = env.copy(); target_env['SDKROOT'] = run(['xcrun', '--sdk', sdk, '--show-sdk-path'], capture=True).strip()
+            libs = []; link_sets = []
+            for target in ts:
+                cmd = ['cargo','rustc','--locked','--release','--lib','--all-features','--target',target,'--','--print','native-static-libs']
+                log_file = output / (target + '.log')
+                print('+', shlex.join(cmd), flush=True)
+                with log_file.open('w') as out:
+                    with subprocess.Popen(cmd,cwd=MODULE,env=target_env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True) as process:
+                        for line in process.stdout:
+                            out.write(line); print(line, end='', flush=True)
+                        rc = process.wait()
+                        if rc: raise subprocess.CalledProcessError(rc,cmd)
+                link_sets.append(native_flags(log_file.read_text()))
+                lib = output / 'cargo' / target / 'release' / 'libspyder_communication.a'
+                if not lib.is_file(): raise RuntimeError('Missing Rust archive: ' + target)
+                exported = run(['xcrun','nm','-gU',str(lib)],capture=True)
+                for symbol in SYMBOLS:
+                    if not re.search(r'\b_'+re.escape(symbol)+r'$', exported, re.M):
+                        raise RuntimeError('Missing exported symbol: '+symbol+' in '+target)
+                libs.append(lib)
+            if any(f != link_sets[0] for f in link_sets):
+                raise RuntimeError('Native link flags differ between architectures: '+name)
+            flags_by_platform[name] = link_sets[0]
+            group = output / name; group.mkdir(); archive = group / 'libspyder_communication.a'
+            if len(libs) == 1: shutil.copyfile(libs[0],archive)
+            else: run(['xcrun','lipo','-create',*libs,'-output',archive])
+            run(['xcrun','lipo','-verify_arch',*archs,archive])
+            xcargs.extend(['-library',archive,'-headers',MODULE/'include'])
+        run([*xcargs,'-output',framework]); validate_xcframework(framework,selected)
+        fd, filename = tempfile.mkstemp(prefix='.messenger-candidate-',suffix='.yml',dir=ROOT); os.close(fd); spec=Path(filename)
+        run(['ruby',MODULE/'tools/apple_candidate_spec.rb',ROOT,framework,spec])
+        shutil.copyfile(spec,output/'candidate-project.yml')
+        run(['xcodegen','generate','--spec',spec,'--project',ROOT])
+        if not PROJECT.is_dir(): raise RuntimeError('Candidate project not generated')
+        for name in selected:
+            _, _, archs, destination, _, _ = MATRIX[name]
+            # Build only, with no distribution/signing credentials. Existing Wallet
+            # project and scheme are untouched. Native linker flags come from rustc.
+            run(['xcodebuild','-project',PROJECT,'-scheme','Console','-configuration','Debug','-destination',destination,
+                 '-derivedDataPath',output/('DerivedData-'+name),'CODE_SIGNING_ALLOWED=NO','CODE_SIGNING_REQUIRED=NO',
+                 'ONLY_ACTIVE_ARCH=NO','ARCHS='+' '.join(archs),'OTHER_LDFLAGS=$(inherited) '+' '.join(flags_by_platform[name]),'build'])
+        print('PASS Apple candidate compile/link only:', output)
+    finally:
+        if spec: spec.unlink(missing_ok=True)
+        # Only the separate project created by this invocation is removed.
+        if PROJECT.is_dir() and not PROJECT.is_symlink(): shutil.rmtree(PROJECT)
+        if sha(lock) != original_lock or sha(ROOT/'project.yml') != original_project:
+            raise RuntimeError('Cargo.lock or production project.yml changed unexpectedly')
+
+
+if __name__ == '__main__':
+    main()

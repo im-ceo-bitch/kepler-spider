@@ -782,6 +782,10 @@ final class SpyderChatStore: ObservableObject {
         messageByPeer = [:]
         conversationPreviews = [:]; previewMessageIDs = [:]
         searchResults = []
+        if SpyderMessengerCutoverPolicy.candidate {
+            conversations = []; contacts = []; requests = []; contactPreferences = [:]; lastConnectedPerson = nil
+            activePersonaID = nil; personaIDs = []; hasIdentity = false; connected = false; encryptionReady = false
+        }
     }
 
     func claimUsername(_ value: String) async -> Bool {
@@ -1119,7 +1123,10 @@ final class SpyderChatStore: ObservableObject {
                 let items = try await backend.conversations()
                 guard candidateCurrent(epoch, owner), !Task.isCancelled else { return }
                 conversations = items
-                for item in items { contactPreferences[item.peer.id] = item.preferences }
+                for item in items {
+                    contactPreferences[item.peer.id] = item.preferences
+                    conversationPreviews[item.peer.id] = item.nativeLastMessage.map { ($0.sender_id == owner ? "Ты: " : "") + SpyderPaymentEnvelope.preview($0.text) }
+                }
             } catch { if candidateCurrent(epoch, owner) { errorMessage = error.localizedDescription } }
             return
         }

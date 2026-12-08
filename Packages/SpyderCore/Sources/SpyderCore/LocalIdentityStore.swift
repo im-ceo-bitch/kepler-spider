@@ -117,3 +117,34 @@ extension PersonalIdentityStore {
         return String(decoding: try encoder.encode(request), as: UTF8.self)
     }
 }
+
+extension PersonalIdentityStore {
+    /// Sign ONLY the fixed messenger binding domain with the existing device key.
+    /// Caller must supply independently pinned chain/genesis, and the public keys
+    /// of its locally generated messenger-only keypairs. No seed, wallet key,
+    /// credential export, or arbitrary-data signing API is exposed.
+    public static func signCommunicationBinding(_ binding: CommunicationDeviceBinding,
+                                                 expectedChainID: String, expectedGenesis: String,
+                                                 expectedIdentity: String) async throws -> SignedCommunicationDeviceBinding {
+        guard binding.chain_id == expectedChainID, binding.genesis_hash == expectedGenesis,
+              binding.identity_id == expectedIdentity else { throw PersonalIdentityError.invalidCredential }
+        let message = try binding.signingBytes()
+        let context = LAContext(); defer { context.invalidate() }
+        guard try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Authorize Spyder messenger device") else { throw PersonalIdentityError.unavailable }
+        try Task.checkCancellation()
+        var q = query(.wallet); q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne
+        q[kSecUseAuthenticationContext as String] = context
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(q as CFDictionary, &result)
+        guard status == errSecSuccess, let data = result as? Data else { throw PersonalIdentityError.keychain(status) }
+        let credential = try JSONDecoder().decode(PersonalLocalCredential.self, from: data)
+        try credential.validate(role: .wallet)
+        guard credential.certificate.identityID == expectedIdentity,
+              IdentityConsensusPairing.deviceKey(credential.certificate) == binding.device_key else { throw PersonalIdentityError.invalidCredential }
+        let now = Date().timeIntervalSince1970 * 1000
+        guard now.isFinite, now >= 0, now >= Double(binding.issued_ms), now < Double(binding.expires_ms) else { throw PersonalIdentityError.invalidCredential }
+        try Task.checkCancellation()
+        let key = try Curve25519.Signing.PrivateKey(rawRepresentation: credential.devicePrivateKey)
+        return SignedCommunicationDeviceBinding(binding: binding, signature: CommunicationDeviceBinding.hex(try key.signature(for: message)))
+    }
+}

@@ -1,7 +1,7 @@
 {
   "Console/ChatLive/SpyderChatService.swift": {
     "before": "c0fb963e7cb55484e0dbf5c4fe0b913dad0a7edfe96b010d92e9c72a0892a295",
-    "after": "e4c5eddaa197043cb2174a4c2fa9bd6e8f1c057486b500b8fe7e92cb9bc69a8f"
+    "after": "9b9128cf3000160f081e92ce3fc0ce9166753e84aa46c44114e75e8bfeff804a"
   },
   "Console/ConsoleApp.swift": {
     "before": "4afc04e7e332ca1aeba0491bf36d80710b8041cd27d268d9981a76a5b4edb8fd",
@@ -13,14 +13,18 @@
   },
   "Console/Features/Chats/ChatsHomeView.swift": {
     "before": "267dac7ed36fb587fd68ec91b0af9bb2b0d48d71452fb59446d85ca6d75fe4bc",
-    "after": "de7d6b00a48e08f17c649010fc2e5deecbfec9cc6fcd65a93d310d9bb10d67d4"
+    "after": "35e2fc5261263f2ea2ad19af51beb16ca33a561dc982de886f1635409fbae713"
   },
   "Console/Features/Chats/SpyderConversationModels.swift": {
     "before": "5f5816149078f6bfca71610ddce259110f56aef692749d933b5e875d9b20494d",
-    "after": "a7b769008fb6361677b6bdd793ec03612f13db7bed347d1768d69e0898313c3a"
+    "after": "5cd18c77c0f08083f1c9bc30c94c2658568a21ac4425895ea4e7839915023501"
   },
   "Console/Features/Chats/SpyderInvitePage.swift": {
     "before": "04bb86b93ff50334fcfa6cfd7b2a4e01c2894312c836452feb0bf1e023c20c64",
     "after": "2a48045aaeec5e05ef801ef687c4ac16df31f0f6b6fd949fc71afbbb61af7798"
+  },
+  "Packages/SpyderCore/Sources/SpyderCore/LocalIdentityStore.swift": {
+    "before": "0b27f618203b317c38c9a0599dcad29b6a9125a0617e7b01d3a600c5b86abaab",
+    "after": "0756dee8c64f95a2604f9863f62e7dea6fb79c8878d0b3496fa2769f9859010e"
   }
 }

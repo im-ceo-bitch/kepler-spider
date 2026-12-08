@@ -2,6 +2,9 @@
 import CallKit
 import AVFAudio
 import Foundation
+#if canImport(WebRTC)
+@preconcurrency import WebRTC
+#endif
 
 /// CallKit shell only. Host owns mapping UUID <-> authenticated live call,
 /// permission checks and network state; never trust a push payload as caller ID.
@@ -43,8 +46,18 @@ public final class SpyderCallKitAdapter: NSObject, CXProviderDelegate {
         guard let handler = onEnd else { action.fail(); return }
         handler(action.callUUID) { ok in if ok { action.fulfill() } else { action.fail() } }
     }
-    public func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) { onAudioActive?(true) }
-    public func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) { onAudioActive?(false) }
+    public func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
+        #if canImport(WebRTC)
+        RTCAudioSession.sharedInstance().audioSessionDidActivate(audioSession)
+        #endif
+        onAudioActive?(true)
+    }
+    public func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
+        onAudioActive?(false)
+        #if canImport(WebRTC)
+        RTCAudioSession.sharedInstance().audioSessionDidDeactivate(audioSession)
+        #endif
+    }
     public func provider(_ provider: CXProvider, timedOutPerforming action: CXAction) { onAudioActive?(false); onReset?() }
 }
 #endif

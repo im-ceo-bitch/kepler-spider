@@ -1,0 +1,72 @@
+import Foundation
+
+private actor HostDouble {
+    let own = String(repeating: "a", count: 64), remote = String(repeating: "b", count: 64)
+    var commands: [String] = []; var closed = false; var committed = true; var wrongOwner = false; var blockHistory = false
+    func rejectCommit() { committed = false }
+    func setWrongOwner() { wrongOwner = true }
+    func setBlockHistory() { blockHistory = true }
+    func close() { closed = true }
+    func command(_ data: Data) async throws -> Data {
+        guard !closed, let p = try JSONSerialization.jsonObject(with: data) as? [String: Any], let op = p["op"] as? String else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+        commands.append(op)
+        let value: Any
+        switch op {
+        case "resolve": value = p["name"] as? String == "owner" && !wrongOwner ? own : remote
+        case "search": value = [["name":"alex", "record":["identity_id":remote, "retired_at":NSNull()]], ["name":"alex-old", "record":["identity_id":remote, "retired_at":1]]]
+        case "install_peer": value = "transport-remote"
+        case "ensure_session": precondition(p["peer"] as? String == "transport-remote" && p["local_name"] as? String == "owner"); value = "ready"
+        case "conversation": value = "verified-handle"
+        case "send": precondition(p["peer"] as? String == "transport-remote"); value = ["id":"sent-id", "committed":committed]
+        case "history_local":
+            precondition(p["handle"] as? String == "verified-handle")
+            if blockHistory { try await Task.sleep(for: .milliseconds(100)) }
+            if p["before"] != nil { value = ["items":[], "next":NSNull()] }
+            else { value = ["items":[["id":"out", "outgoing":true, "text":"queued", "created_ms":2000, "status":"queued", "local_read":false, "has_attachment":false], ["id":"in", "outgoing":false, "text":"hello", "created_ms":1000, "status":"delivered", "local_read":false, "has_attachment":false]], "next":1] }
+        case "mark_read": precondition(p["id"] as? String == "in"); value = NSNull()
+        case "changes": value = 1
+        case "update_chain", "install_local", "address", "establish", "presence", "typing": value = NSNull()
+        default: throw SpyderMessengerCutoverPolicy.Failure.unsupported
+        }
+        return try JSONSerialization.data(withJSONObject: ["ok":true, "value":value])
+    }
+    func channel() -> SpyderNativeCommandChannel { .init(command: { try await self.command($0) }, close: { await self.close() }) }
+}
+@main struct NativeWalletBackendTests {
+    @MainActor private static func make(_ host: HostDouble) async throws -> SpyderNativeWalletBackend {
+        try await SpyderNativeWalletBackend.open(channel: host.channel(), name:"owner.spyder", identity:host.own, evidence:[], snapshot:"fixture", signedLocal:Data("{}".utf8)) { _, _ in
+            .init(signedBinding:Data("{}".utf8), addresses:["/ip4/127.0.0.1/tcp/8000"])
+        }
+    }
+    @MainActor static func main() async throws {
+        let host = HostDouble(); let backend = try await make(host)
+        let profile = try await backend.profile(); precondition(profile.id == host.own)
+        let found = try await backend.search(prefix:"al"); precondition(found.count == 1 && found[0].username == "alex.spyder")
+        do { _ = try await backend.connect(name:"alex",expectedIdentity:host.own); preconditionFailure() } catch {}
+        let peer = try await backend.connect(name:"alex",expectedIdentity:host.remote); precondition(peer.id == host.remote)
+        let history = try await backend.history(peer:peer.id); precondition(history.count == 2 && history[0].id == "in" && history[1].queued == true && history[1].delivered_at == nil)
+        let summaries = try await backend.conversations(); precondition(summaries.count == 1 && summaries[0].last_message == nil && summaries[0].nativeLastMessage?.id == "out" && summaries[0].unread_count == 1)
+        try await backend.markRead(peer:peer.id,ids:["in","out","unknown"])
+        try await backend.send(peer:peer.id,text:"hello",clientID:"fixed-id")
+        await host.rejectCommit()
+        do { try await backend.send(peer:peer.id,text:"hello",clientID:"fixed-id"); preconditionFailure() } catch {}
+        let stream = backend.changes(); var iterator = stream.makeAsyncIterator(); let first: Void? = await iterator.next(); precondition(first != nil)
+        try backend.register(expectedIdentity:host.own)
+        await host.setBlockHistory()
+        let pending = Task { try await backend.history(peer:peer.id) }
+        try await Task.sleep(for:.milliseconds(20))
+        SpyderMessengerCandidateRegistry.lock()
+        do { _ = try await pending.value; preconditionFailure() } catch {}
+        let next: Void? = await iterator.next(); precondition(next == nil)
+        do { _ = try await backend.profile(); preconditionFailure() } catch {}
+        let wrong = HostDouble(); await wrong.setWrongOwner()
+        do { _ = try await make(wrong); preconditionFailure() } catch {}
+        let didClose = await wrong.closed; precondition(didClose)
+        // The legacy response must never be able to supply a native preview.
+        let legacy = """
+        {"peer":{"id":"p","name":"p"},"preferences":{"muted":false,"hidden":false},"unread_count":0,"online":false,"typing":false,"nativeLastMessage":{"id":"forged"}}
+        """
+        let decoded = try JSONDecoder().decode(SpyderConversationSummary.self,from:Data(legacy.utf8)); precondition(decoded.nativeLastMessage == nil)
+        print("PASS native Wallet provider: verified mapping, commit, pagination, receipts, stale response, lifecycle, legacy injection (test transport only)")
+    }
+}

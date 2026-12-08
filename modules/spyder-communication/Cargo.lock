@@ -4358,6 +4358,7 @@ dependencies = [
 name = "spyder-communication"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "chacha20poly1305",
  "ed25519-dalek",
  "futures",

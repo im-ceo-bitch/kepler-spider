@@ -36,6 +36,33 @@ swiftc modules/spyder-communication/apple/SpyderCallPolicy.swift modules/spyder-
 swiftc modules/spyder-light-node/apple/SpyderCheckpointPolicy.swift modules/spyder-light-node/tests/apple/CheckpointPolicyTests.swift -o "$tmp/checkpoint"
 "$tmp/checkpoint"
 swiftc -parse modules/spyder-light-node/apple/SpyderCheckpointKeychain.swift modules/spyder-communication/apple/SpyderCallKitAdapter.swift modules/spyder-communication/apple/SpyderWebRTCAdapter.swift
+# Exercise the Swift boundary with a test-only C double; never link this into Wallet.
+clang -c -I modules/spyder-communication/include modules/spyder-communication/tests/apple/NativeHostBridgeStub.c -o "$tmp/native-stub.o"
+swiftc -swift-version 6 -I modules/spyder-communication/include modules/spyder-communication/apple/SpyderNativeHost.swift modules/spyder-communication/tests/apple/NativeHostBridgeTests.swift "$tmp/native-stub.o" -o "$tmp/native-bridge"
+"$tmp/native-bridge"
+# Test the actual app-side provider with extracted production model declarations.
+python3 modules/spyder-communication/tools/verify_wallet_provider.py "$tmp/wallet-models.swift"
+provider_sources=("$tmp/wallet-models.swift" Console/ChatLive/SpyderMessengerCandidateBackend.swift Console/ChatLive/SpyderMessengerCutoverPolicy.swift Console/ChatLive/SpyderNativeWalletBackend.swift Console/ChatLive/SpyderIdentityProofSync.swift Console/ChatLive/SpyderPeerDirectory.swift)
+swiftc -warnings-as-errors -swift-version 5 -typecheck "${provider_sources[@]}"
+swiftc -warnings-as-errors -swift-version 6 -D SPYDER_MESSENGER_V2 -I modules/spyder-communication/include -typecheck "${provider_sources[@]}" modules/spyder-communication/apple/SpyderNativeHost.swift modules/spyder-communication/apple/SpyderWalletNativeChannel.swift
+swiftc -warnings-as-errors -swift-version 6 -D SPYDER_MESSENGER_V2 "${provider_sources[@]}" modules/spyder-communication/tests/apple/NativeWalletBackendTests.swift -o "$tmp/wallet-provider"
+swiftc -warnings-as-errors -swift-version 6 -D SPYDER_MESSENGER_V2 "${provider_sources[@]}" modules/spyder-communication/tests/apple/ProvisioningLifecycleTests.swift -o "$tmp/provisioning-lifecycle"
+"$tmp/provisioning-lifecycle"
+python3 modules/spyder-communication/tools/test_apple_candidate.py
+"$tmp/wallet-provider"
+swiftc -warnings-as-errors -swift-version 6 "${provider_sources[@]}" modules/spyder-communication/tests/apple/PeerDirectoryTests.swift -o "$tmp/peer-directory"
+"$tmp/peer-directory"
+# Test the foreground signaling coordinator and both Wallet compilation modes.
+call_sources=(modules/spyder-communication/apple/SpyderForegroundCalls.swift)
+swiftc -warnings-as-errors -swift-version 5 -typecheck "${call_sources[@]}"
+swiftc -warnings-as-errors -swift-version 6 -D SPYDER_MESSENGER_V2 -D SPYDER_MESSENGER_CALLS -typecheck "${provider_sources[@]}" "${call_sources[@]}"
+swiftc -warnings-as-errors -swift-version 6 "${call_sources[@]}" modules/spyder-communication/tests/apple/ForegroundCallTests.swift -o "$tmp/foreground-calls"
+"$tmp/foreground-calls"
+# Test proof synchronization and cross-language canonical binding with actual production code.
+swiftc -warnings-as-errors -swift-version 6 Console/ChatLive/SpyderIdentityProofSync.swift Packages/SpyderCore/Sources/SpyderCore/CommunicationDeviceBinding.swift modules/spyder-communication/tests/apple/IdentityProvisioningTests.swift -o "$tmp/identity-provisioning"
+"$tmp/identity-provisioning" modules/spyder-communication/test-vectors/binding-v1.json
+swiftc -warnings-as-errors -swift-version 6 -I modules/spyder-communication/include -typecheck modules/spyder-communication/apple/SpyderMessengerKeyMaterial.swift modules/spyder-communication/apple/SpyderMessengerKeychain.swift
+swiftc -parse Packages/SpyderCore/Sources/SpyderCore/LocalIdentityStore.swift
 if [[ "$mode" == local ]]; then
   echo 'PASS local checks only; no Rust, Apple SDK build, or release approval'; exit 0
 fi

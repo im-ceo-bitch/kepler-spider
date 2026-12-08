@@ -157,6 +157,42 @@ fn wire_key(c:&Scope,f:&CipherFrame)->String{c.key("wire",&hash(&[c.crypto_conte
 pub struct Messenger {store:Store}
 impl Messenger {
     pub fn new(store:Store)->Self{Self{store}}
+    #[cfg(feature="signal-lab")]
+    fn signal_local_scope(local:&VerifiedBinding,now:u64)->R<String>{
+        if !local.usable_at(now){return Err("stale local proof".into())}
+        let a=local.binding();Ok(hash(&[a.genesis_hash.as_bytes(),a.identity_id.as_bytes(),a.device_key.as_bytes(),a.signal_identity.as_bytes()]))
+    }
+    /// Prepare local identity without issuing unused one-time prekeys on startup.
+    #[cfg(feature="signal-lab")]
+    pub fn prepare_signal(&mut self,local:&VerifiedBinding,now:u64,key:&libsignal_protocol::IdentityKeyPair)->R<()>{
+        let scope=Self::signal_local_scope(local,now)?;let mut tx=RatchetTxn::new(&self.store,scope);
+        crate::signal_durable::DurableSignal::prepare(&mut tx,local,key)?;let writes=tx.writes;if writes.is_empty(){return Ok(())}Batch::new().commit(&mut self.store,writes)
+    }
+    /// Returns the public bundle only AFTER a durable commit. The host must
+    /// have verified the local binding for this independent Signal key pair.
+    #[cfg(feature="signal-lab")]
+    pub fn provision_signal(&mut self,local:&VerifiedBinding,now:u64,key:&libsignal_protocol::IdentityKeyPair)->R<libsignal_protocol::PreKeyBundle>{
+        let scope=Self::signal_local_scope(local,now)?;let mut tx=RatchetTxn::new(&self.store,scope);
+        let bundle=crate::signal_durable::DurableSignal::provision(&mut tx,local,key)?;let writes=tx.writes;Batch::new().commit(&mut self.store,writes)?;Ok(bundle)
+    }
+    #[cfg(feature="signal-lab")]
+    pub fn replenish_signal(&mut self,local:&VerifiedBinding,now:u64)->R<libsignal_protocol::PreKeyBundle>{
+        let scope=Self::signal_local_scope(local,now)?;let mut tx=RatchetTxn::new(&self.store,scope);
+        let bundle=crate::signal_durable::DurableSignal::replenish(&mut tx,local)?;let writes=tx.writes;Batch::new().commit(&mut self.store,writes)?;Ok(bundle)
+    }
+    #[cfg(feature="signal-lab")]
+    pub fn signal_ready(&self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64)->R<bool>{let c=Scope::verified(local,peer,now)?;let tx=RatchetTxn::new(&self.store,c.local);crate::signal_durable::DurableSignal::ready(&tx,peer)}
+    #[cfg(feature="signal-lab")]
+    pub fn allocate_prekey(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,encode:impl FnOnce(libsignal_protocol::PreKeyBundle)->R<Vec<u8>>)->R<Vec<u8>>{
+        let c=Scope::verified(local,peer,now)?;let mut tx=RatchetTxn::new(&self.store,c.local);
+        let result=crate::signal_durable::DurableSignal::allocate(&mut tx,local,peer,encode)?;let writes=tx.writes;
+        if !writes.is_empty(){Batch::new().commit(&mut self.store,writes)?;}Ok(result)
+    }
+    #[cfg(feature="signal-lab")]
+    pub async fn establish_signal(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,bundle:&libsignal_protocol::PreKeyBundle)->R<()> {
+        let c=Scope::verified(local,peer,now)?;let mut tx=RatchetTxn::new(&self.store,c.local);
+        crate::signal_durable::DurableSignal::establish(&mut tx,local,peer,bundle).await?;let writes=tx.writes;Batch::new().commit(&mut self.store,writes)
+    }
     fn prefs(&self,c:&Scope)->R<Preferences>{Ok(load(&self.store,NS,&c.key("prefs",""))?.unwrap_or_else(Preferences::normal))}
     /// Host persists this opaque handle with local contact state. It is NOT a
     /// remote identity proof. Offline access requires an unlocked local DB.

@@ -8,6 +8,10 @@ struct SpyderConversationSummary: Decodable, Identifiable {
     let unread_count: Int
     let online: Bool
     let typing: Bool
+    // Legacy server JSON can never inject a locally authenticated preview.
+    private enum CodingKeys: String, CodingKey { case peer, preferences, last_message, unread_count, online, typing }
+    var nativeLastMessage: SpyderServerMessage? = nil
+    var lastTimestamp: String? { nativeLastMessage?.created_at ?? last_message?.created_at }
     var id: String { peer.id }
 }
 

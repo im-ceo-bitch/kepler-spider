@@ -368,3 +368,124 @@ fn same_identity_sync_and_group_key_authorization(){
     let mut sb=Store::open(&scratch.0.join("dest.db"),Zeroizing::new([4;32])).unwrap();assert_eq!(device_sync::receive(&mut sb,&a,&b,13,&key,&packet).unwrap(),Import::Duplicate);assert_eq!(device_sync::archived_page(&sb,&a,&b,13,1).unwrap().unwrap().messages[0].text,"history");assert!(device_sync::acknowledge(&mut sa,&a,&b,13,2).is_err());device_sync::acknowledge(&mut sa,&a,&b,13,1).unwrap();assert!(device_sync::pending(&sa,&a,&b,13).unwrap().is_none());
     let mut credential=GroupCredential{chain_id:set.chain_id.clone(),genesis_hash:set.genesis_hash.clone(),identity_id:id,device_key:public_key(&d1),mls_key:sk(17).verifying_key().to_bytes(),expires_ms:17,signature:vec![]};credential.signature=d1.sign(&credential.signing_bytes().unwrap()).to_bytes().to_vec();assert!(credential.verify(&a,13).is_ok());assert!(credential.verify(&b,13).is_err());assert!(credential.verify(&a,17).is_err());credential.mls_key=sk(18).verifying_key().to_bytes();assert!(credential.verify(&a,13).is_err());
 }
+
+#[cfg(all(feature="signal-lab",feature="transport"))]
+#[tokio::test]
+async fn durable_signal_restart_and_authenticated_receipt(){
+    use spyder_communication::{signal_durable::DurableSignal,messaging::{Action,Incoming,Messenger,Status},storage::Store};
+    use rand09::TryRngCore as _;
+    use zeroize::Zeroizing;
+    use std::time::{SystemTime,UNIX_EPOCH};
+    let now=SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+    let scratch=Scratch::new();let (g,set,keys)=fixture();let mut ledger=Ledger::from_genesis(g).unwrap();let mut node=LightNode::new(anchor(&set),set.clone()).unwrap();
+    let (ar,ac,ad,at)=(sk(31),sk(32),sk(33),sk(34));let (br,bc,bd,bt)=(sk(41),sk(42),sk(43),sk(44));
+    let (cr,cc,cd,ct)=(sk(51),sk(52),sk(53),sk(54));
+    for (i,(r,c,d)) in [(&ar,&ac,&ad),(&br,&bc,&bd),(&cr,&cc,&cd)].into_iter().enumerate(){
+        let first=ledger.make_block_with_identity(vec![],vec![register(ledger.identity_registry().unwrap(),r,c)],now+i as u64*2).unwrap();
+        let p=evidence(&scratch,&ledger,&set,&keys,first);node.follow_wire(&wire(&p)).unwrap();ledger.apply_block(p.proposal.block).unwrap();
+        let second=ledger.make_block_with_identity(vec![],vec![pair(ledger.identity_registry().unwrap(),r,c,d)],now+i as u64*2+1).unwrap();
+        let p=evidence(&scratch,&ledger,&set,&keys,second);node.follow_wire(&wire(&p)).unwrap();ledger.apply_block(p.proposal.block).unwrap();
+    }
+    let mut rng=rand09::rngs::OsRng.unwrap_err();
+    let ak=libsignal_protocol::IdentityKeyPair::generate(&mut rng);let bk=libsignal_protocol::IdentityKeyPair::generate(&mut rng);let ck=libsignal_protocol::IdentityKeyPair::generate(&mut rng);
+    let a_public=hex::encode(ak.identity_key().serialize());let b_public=hex::encode(bk.identity_key().serialize());
+    let snap=ledger.identity_registry().unwrap().snapshot_bytes().unwrap();
+    let make=|r:&SigningKey,d:&SigningKey,t:&SigningKey,s:String|{
+        let id=public_key(r);let b=Binding{chain_id:set.chain_id.clone(),genesis_hash:set.genesis_hash.clone(),identity_id:id.clone(),device_key:public_key(d),transport_public_key:public_key(t),signal_identity:s,issued_ms:now,expires_ms:now+60000,suite:SUITE.into()};
+        let signed=SignedBinding{signature:hex::encode(d.sign(&b.signing_bytes().unwrap()).to_bytes()),binding:b};
+        binding::verify(&node,&snap,&signed,&id,DeviceRole::Wallet,FreshnessPolicy{now_ms:now+5,max_age_ms:60000,max_future_ms:1000,min_height:6}).unwrap()
+    };
+    let a=make(&ar,&ad,&at,a_public);let b=make(&br,&bd,&bt,b_public);let c=make(&cr,&cd,&ct,hex::encode(ck.identity_key().serialize()));
+    let engine=DurableSignal;
+    let ap=scratch.0.join("durable-a.db");let bp=scratch.0.join("durable-b.db");
+    let open_a=||Messenger::new(Store::open(&ap,Zeroizing::new([7;32])).unwrap());
+    let open_b=||Messenger::new(Store::open(&bp,Zeroizing::new([8;32])).unwrap());
+    let t=now+5;
+    let mut alice=open_a();let mut bob=open_b();
+    assert!(alice.provision_signal(&a,t,&bk).is_err());
+    alice.prepare_signal(&a,t,&ak).unwrap();
+    alice.prepare_signal(&a,t,&ak).unwrap(); // restart-safe; no unused prekeys
+    assert!(alice.prepare_signal(&a,t,&bk).is_err());
+    let _=alice.replenish_signal(&a,t).unwrap();
+    let bundle=bob.provision_signal(&b,t,&bk).unwrap();
+    let next=bob.replenish_signal(&b,t).unwrap();
+    assert_ne!(bundle.signed_pre_key_id().unwrap(),next.signed_pre_key_id().unwrap());
+    let mut direct=None;
+    let bytes=bob.allocate_prekey(&b,&a,t,|bundle|{direct=Some(bundle);Ok(b"fixture-public-encoding".to_vec())}).unwrap();
+    let direct=direct.unwrap();assert_ne!(next.signed_pre_key_id().unwrap(),direct.signed_pre_key_id().unwrap());
+    drop(bob);let mut bob=open_b();
+    assert_eq!(bob.allocate_prekey(&b,&a,t,|_|panic!("must reuse durable allocation")).unwrap(),bytes);
+    assert!(!alice.signal_ready(&a,&b,t).unwrap());
+    assert!(alice.establish_signal(&a,&b,t,&direct).await.is_ok());
+    assert!(alice.signal_ready(&a,&b,t).unwrap());
+    // A different enrolled device receiving a copied public bundle must not
+    // consume the one-time keys allocated exclusively to Alice.
+    let mut mallory=Messenger::new(Store::open(&scratch.0.join("durable-c.db"),Zeroizing::new([6;32])).unwrap());
+    mallory.prepare_signal(&c,t,&ck).unwrap();
+    mallory.establish_signal(&c,&b,t,&direct).await.unwrap();
+    mallory.send(&engine,&c,&b,t,Action::Text{text:"copied prekey".into(),reply_to:None}).await.unwrap();
+    let copied=mallory.due(&c,&b,t,1).unwrap().remove(0);
+    assert!(bob.receive(&engine,&b,&c,t,&copied.frame).await.is_err());
+    assert!(alice.establish_signal(&a,&b,t,&bundle).await.is_err());
+    drop(alice);drop(bob);
+    let mut alice=open_a();let mut bob=open_b();
+    let e=alice.send_with_client_id(&engine,&a,&b,t,Action::Text{text:"persistent PQXDH".into(),reply_to:None},"00000000000000000000000000000001").await.unwrap();
+    let packet=alice.due(&a,&b,t,1).unwrap().remove(0);
+    drop(alice);let mut alice=open_a();
+    let retry=alice.due(&a,&b,t+1000,1).unwrap().remove(0);
+    assert_eq!(packet.frame.ciphertext,retry.frame.ciphertext);
+    let mut bad=retry.frame.clone();let last=bad.ciphertext.len()-1;bad.ciphertext[last]^=1;
+    assert!(bob.receive(&engine,&b,&a,t+1000,&bad).await.is_err());
+    // Offline mailbox is an independent durable store. Bob is not online when
+    // Alice deposits the frame; relay acknowledgement must not mark delivery.
+    use spyder_communication::mailbox::{self,Capabilities,MailboxStore,Request,Response};
+    let caps=Capabilities::generate().unwrap();let relay_path=scratch.0.join("durable-relay.db");
+    let mut relay=MailboxStore::open(&relay_path,&[9;32]).unwrap();
+    assert!(matches!(relay.handle(Request::Register{read:*caps.read,write_commitment:mailbox::write_hash(&caps.write),admission:[9;32]},t).unwrap(),Response::Registered));
+    drop(bob);
+    assert!(matches!(relay.handle(Request::Put{mailbox:caps.id(),write:*caps.write,frame:retry.frame.clone()},t+1000).unwrap(),Response::Stored{..}));
+    let handle=Messenger::conversation_handle(&a,&b,t).unwrap();
+    assert_eq!(alice.history_local(&handle,None,10).unwrap().0[0].status,Status::Queued);
+    drop(relay);let mut relay=MailboxStore::open(&relay_path,&[9;32]).unwrap();let mut bob=open_b();
+    let Response::Packets{items}=relay.handle(Request::Fetch{read:*caps.read,limit:4},t+1000).unwrap() else{panic!("mailbox fetch failed")};
+    assert_eq!(items.len(),1);
+    let relay_peer=libp2p::identity::Keypair::generate_ed25519().public().to_peer_id();
+    let route=spyder_communication::mailbox_transport::ReadRoute{relay:relay_peer,read:Zeroizing::new(*caps.read),conversation:Messenger::conversation_handle(&b,&a,t).unwrap()};
+    let (incoming,delete)=spyder_communication::mailbox_transport::accept(&mut bob,&engine,&b,&a,t+1000,&route,relay_peer,&items[0]).await.unwrap();
+    assert!(matches!(incoming,Incoming::Content{..}));
+    assert!(bob.signal_ready(&b,&a,t+1000).unwrap());
+    assert!(bob.allocate_prekey(&b,&a,t+1000,|_|panic!("must not allocate after session")).is_err());
+    assert!(matches!(relay.handle(delete,t+1000).unwrap(),Response::Deleted));
+    drop(bob);let mut bob=open_b();
+    assert!(matches!(bob.receive(&engine,&b,&a,t+1001,&retry.frame).await.unwrap(),Incoming::Duplicate));
+    let receipt=bob.due(&b,&a,t+1001,1).unwrap().remove(0);
+    assert!(matches!(alice.receive(&engine,&a,&b,t+1001,&receipt.frame).await.unwrap(),Incoming::Receipt{..}));
+    let handle=Messenger::conversation_handle(&a,&b,t+1001).unwrap();
+    let history=alice.history_local(&handle,None,10).unwrap().0;
+    assert_eq!(history.len(),1);assert_eq!(history[0].id,e.id);assert_eq!(history[0].status,Status::Delivered);
+    drop(alice);drop(bob);
+    let mut alice=open_a();let mut bob=open_b();
+    let r=bob.send(&engine,&b,&a,t+2000,Action::Text{text:"reply after restart".into(),reply_to:None}).await.unwrap();
+    let packets=bob.due(&b,&a,t+2000,16).unwrap();
+    let reply=packets.iter().find(|d|d.event_id==r.id).unwrap();
+    assert!(matches!(alice.receive(&engine,&a,&b,t+2000,&reply.frame).await.unwrap(),Incoming::Content{..}));
+}
+
+#[cfg(all(feature="transport",feature="signal-lab"))]
+#[test]
+fn native_host_abi_open_command_close_and_reopen(){
+    use spyder_communication::native_host::{spyder_comm_host_open_v1,spyder_comm_host_command_v1,spyder_comm_host_close_v1};
+    use serde_json::json;
+    unsafe extern "C" fn save(_: *mut std::ffi::c_void,_:*const u8,_:usize)->i32{0}
+    let scratch=Scratch::new();let (_,set,_)=fixture();
+    let cfg=serde_json::to_vec(&json!({"anchor":anchor(&set),"validators":set,"checkpoint":null,"database":scratch.0.join("native.db"),"max_age_ms":60000,"max_future_ms":1000,"min_height":0})).unwrap();
+    let key=[7u8;32];let transport=libp2p::identity::Keypair::generate_ed25519().to_protobuf_encoding().unwrap();
+    let open=||unsafe{spyder_comm_host_open_v1(cfg.as_ptr(),cfg.len(),key.as_ptr(),transport.as_ptr(),transport.len(),Some(save),std::ptr::null_mut())};
+    let h=open();assert!(!h.is_null());assert!(open().is_null());
+    let mut out=vec![0u8;4*1024*1024];
+    let cmd=br#"{"op":"changes"}"#;
+    let n=unsafe{spyder_comm_host_command_v1(h,cmd.as_ptr(),cmd.len(),out.as_mut_ptr(),out.len())};assert!(n>0);assert_eq!(serde_json::from_slice::<serde_json::Value>(&out[..n as usize]).unwrap()["ok"],true);
+    let cmd=br#"{"op":"search","prefix":"as","limit":10}"#;
+    let n=unsafe{spyder_comm_host_command_v1(h,cmd.as_ptr(),cmd.len(),out.as_mut_ptr(),out.len())};assert!(n>0);assert_eq!(serde_json::from_slice::<serde_json::Value>(&out[..n as usize]).unwrap()["ok"],false); // no verified snapshot
+    unsafe{spyder_comm_host_close_v1(h)};let h=open();assert!(!h.is_null());unsafe{spyder_comm_host_close_v1(h)};
+}
