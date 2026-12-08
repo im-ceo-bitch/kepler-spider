@@ -23,6 +23,8 @@
     public var haptics = true
     /// Host opt-in for private local search; never use a composer for secret entry.
     public var privateInput = false
+    /// Host can freeze the submitted draft while keeping Stop available.
+    public var inputLocked = false
     public var importLimits = ComposerImportLimits()
     public var response: Double = 0.36
     public var damping: Double = 0.86

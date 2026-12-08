@@ -9,6 +9,8 @@ enum PassTemporaryMedia {
     static func directory() throws -> URL {
         let fm = FileManager.default
         try fm.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
+        // Reapply protection on an existing root, not only on first creation.
+        try fm.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: root.path)
         var dir = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.protectionKey: FileProtectionType.complete])
         do { var flags = URLResourceValues(); flags.isExcludedFromBackup = true; try dir.setResourceValues(flags); return dir }

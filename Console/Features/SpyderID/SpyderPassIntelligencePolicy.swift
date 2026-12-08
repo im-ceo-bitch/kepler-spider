@@ -49,7 +49,7 @@ enum PassIntelligencePolicy {
         return values
     }
     static func projectHint(_ text: String) -> String? {
-        let pattern = #"(?i)(?:для проекта|проект[ :]+|project[ :]+|loyiha[ :]+)\s*([A-Za-zА-Яа-яЁё0-9][A-Za-zА-Яа-яЁё0-9_-]{0,39})"#
+        let pattern = #"(?i)(?:для проекта|проект(?:у|а|е|ом)?[ :]+|project[ :]+|loyiha[ :]+)\s*([A-Za-zА-Яа-яЁё0-9][A-Za-zА-Яа-яЁё0-9_-]{0,39})"#
         guard let re = try? NSRegularExpression(pattern: pattern), let match = re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)), let range = Range(match.range(at: 1), in: text) else { return nil }
         let value = String(text[range]); return containsSecretHint(value) ? nil : "Project " + value
     }
@@ -61,7 +61,9 @@ enum PassIntelligencePolicy {
     }
     static func isRetrieval(_ text: String) -> Bool {
         if PassChatCapture.isSearch(text) { return true }
-        let head = PassLanguage.tokens(text, limit: 6)
+        let head = PassLanguage.tokens(text, limit: 12)
+        if let first = head.first, ["какой", "какая", "какие", "что", "which", "what", "qaysi", "qayerda"].contains(first),
+           head.contains(where: { ["пароль", "пароли", "аккаунт", "аккаунты", "ключ", "ключи", "сохранял", "сохранил", "password", "passwords", "account", "accounts", "saved", "parol", "hisob", "saqlagan"].contains($0) }) { return true }
         guard let first = head.first, ["можешь", "можно", "пожалуйста", "could", "can", "please", "menga"].contains(first) else { return false }
         return head.contains { ["найти", "найди", "показать", "покажи", "find", "show", "search", "topib", "qidir"].contains($0) }
     }

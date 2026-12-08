@@ -34,15 +34,20 @@ struct SpyderIDPreviewEntry: View {
 
 struct SIDPrivacyShield: ViewModifier {
     @Environment(\.scenePhase) private var scenePhase
+    @State private var recording = false
+    private var obscured: Bool { scenePhase != .active || recording }
     func body(content: Content) -> some View {
         content
-            .accessibilityHidden(scenePhase != .active)
+            .accessibilityHidden(obscured)
+            .allowsHitTesting(!obscured)
             .overlay {
-                if scenePhase != .active {
+                if obscured {
                     WalletTheme.canvas.ignoresSafeArea()
                         .overlay(Image(systemName: "lock.fill").font(.largeTitle))
                 }
             }
+            .onAppear { recording = UIScreen.main.isCaptured }
+            .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in recording = UIScreen.main.isCaptured }
     }
 }
 
@@ -374,8 +379,7 @@ private struct SIDRecordList: View {
                 ForEach(items) { item in
                     NavigationLink(value: SIDVaultRoute.record(item.id)) {
                         HStack(spacing: 12) {
-                            Image(systemName: item.passkey == nil ? item.kind.symbol : "person.badge.key.fill").frame(width: 44, height: 44)
-                                .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+                            PassBrandIcon(brand: PassBrand.resolve(website: item.website, category: item.categoryLabel, title: item.title), symbol: item.passkey == nil ? item.kind.symbol : "person.badge.key.fill", size: 44)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(item.title + (item.isDraft == true ? " · Draft" : "")).font(.headline)
                                 Text(item.kind == .passwords ? item.username : (item.fileName ?? item.kind.title)).font(.caption).foregroundStyle(WalletTheme.secondary)
@@ -543,8 +547,7 @@ struct SIDRecordView: View {
         SIDPage {
             if let record {
                 VStack(spacing: 10) {
-                    Image(systemName: record.kind.symbol).font(.largeTitle).foregroundStyle(WalletTheme.accentText)
-                        .frame(width: 64, height: 64).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
+                    PassBrandIcon(brand: PassBrand.resolve(website: record.website, category: record.categoryLabel, title: record.title), symbol: record.passkey == nil ? record.kind.symbol : "person.badge.key.fill", size: 64)
                     Text(record.title).font(.title.weight(.semibold))
                     Text(record.kind.title).font(.subheadline).foregroundStyle(WalletTheme.secondary)
                 }.frame(maxWidth: .infinity)
@@ -640,17 +643,22 @@ struct SIDRecordView: View {
         .onChange(of: phase) { _, value in if value == .background { clearSensitiveState() } }
         .onDisappear { clearSensitiveState() }
         .onChange(of: record?.modified) { _, _ in reveal = false }
+        .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in if UIScreen.main.isCaptured { clearSensitiveState() } }
+        .task(id: reveal) {
+            guard reveal else { return }
+            do { try await Task.sleep(for: .seconds(30)); try Task.checkCancellation(); reveal = false } catch { }
+        }
     }
     private enum SecretAction { case reveal, copy, copyNote, edit }
     private func authorize(_ action: SecretAction) {
-        guard !authorizing, let record, store.unlocked else { return }
+        guard !authorizing, let record, store.unlocked, phase == .active, !UIScreen.main.isCaptured else { return }
         authorizing = true
-        let expected = record.modified
+        let expected = record.modified; let session = store.passSession
         accessTask = Task { @MainActor in
             defer { authorizing = false }
             do {
                 try await store.authorizeSensitiveAccess()
-                guard !Task.isCancelled, store.unlocked,
+                guard !Task.isCancelled, store.unlocked, store.passSession == session, phase != .background, !UIScreen.main.isCaptured,
                       let current = self.record, current.modified == expected else { return }
                 switch action {
                 case .reveal: reveal = true
@@ -674,7 +682,7 @@ struct SIDRecordView: View {
         }
     }
     private func copy(_ text: String) {
-        guard store.unlocked else { return }
+        guard store.unlocked, phase == .active, !UIScreen.main.isCaptured else { return }
         UIPasteboard.general.setItems([[UIPasteboard.typeAutomatic: text]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(30)])
         message = sidText("Скопировано на 30 секунд. Передача на другие устройства отключена.", "Copied for 30 seconds. Cross-device clipboard is disabled.")
     }

@@ -17,10 +17,19 @@ class VaultV2Tests(unittest.TestCase):
         base='Console/Features/SpyderID/'
         vault=read(base+'SpyderIDVisualPreview.swift'); chat=read(base+'SpyderVaultChatView.swift'); store=read(base+'SpyderIDStore.swift')
         self.assertIn('NavigationLink(value: SIDVaultRoute.record(item.id))',vault)
-        self.assertIn('NavigationLink(value: SIDVaultRoute.record(item.id))',chat)
+        card=read(base+'SpyderPassInteractiveResponse.swift')
+        self.assertIn('PassVaultResponseCard(id: id, compact: compact)',chat)
+        self.assertIn('NavigationLink(value: SIDVaultRoute.record(id))',card)
+        self.assertIn('store.records.first { $0.id == id }',card)
+        self.assertIn('try await store.authorizeSensitiveAccess()',card)
+        self.assertIn('current.modified == expected',card)
         for token in ('authorize(.reveal)','authorize(.copy)','authorize(.edit)','try await store.authorizeSensitiveAccess()','current.modified == expected','accessTask?.cancel()','.localOnly: true'):
             self.assertIn(token,vault)
-        self.assertNotIn('item.password',chat)
+        # Passwords can be read for the local privacy deny-list, never to construct cloud input.
+        cloud=chat.split('private func sendCloud(',1)[1].split('private func processNote(',1)[0]
+        self.assertNotIn('item.password',cloud)
+        self.assertIn('PassCloudPrivacy.permits(input, secrets: secrets)',cloud)
+        self.assertIn('PassChatPlan.prompt(input: input, context: context',cloud)
         self.assertNotIn('URLSession',chat)
         self.assertIn('guard unlocked, token == generation, !Task.isCancelled',store)
         self.assertIn('SpyderVaultEditPolicy.permits',store)

@@ -15,6 +15,11 @@ final class SpyderIDStore: ObservableObject {
     private var context: LAContext?
     private var generation = UUID()
     var passSession: UUID { generation }
+    @Published private(set) var passLogos: [String: Data] = [:]
+    private var passLogosLoaded = false
+    private var passLogoJobs: [String: Task<Void, Never>] = [:]
+    private var passLogoPending: [PassBrand] = []
+    private var passLogoFailures: Set<String> = []
     private var passAutoJob: Task<Void, Never>?
     @Published private(set) var passAutoStatus: String?
     var hasVault: Bool { SpyderIDRepository.hasVault() }
@@ -55,9 +60,11 @@ final class SpyderIDStore: ObservableObject {
         SpyderIDRepository.index(records)
     }
     func lock() {
+        cancelPassLogoDownloads(); passLogos = [:]; passLogosLoaded = false; passLogoFailures = []
         passAutoJob?.cancel(); passAutoJob = nil; passAutoStatus = nil
         generation = UUID(); context?.invalidate(); context = nil
         unlocked = false; key = nil; binding = nil; records = []; busy = false; error = nil
+        PassTemporaryMedia.cleanStale()
     }
     // Require fresh user presence for password disclosure; do not reuse the vault-open context.
     func authorizeSensitiveAccess() async throws {
@@ -92,6 +99,18 @@ final class SpyderIDStore: ObservableObject {
         schedulePassSync()
         refreshSystemIndex()
     }
+    /// One encrypted transaction: no partial batch saves and no credential replacement.
+    func savePassMediaBatch(_ items: [SpyderIDRecord]) throws -> [UUID] {
+        guard let key, unlocked else { throw SpyderIDFailure.locked }
+        guard !items.isEmpty, items.count <= PassMediaBatch.maxCount * (PassMediaBatch.maxExtractedPerFile + 1) else { throw SpyderIDFailure.tooLarge }
+        for item in items { try SpyderIDRepository.validate(item) }
+        var ids: [UUID] = []
+        records = try SpyderIDRepository.mutate(key: key) { current in
+            ids = try PassMediaBatch.merge(items, into: &current)
+        }
+        schedulePassSync(); refreshSystemIndex()
+        return ids
+    }
     func delete(_ id: UUID) throws {
         guard let key, unlocked else { throw SpyderIDFailure.locked }
         let expected = records.first { $0.id == id }?.modified
@@ -101,6 +120,85 @@ final class SpyderIDStore: ObservableObject {
         }
         schedulePassSync()
         refreshSystemIndex()
+    }
+    // Chat history is separate from vault records and never included in sync/export.
+    private func passChatHistoryURL() throws -> URL {
+        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { throw SpyderIDFailure.storage }
+        var folder = base.appendingPathComponent("SpiderPassChat", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
+        try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: folder.path)
+        var flags = URLResourceValues(); flags.isExcludedFromBackup = true; try folder.setResourceValues(flags)
+        return folder.appendingPathComponent("history.v1.bin")
+    }
+    private var passChatAAD: Data { Data("com.spyder.pass.chat.history.v1".utf8) }
+    func passChatHistory() throws -> PassChatArchive {
+        guard let key, unlocked else { throw SpyderIDFailure.locked }
+        let url = try passChatHistoryURL()
+        guard FileManager.default.fileExists(atPath: url.path) else { return PassChatArchive() }
+        guard (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) <= 12 * 1024 * 1024 else { throw SpyderIDFailure.tooLarge }
+        let data = try AES.GCM.open(AES.GCM.SealedBox(combined: Data(contentsOf: url)), using: key, authenticating: passChatAAD)
+        let result = try JSONDecoder().decode(PassChatArchive.self, from: data)
+        guard result.version == 1 else { throw SpyderIDFailure.incompatible }; return result
+    }
+    func savePassChatThread(_ thread: PassChatThread) throws {
+        guard let key, unlocked else { throw SpyderIDFailure.locked }
+        var archive = try passChatHistory(); guard try archive.put(thread) else { return }
+        let data = try JSONEncoder().encode(archive)
+        guard data.count <= 10 * 1024 * 1024, let sealed = try AES.GCM.seal(data, using: key, authenticating: passChatAAD).combined else { throw SpyderIDFailure.tooLarge }
+        try sealed.write(to: passChatHistoryURL(), options: [.atomic, .completeFileProtection])
+    }
+    private var passLogoAAD: Data { Data("com.spyder.pass.logos.v1".utf8) }
+    private func passLogoURL() throws -> URL {
+        try passChatHistoryURL().deletingLastPathComponent().appendingPathComponent("logos.v1.bin")
+    }
+    func preparePassLogos() {
+        guard unlocked, let key, !passLogosLoaded else { return }
+        do {
+            let url = try passLogoURL()
+            if FileManager.default.fileExists(atPath: url.path) {
+                guard (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) <= PassBrand.maxCache else { return }
+                let data = try AES.GCM.open(AES.GCM.SealedBox(combined: Data(contentsOf: url)), using: key, authenticating: passLogoAAD)
+                let decoded = try JSONDecoder().decode([String: Data].self, from: data)
+                guard PassBrand.validCache(decoded) else { return }
+                passLogos = decoded
+            }
+            passLogosLoaded = true
+        } catch { /* A damaged or other-owner cache is never overwritten. Vault remains usable. */ }
+    }
+    func cancelPassLogoDownloads() {
+        for job in passLogoJobs.values { job.cancel() }
+        passLogoJobs.removeAll(); passLogoPending.removeAll()
+    }
+    func requestPassLogo(_ brand: PassBrand) {
+        guard unlocked, PassBrand.registered(brand.id) == brand else { return }
+        preparePassLogos()
+        guard passLogosLoaded, passLogos[brand.id] == nil, passLogoJobs[brand.id] == nil, !passLogoFailures.contains(brand.id) else { return }
+        if passLogoJobs.count >= 3 {
+            if !passLogoPending.contains(brand) { passLogoPending.append(brand) }
+            return
+        }
+        let token = generation
+        passLogoJobs[brand.id] = Task { @MainActor [weak self] in
+            defer {
+                if let self, !Task.isCancelled, self.generation == token {
+                    self.passLogoJobs[brand.id] = nil
+                    if !self.passLogoPending.isEmpty { let next = self.passLogoPending.removeFirst(); self.requestPassLogo(next) }
+                }
+            }
+            do {
+                let icon = try await PassLogoFetch.download(brand.id)
+                guard let self, !Task.isCancelled, self.unlocked, self.generation == token, let key = self.key else { return }
+                var updated = self.passLogos; updated[brand.id] = icon
+                guard PassBrand.validCache(updated) else { return }
+                let data = try JSONEncoder().encode(updated)
+                guard data.count < PassBrand.maxCache, let sealed = try AES.GCM.seal(data, using: key, authenticating: self.passLogoAAD).combined, sealed.count <= PassBrand.maxCache else { return }
+                try sealed.write(to: self.passLogoURL(), options: [.atomic, .completeFileProtection])
+                self.passLogos = updated
+            } catch {
+                guard let self, !Task.isCancelled, self.generation == token else { return }
+                self.passLogoFailures.insert(brand.id)
+            }
+        }
     }
     func backup() throws -> (data: Data, recovery: String, passkeyIDs: [UUID]) {
         guard let key, unlocked else { throw SpyderIDFailure.locked }

@@ -91,7 +91,7 @@
     @State private var restorePickerFocus = false
     @State private var availableWidth: CGFloat = 375
     private var ready: Bool {
-      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
+      !configuration.inputLocked && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)
     }
     private var expanded: Bool { focused || !attachments.isEmpty || !text.isEmpty }
     private var motion: Animation {
@@ -222,6 +222,7 @@
       }
       .onChange(of: scenePhase) { _, phase in
         if phase == .background {
+          if configuration.privateInput { importTask?.cancel(); photos = []; restorePickerFocus = false }
           recorder.cancel()
           portal.dismiss()
         }
@@ -318,20 +319,20 @@
       }.frame(width: max(0, availableWidth - CGFloat(2 * g.inset)), height: CGFloat(g.height))
         .position(x: availableWidth / 2, y: CGFloat(g.height / 2))
       if !attachments.isEmpty {
-        placed(thumbnails(size: thumb, removable: true), g.attachments).transition(.opacity)
+        placed(thumbnails(size: thumb, removable: !configuration.inputLocked), g.attachments).transition(.opacity)
       }
       placed(
         NativeText(
           text: $text, focused: $focused, height: $textHeight,
           placeholder: configuration.placeholder, expansion: progress,
           maxHeight: min(240, max(32, configuration.maxTextHeight)), privateInput: configuration.privateInput), g.text
-      ).opacity(recorder.active ? 0 : 1)
+      ).opacity(recorder.active ? 0 : 1).disabled(configuration.inputLocked)
       placed(
         action("plus", title: configuration.attachmentTitle) { toggleMenu() }.anchorPreference(
           key: PlusAnchor.self, value: .bounds
         ) { $0 }, g.plus
       ).opacity(menuAvailable && !recorder.active ? 1 : 0).disabled(
-        !menuAvailable || recorder.pending)
+        !menuAvailable || recorder.pending || configuration.inputLocked)
       placed(
         Button {
           toggle(.model)
@@ -351,7 +352,7 @@
         .accessibilityHidden(!expanded || !configuration.showModel || models.isEmpty)
       placed(action("mic", title: configuration.voiceTitle) { beginVoice() }, g.mic).opacity(
         configuration.showMicrophone && !recorder.active ? 1 : 0
-      ).disabled(!configuration.showMicrophone || recorder.pending)
+      ).disabled(!configuration.showMicrophone || recorder.pending || configuration.inputLocked)
       placed(
         Button(action: submitOrStop) {
           Image(systemName: isGenerating ? "stop.fill" : "arrow.up").font(
@@ -380,6 +381,7 @@
       withAnimation(motion) { portal.panel = portal.panel == panel ? .none : panel }
     }
     private func toggleMenu() {
+      guard !configuration.inputLocked else { return }
       if portal.panel == .menu {
         portal.dismiss()
         return
@@ -457,6 +459,7 @@
       }
     }
     private func openCamera() {
+      guard !configuration.inputLocked else { return }
       guard configuration.builtInCamera else {
         onCamera()
         return
@@ -557,7 +560,7 @@
     }
     private var attachmentPanel: some View {
       VStack(alignment: .leading, spacing: 3) {
-        thumbnails(size: 52, removable: true).frame(height: 52)
+        thumbnails(size: 52, removable: !configuration.inputLocked).frame(height: 52)
         action("xmark", title: configuration.closeTitle) { portal.dismiss() }.frame(
           width: 44, height: 36)
       }
@@ -575,6 +578,7 @@
       }
     }
     private func append(_ data: Data, name: String) {
+      guard !configuration.inputLocked, !configuration.privateInput || scenePhase != .background else { return }
       let limits = configuration.importLimits
       let bytes = attachments.reduce(0) { $0 + $1.data.count }
       guard
@@ -587,7 +591,7 @@
       withAnimation(motion) { attachments.append(.init(name: name, data: data)) }
     }
     private func importPhotos(_ items: [PhotosPickerItem]) {
-      guard !importing else {
+      guard !importing, !configuration.inputLocked, !configuration.privateInput || scenePhase != .background else {
         photos = []
         return
       }
@@ -611,9 +615,11 @@
       }
     }
     private func importFiles(_ result: Result<[URL], Error>) {
-      guard !importing else { return }
+      guard !importing, !configuration.inputLocked, !configuration.privateInput || scenePhase != .background else { return }
       do {
-        let urls = Array(try result.get().prefix(remaining))
+        let selected = try result.get()
+        if selected.count > remaining { error = "Attachment limit reached; only the first \(remaining) selected files will be imported" }
+        let urls = Array(selected.prefix(remaining))
         importing = true
         let limit = configuration.importLimits.maxItemBytes
         importTask = Task { @MainActor in
