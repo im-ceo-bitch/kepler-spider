@@ -26,7 +26,7 @@ pub fn write_hash(write:&Digest32)->Digest32{digest(b"SPYDER-MAILBOX-WRITE-V1",&
 pub fn packet_id(mailbox:&Digest32,frame:&CipherFrame)->Digest32{digest(b"SPYDER-MAILBOX-PACKET-V1",&[mailbox,&[frame.version,frame.kind],&frame.ciphertext])}
 pub struct Capabilities {pub read:Zeroizing<Digest32>,pub write:Zeroizing<Digest32>}
 impl Capabilities{pub fn generate()->R<Self>{let mut read=Zeroizing::new([0;32]);let mut write=Zeroizing::new([0;32]);OsRng.try_fill_bytes(&mut read[..]).map_err(|_|"randomness unavailable")?;OsRng.try_fill_bytes(&mut write[..]).map_err(|_|"randomness unavailable")?;Ok(Self{read,write})}pub fn id(&self)->Digest32{mailbox_id(&self.read)}}
-// No Debug for capability-bearing requests. Never log or persist them in plaintext.
+// Debug is required by libp2p. Never log capability-bearing fields or payloads.
 #[derive(Clone,Serialize,Deserialize)]
 #[serde(tag="op",rename_all="snake_case",deny_unknown_fields)]
 pub enum Request{
@@ -34,6 +34,18 @@ pub enum Request{
     Put{mailbox:Digest32,write:Digest32,frame:CipherFrame},
     Fetch{read:Digest32,limit:u8},
     Delete{read:Digest32,packet:Digest32},
+}
+
+// Deliberately do not format any fields, even with alternate Debug formatting.
+impl std::fmt::Debug for Request {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Register { .. } => "MailboxRequest::Register([REDACTED])",
+            Self::Put { .. } => "MailboxRequest::Put([REDACTED])",
+            Self::Fetch { .. } => "MailboxRequest::Fetch([REDACTED])",
+            Self::Delete { .. } => "MailboxRequest::Delete([REDACTED])",
+        })
+    }
 }
 #[derive(Clone,Debug,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -93,5 +105,24 @@ impl MailboxStore{
                 tx.execute("UPDATE packets SET body=NULL WHERE mailbox=?1 AND id=?2",params![&mailbox[..],&packet[..]]).map_err(db_err)?;Response::Deleted
             }
         };tx.commit().map_err(db_err)?;Ok(response)
+    }
+}
+
+#[cfg(test)]
+mod request_debug_tests {
+    use super::*;
+
+    #[test]
+    fn debug_redacts_all_mailbox_request_fields() {
+        let cases = [
+            (Request::Register { read: [17; 32], write_commitment: [18; 32], admission: [19; 32] }, "MailboxRequest::Register([REDACTED])"),
+            (Request::Put { mailbox: [20; 32], write: [21; 32], frame: CipherFrame { version: 1, kind: 3, ciphertext: vec![22; 32] } }, "MailboxRequest::Put([REDACTED])"),
+            (Request::Fetch { read: [23; 32], limit: 4 }, "MailboxRequest::Fetch([REDACTED])"),
+            (Request::Delete { read: [24; 32], packet: [25; 32] }, "MailboxRequest::Delete([REDACTED])"),
+        ];
+        for (request, expected) in cases {
+            assert_eq!(format!("{:?}", request), expected);
+            assert_eq!(format!("{:#?}", request), expected);
+        }
     }
 }

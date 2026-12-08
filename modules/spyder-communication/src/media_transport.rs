@@ -10,6 +10,13 @@ const PROTOCOL:&str="/spyder/media/1.0.0";
 #[derive(Clone,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request{pub object:[u8;16],pub index:u32,pub capability:[u8;32]}
+// libp2p requires Debug for request-response events. Never print tokens,
+// object identifiers or chunk metadata, including in alternate formatting.
+impl std::fmt::Debug for Request {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MediaRequest([REDACTED])")
+    }
+}
 impl Drop for Request{fn drop(&mut self){self.capability.zeroize();}}
 #[derive(Clone,Debug,Serialize,Deserialize)]
 #[serde(tag="status",rename_all="snake_case",deny_unknown_fields)]
@@ -24,4 +31,16 @@ impl Downloads{
  pub fn request(&mut self,swarm:&mut Swarm<Behaviour>,source:&VerifiedBinding,now:u64,manifest:&Manifest,index:u32)->Result<OutboundRequestId,String>{manifest.validate()?;if !source.usable_at(now)||index>=manifest.chunks()||self.pending.len()>=16{return Err("media request disallowed".into())}let peer=transport::peer_id(source)?;if self.pending.values().any(|v|*v==(peer,manifest.id,index)){return Err("chunk already requested".into())}let id=swarm.behaviour_mut().media.send_request(&peer,Request{object:manifest.id,index,capability:manifest.read_cap});self.pending.insert(id,(peer,manifest.id,index));Ok(id)}
  pub fn response(&mut self,store:&mut Store,manifest:&Manifest,remote:PeerId,id:OutboundRequestId,response:Response)->Result<u32,String>{let (peer,object,index)=self.pending.remove(&id).ok_or("unexpected chunk response")?;if remote!=peer||object!=manifest.id{return Err("chunk response context mismatch".into())}match response{Response::Chunk{object:o,index:i,body} if o==object&&i==index&&body.len()<=CHUNK_SIZE+40=>{manifest.accept(store,index,&body)?;Ok(index)},_=>Err("chunk unavailable or invalid".into())}}
  pub fn failure(&mut self,id:OutboundRequestId){self.pending.remove(&id);}
+}
+
+#[cfg(test)]
+mod request_debug_tests {
+    use super::*;
+
+    #[test]
+    fn debug_redacts_all_media_request_fields() {
+        let request = Request { object: [27; 16], index: 31, capability: [29; 32] };
+        assert_eq!(format!("{:?}", request), "MediaRequest([REDACTED])");
+        assert_eq!(format!("{:#?}", request), "MediaRequest([REDACTED])");
+    }
 }
