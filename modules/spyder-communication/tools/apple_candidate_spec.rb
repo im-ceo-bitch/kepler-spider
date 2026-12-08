@@ -2,8 +2,8 @@
 # Generate a separate unsigned candidate spec. Never modify project.yml.
 require 'yaml'
 require 'pathname'
-abort 'usage: apple_candidate_spec.rb ROOT XCFRAMEWORK OUTPUT' unless ARGV.length == 3
-root, framework, output = ARGV.map { |v| File.expand_path(v) }
+abort 'usage: apple_candidate_spec.rb ROOT XCFRAMEWORK OUTPUT [NETWORK_CONFIG]' unless [3, 4].include?(ARGV.length)
+root, framework, output, config = ARGV.map { |v| File.expand_path(v) }
 abort 'spec must be at repository root' unless File.dirname(output) == root
 abort 'framework must exist in .build' unless File.directory?(framework) && framework.start_with?(root + '/.build/') && framework.end_with?('.xcframework')
 spec = YAML.safe_load(File.read(File.join(root, 'project.yml')), aliases: false)
@@ -18,6 +18,8 @@ files = %w[
   modules/spyder-communication/apple/SpyderMessengerKeyMaterial.swift
   modules/spyder-communication/apple/SpyderMessengerKeychain.swift
   modules/spyder-communication/apple/SpyderWalletIdentityBootstrap.swift
+  modules/spyder-communication/apple/SpyderMessengerNetworkConfig.swift
+  modules/spyder-communication/apple/SpyderMessengerStartup.swift
   modules/spyder-communication/apple/SpyderCallPolicy.swift
   modules/spyder-communication/apple/SpyderForegroundCalls.swift
   modules/spyder-communication/apple/SpyderCallKitAdapter.swift
@@ -28,6 +30,10 @@ files = %w[
 files.each do |path|
   abort "missing source: #{path}" unless File.file?(File.join(root, path))
   console.fetch('sources') << { 'path' => path }
+end
+if config
+  abort 'network config must be a staged, reviewed resource in .build' unless File.file?(config) && config.start_with?(root + '/.build/') && File.basename(config) == 'SpyderMessengerNetwork.json'
+  console.fetch('sources') << { 'path' => Pathname.new(config).relative_path_from(Pathname.new(root)).to_s, 'buildPhase' => 'resources' }
 end
 console.fetch('dependencies') << { 'framework' => Pathname.new(framework).relative_path_from(Pathname.new(root)).to_s, 'embed' => false }
 base = console.fetch('settings').fetch('base')

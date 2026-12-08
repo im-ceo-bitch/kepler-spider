@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "candidate": "messenger-apple-cutover",
+  "candidate": "messenger-native-startup",
   "production_ready": false,
   "gates": [
     {
@@ -26,7 +26,7 @@
     {
       "id": "runtime",
       "state": "blocked",
-      "reason": "Native bootstrap/provider and prekey exchange prepared; real network/Apple linkage and checkpoint persistence wiring, refresh and route provisioning still required"
+      "reason": "Candidate startup and checkpoint wiring added; exact locked Rust/Apple build, deployed network configuration, automatic peer/relay routes and refresh integration remain required"
     },
     {
       "id": "relay",
@@ -46,12 +46,12 @@
     {
       "id": "apple",
       "state": "blocked",
-      "reason": "Unsigned candidate XcodeGen and static XCFramework build pipeline prepared for iOS/simulator/Catalyst; Apple SDK compile/link and physical tests not executed"
+      "reason": "Existing candidate workflow now attempts real iPhone compile/link after Rust matrix; no Apple SDK build or device test executed for this revision"
     },
     {
       "id": "migration",
       "state": "blocked",
-      "reason": "Candidate provider registration now guards stale startup/lock and owner changes; trusted app startup, actual activation, persisted contacts and migration/rollback rehearsal incomplete"
+      "reason": "Candidate now starts on Wallet unlock with reviewed bundled config and verified local identity; production activation, persisted contacts and migration/rollback rehearsal still blocked"
     },
     {
       "id": "security",

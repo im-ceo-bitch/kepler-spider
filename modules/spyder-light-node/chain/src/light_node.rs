@@ -220,6 +220,10 @@ impl LightNode {
         self.require_recent(policy)?;
         self.verify_identity_snapshot(bytes)?.resolve_name(query).map_err(|e| e.to_string())
     }
+    pub fn active_name(&self, bytes: &[u8], identity: &str, policy: FreshnessPolicy) -> Result<Option<String>, String> {
+        self.require_recent(policy)?;
+        self.verify_identity_snapshot(bytes)?.active_name(identity).map_err(|e| e.to_string())
+    }
     pub fn search_names(&self, bytes: &[u8], query: &str, limit: usize, policy: FreshnessPolicy) -> Result<Vec<NameMatch>, String> {
         self.require_recent(policy)?;
         self.verify_identity_snapshot(bytes)?.search_names(query, limit).map_err(|e| e.to_string())

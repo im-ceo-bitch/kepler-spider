@@ -63,6 +63,10 @@ swiftc -warnings-as-errors -swift-version 6 Console/ChatLive/SpyderIdentityProof
 "$tmp/identity-provisioning" modules/spyder-communication/test-vectors/binding-v1.json
 swiftc -warnings-as-errors -swift-version 6 -I modules/spyder-communication/include -typecheck modules/spyder-communication/apple/SpyderMessengerKeyMaterial.swift modules/spyder-communication/apple/SpyderMessengerKeychain.swift
 swiftc -parse Packages/SpyderCore/Sources/SpyderCore/LocalIdentityStore.swift
+# Verify the pinned configuration and checkpoint restore contract on every run.
+swiftc -warnings-as-errors -swift-version 6 modules/spyder-light-node/apple/SpyderCheckpointPolicy.swift modules/spyder-communication/apple/SpyderMessengerNetworkConfig.swift modules/spyder-communication/tests/apple/NetworkConfigTests.swift -o "$tmp/network-config"
+"$tmp/network-config"
+swiftc -parse -D SPYDER_MESSENGER_V2 modules/spyder-communication/apple/SpyderMessengerStartup.swift modules/spyder-communication/apple/SpyderWalletIdentityBootstrap.swift
 if [[ "$mode" == local ]]; then
   echo 'PASS local checks only; no Rust, Apple SDK build, or release approval'; exit 0
 fi
@@ -100,11 +104,18 @@ run_check 'Signal laboratory' cargo test --manifest-path "$manifest" --locked --
 run_check 'MLS laboratory' cargo test --manifest-path "$manifest" --locked --no-default-features --features mls-lab --all-targets
 run_check 'Communication all features' cargo test --manifest-path "$manifest" --locked --all-features --all-targets
 run_check 'Communication all features build' cargo build --manifest-path "$manifest" --locked --all-features --all-targets
+# The existing candidate workflow now also exercises real Apple compilation and
+# linking, rather than stopping at test-only Swift adapters. Run only on its
+# macOS runner and only after the Rust matrix succeeds. No publication.
+if [[ "$failed" == 0 && "${GITHUB_ACTIONS:-}" == true && "$(uname -s)" == Darwin ]]; then
+  if ! command -v xcodegen >/dev/null; then run_check 'Install XcodeGen' brew install xcodegen; fi
+  if [[ "$failed" == 0 ]]; then run_check 'Apple device candidate compile/link' python3 modules/spyder-communication/tools/build_apple_candidate.py --platform device; fi
+fi
 if [[ "$failed" != 0 ]]; then
   echo 'FAIL: one or more candidate checks failed; see all groups above.' >&2
   exit 1
 fi
-if [[ "$mode" == rust ]]; then echo 'PASS candidate Rust test run only; NOT a release approval'; exit 0; fi
+if [[ "$mode" == rust ]]; then echo 'PASS candidate verification (see executed groups); NOT a release approval'; exit 0; fi
 # This revision is intentionally non-releasable. A future implementation must
 # replace this hard stop with a checked acceptance process tied to the exact build.
 python3 ci/messenger_release_status.py

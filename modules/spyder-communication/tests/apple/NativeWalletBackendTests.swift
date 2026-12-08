@@ -12,6 +12,8 @@ private actor HostDouble {
         commands.append(op)
         let value: Any
         switch op {
+        case "own_name": value = "owner.spyder"
+        case "chain_height": value = 1
         case "resolve": value = p["name"] as? String == "owner" && !wrongOwner ? own : remote
         case "search": value = [["name":"alex", "record":["identity_id":remote, "retired_at":NSNull()]], ["name":"alex-old", "record":["identity_id":remote, "retired_at":1]]]
         case "install_peer": value = "transport-remote"
@@ -25,7 +27,7 @@ private actor HostDouble {
             else { value = ["items":[["id":"out", "outgoing":true, "text":"queued", "created_ms":2000, "status":"queued", "local_read":false, "has_attachment":false], ["id":"in", "outgoing":false, "text":"hello", "created_ms":1000, "status":"delivered", "local_read":false, "has_attachment":false]], "next":1] }
         case "mark_read": precondition(p["id"] as? String == "in"); value = NSNull()
         case "changes": value = 1
-        case "update_chain", "install_local", "address", "establish", "presence", "typing": value = NSNull()
+        case "update_chain", "prepare_signal", "install_local", "address", "establish", "presence", "typing": value = NSNull()
         default: throw SpyderMessengerCutoverPolicy.Failure.unsupported
         }
         return try JSONSerialization.data(withJSONObject: ["ok":true, "value":value])
@@ -62,6 +64,29 @@ private actor HostDouble {
         let wrong = HostDouble(); await wrong.setWrongOwner()
         do { _ = try await make(wrong); preconditionFailure() } catch {}
         let didClose = await wrong.closed; precondition(didClose)
+        // Startup obtains the local name from the verified native registry; the
+        // proof source cannot choose an identity or a name.
+        let automatic = HostDouble()
+        let source = try SpyderIdentityProofSource(origin: URL(string: "https://proof.example")!) { _, _ in
+            try JSONSerialization.data(withJSONObject: ["height":1,"snapshot":"fixture","proof_required":true])
+        }
+        let auto = try await SpyderNativeWalletBackend.openSynchronized(channel: automatic.channel(), name: nil,
+            identity: automatic.own, sources: [source], signedLocal: Data("{}".utf8), signalKey: "aa") { _, _ in
+                .init(signedBinding: Data("{}".utf8), addresses: ["/ip4/127.0.0.1/tcp/8000"])
+            }
+        let autoProfile = try await auto.profile(); precondition(autoProfile.username == "owner.spyder")
+        let trace = await automatic.commands
+        precondition(trace == ["chain_height", "update_chain", "own_name", "resolve", "install_local", "prepare_signal"])
+        auto.lock()
+        let mismatch = HostDouble(); await mismatch.setWrongOwner()
+        do {
+            _ = try await SpyderNativeWalletBackend.openSynchronized(channel: mismatch.channel(), name: nil,
+                identity: mismatch.own, sources: [source], signedLocal: Data("{}".utf8), signalKey: "aa") { _, _ in
+                    throw SpyderMessengerCutoverPolicy.Failure.unavailable
+                }
+            preconditionFailure("wrong owner accepted")
+        } catch {}
+        let mismatchClosed = await mismatch.closed; precondition(mismatchClosed)
         // The legacy response must never be able to supply a native preview.
         let legacy = """
         {"peer":{"id":"p","name":"p"},"preferences":{"muted":false,"hidden":false},"unread_count":0,"online":false,"typing":false,"nativeLastMessage":{"id":"forged"}}

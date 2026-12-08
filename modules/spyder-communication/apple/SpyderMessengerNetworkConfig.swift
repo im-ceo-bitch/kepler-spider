@@ -1,0 +1,63 @@
+import Foundation
+
+/// Candidate-only, independently reviewed configuration bundled by the build
+/// operator. Never load an anchor from a remote directory or a writable file.
+struct SpyderMessengerNetworkConfig: Codable, Sendable {
+    struct Validator: Codable, Sendable { let public_key: String; let power: UInt64 }
+    struct Validators: Codable, Sendable { let chain_id: String; let genesis_hash: String; let members: [Validator] }
+    let version: Int
+    let anchor: SpyderCheckpointAnchor
+    let validators: Validators
+    let proof_origins: [URL]
+    let directory_origins: [URL]
+    let listen_addresses: [String]
+    let max_age_ms: UInt64
+    let max_future_ms: UInt64
+    let minimum_height: UInt64
+    enum Failure: Error { case invalid, missing, missingCheckpoint }
+    private static func hash(_ value: String) -> Bool {
+        value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+    private static func origins(_ values: [URL]) -> Bool {
+        var hosts = Set<String>()
+        return (2...8).contains(values.count) && values.allSatisfy { value in
+            guard let c = URLComponents(url: value, resolvingAgainstBaseURL: false),
+                  c.scheme == "https", let host = c.host, !host.isEmpty,
+                  c.user == nil, c.password == nil, c.query == nil, c.fragment == nil,
+                  c.path.isEmpty || c.path == "/" else { return false }
+            return hosts.insert(host.lowercased()).inserted
+        }
+    }
+    static func decode(_ data: Data) throws -> Self {
+        guard !data.isEmpty, data.count <= 128 * 1024 else { throw Failure.invalid }
+        let config = try JSONDecoder().decode(Self.self, from: data)
+        try config.validate(); return config
+    }
+    func validate() throws {
+        guard version == 1, anchor.chain_id == "spider-names-devnet-1",
+              Self.hash(anchor.genesis_hash), Self.hash(anchor.validator_set_hash),
+              validators.chain_id == anchor.chain_id, validators.genesis_hash == anchor.genesis_hash,
+              (1...256).contains(validators.members.count),
+              Set(validators.members.map(\.public_key)).count == validators.members.count,
+              validators.members.allSatisfy({ Self.hash($0.public_key) && $0.power > 0 }),
+              Self.origins(proof_origins), Self.origins(directory_origins),
+              (1...8).contains(listen_addresses.count), Set(listen_addresses).count == listen_addresses.count,
+              listen_addresses.allSatisfy({ $0.hasPrefix("/") && $0.utf8.count <= 512 && $0.utf8.allSatisfy { (33...126).contains($0) } }),
+              (1...86_400_000).contains(max_age_ms), max_future_ms <= 60_000 else { throw Failure.invalid }
+        // The exact validator-set hash and signatures are verified independently in Rust.
+    }
+    private struct HostConfig: Encodable {
+        let anchor: SpyderCheckpointAnchor; let validators: Validators
+        let checkpoint: SpyderCheckpointRecord?; let database: String
+        let max_age_ms: UInt64; let max_future_ms: UInt64; let min_height: UInt64
+    }
+    func hostConfig(database: URL, checkpoint: SpyderCheckpointRecord?, databaseExists: Bool) throws -> Data {
+        try validate()
+        guard database.isFileURL, database.path.hasPrefix("/"), database.lastPathComponent == "messages.sqlite" else { throw Failure.invalid }
+        if let checkpoint { try SpyderCheckpointPolicy.validate(checkpoint, anchor: anchor, floor: minimum_height) }
+        else if databaseExists || minimum_height > 0 { throw Failure.missingCheckpoint }
+        let config = HostConfig(anchor: anchor, validators: validators, checkpoint: checkpoint, database: database.path,
+            max_age_ms: max_age_ms, max_future_ms: max_future_ms, min_height: max(minimum_height, checkpoint?.height ?? 0))
+        return try JSONEncoder().encode(config)
+    }
+}

@@ -73,6 +73,7 @@ def validate_xcframework(path, selected):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--platform', choices=['all', *MATRIX], default='all')
+    parser.add_argument('--network-config', type=Path, help='Independently reviewed public network configuration (optional for compile only)')
     parser.add_argument('--plan', action='store_true', help='Print targets without running any build tools')
     args = parser.parse_args()
     selected = list(MATRIX) if args.platform == 'all' else [args.platform]
@@ -131,7 +132,15 @@ def main():
             xcargs.extend(['-library',archive,'-headers',MODULE/'include'])
         run([*xcargs,'-output',framework]); validate_xcframework(framework,selected)
         fd, filename = tempfile.mkstemp(prefix='.messenger-candidate-',suffix='.yml',dir=ROOT); os.close(fd); spec=Path(filename)
-        run(['ruby',MODULE/'tools/apple_candidate_spec.rb',ROOT,framework,spec])
+        spec_args = ['ruby', MODULE/'tools/apple_candidate_spec.rb', ROOT, framework, spec]
+        if args.network_config:
+            data = args.network_config.read_bytes()
+            if not data or len(data) > 128 * 1024 or not isinstance(json.loads(data), dict):
+                raise RuntimeError('Invalid network configuration file')
+            config = output / 'SpyderMessengerNetwork.json'
+            config.write_bytes(data)
+            spec_args.append(config)
+        run(spec_args)
         shutil.copyfile(spec,output/'candidate-project.yml')
         run(['xcodegen','generate','--spec',spec,'--project',ROOT])
         if not PROJECT.is_dir(): raise RuntimeError('Candidate project not generated')

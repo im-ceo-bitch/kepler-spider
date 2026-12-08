@@ -51,6 +51,7 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
     pub fn chain_height(&self)->u64{self.node.height()}
     fn snapshot(&self)->R<&[u8]>{self.snapshot.as_deref().ok_or("identity snapshot unavailable".into())}
     pub fn search(&self,prefix:&str,limit:usize,policy:FreshnessPolicy)->R<Vec<NameMatch>> {self.node.search_names(self.snapshot()?,prefix,limit,policy)}
+    pub fn active_name(&self,identity:&str,policy:FreshnessPolicy)->R<String>{self.node.active_name(self.snapshot()?,identity,policy)?.ok_or("public name not registered".into())}
     pub fn resolve(&self,name:&str,policy:FreshnessPolicy)->R<String>{let r=self.node.resolve_name(self.snapshot()?,name,policy)?.ok_or("name unavailable")?;if !r.is_active(){return Err("name retired".into())}Ok(r.identity_id)}
     pub fn install_local(&mut self,signed:&SignedBinding,expected:&str,role:DeviceRole,policy:FreshnessPolicy)->R<()> {
         let v=binding::verify(&self.node,self.snapshot()?,signed,expected,role,policy)?;

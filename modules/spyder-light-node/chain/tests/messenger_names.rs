@@ -76,3 +76,14 @@ fn claim(reg:&IdentityRegistry,a:u8,b:u8,name:&str)->SignedOperation {signed(reg
     assert_eq!(r.state_root(),f["state_root"].as_str().unwrap());
     assert_eq!(r.snapshot_bytes().unwrap(),f["snapshot"].as_str().unwrap().as_bytes());
 }
+
+#[test] fn reverse_lookup_tracks_active_name() {
+    let mut r=setup(); let id=public_key(&sk(1));
+    assert_eq!(r.active_name(&id).unwrap(),None);
+    assert_eq!(r.active_name(&"00".repeat(32)).unwrap(),None);
+    let op=claim(&r,1,2,"asis");apply(&mut r,op).unwrap();
+    assert_eq!(r.active_name(&id).unwrap().as_deref(),Some("asis.spyder"));
+    for _ in 0..RENAME_INTERVAL {r.apply_height(r.height()+1,&[]).unwrap();}
+    let op=claim(&r,1,2,"new-name");apply(&mut r,op).unwrap();
+    assert_eq!(r.active_name(&id).unwrap().as_deref(),Some("new-name.spyder"));
+}

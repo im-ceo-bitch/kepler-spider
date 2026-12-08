@@ -10,7 +10,7 @@ import SpyderCore
     /// trust anchor discovery or legacy fallback. The caller supplies the current
     /// Wallet epoch and independently pinned config; no config is bundled here.
     static func startAndRegister(config: Data, chain: String, genesis: String, identity: String, device: String,
-                                 name: String, databaseExists: Bool, allowCreate: Bool,
+                                 name: String?, databaseExists: Bool, allowCreate: Bool,
                                  sources: [SpyderIdentityProofSource],
                                  persistCheckpoint: @escaping @Sendable (Data) throws -> Void,
                                  stillUnlocked: @escaping @MainActor () -> Bool,
@@ -23,7 +23,7 @@ import SpyderCore
         }
     }
     static func start(config: Data, chain: String, genesis: String, identity: String, device: String,
-                      name: String, databaseExists: Bool, allowCreate: Bool,
+                      name: String?, databaseExists: Bool, allowCreate: Bool,
                       sources: [SpyderIdentityProofSource],
                       persistCheckpoint: @escaping @Sendable (Data) throws -> Void,
                       stillUnlocked: @escaping @MainActor () -> Bool,

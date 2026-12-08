@@ -88,15 +88,22 @@ struct SpyderNativePeerPlan: Sendable {
     /// Bootstrap using real read-only proof sources. The signature is created
     /// by the authenticated local device, and Rust verifies consensus enrollment.
     /// No prekey is allocated or published just because the app was opened.
-    static func openSynchronized(channel: SpyderNativeCommandChannel, name: String, identity: String,
+    static func openSynchronized(channel: SpyderNativeCommandChannel, name: String?, identity: String,
                                  sources: [SpyderIdentityProofSource], signedLocal: Data,
                                  signalKey: String, directory: @escaping PeerDirectory) async throws -> SpyderNativeWalletBackend {
         do {
-            let name = try SpyderMessengerCutoverPolicy.name(name, prefix: false)
             guard hexID(identity), !signalKey.isEmpty, signalKey.utf8.count <= 1024,
                   signalKey.utf8.count.isMultiple(of: 2), signalKey.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { throw SpyderMessengerCutoverPolicy.Failure.contextChanged }
             let sync = try SpyderIdentityProofSync(sources: sources, command: channel.command)
             _ = try await sync.synchronize()
+            let resolved: String
+            if let name { resolved = name } else {
+                let payload = try JSONSerialization.data(withJSONObject: ["op":"own_name", "identity":identity])
+                let reply = try JSONDecoder().decode(Result<String>.self, from: await channel.command(payload))
+                guard reply.ok else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+                resolved = reply.value
+            }
+            let name = try SpyderMessengerCutoverPolicy.name(resolved, prefix: false)
             let backend = SpyderNativeWalletBackend(channel: channel, own: person(identity, name), directory: directory)
             let actual: String = try await backend.call(["op":"resolve", "name":name])
             guard actual == identity else { throw SpyderMessengerCutoverPolicy.Failure.contextChanged }

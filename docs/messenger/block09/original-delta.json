@@ -5,7 +5,7 @@
   },
   "Console/ConsoleApp.swift": {
     "before": "4afc04e7e332ca1aeba0491bf36d80710b8041cd27d268d9981a76a5b4edb8fd",
-    "after": "f94c3a4c9c41670b935fe0160dbb36e32cdcd8901588c63434a67500daaa606b"
+    "after": "fae41e5f9b9daaa8508de0975c6dd4a48b4e39b515b58109aa9948a7a8f6b3aa"
   },
   "Console/Features/Chats/ChatDetailView.swift": {
     "before": "c4a9c92ef64d992992278429ad9b8eb661aed7ef19b318e661d945eb95376ca9",

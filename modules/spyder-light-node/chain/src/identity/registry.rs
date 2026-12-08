@@ -157,6 +157,15 @@ impl IdentityRegistry {
         let name = names::normalize(query)?;
         Ok(self.state.names.get(&name).filter(|r| r.is_active()).cloned())
     }
+    /// Reverse resolution of the one active public name, from authenticated state.
+    pub fn active_name(&self, identity_id: &str) -> Result<Option<String>, RegistryError> {
+        if self.chain_id() != NAME_CHAIN_ID { return Err(ProtocolError::NamesInactive.into()); }
+        if self.identity(identity_id).is_none() { return Ok(None); }
+        let mut active = self.state.names.iter().filter(|(_, record)| record.identity_id == identity_id && record.is_active());
+        let name = active.next().map(|(name, _)| format!("{name}.spyder"));
+        if active.next().is_some() { return Err(RegistryError::InvalidSnapshot); }
+        Ok(name)
+    }
     /// Local preflight at the next height, not a reservation or guarantee of inclusion.
     pub fn check_name_claim(&self, identity_id: &str, name: &str, height: u64) -> Result<(), RegistryError> {
         if self.chain_id() != NAME_CHAIN_ID { return Err(ProtocolError::NamesInactive.into()); }

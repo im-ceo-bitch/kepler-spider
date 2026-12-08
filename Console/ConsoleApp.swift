@@ -157,6 +157,22 @@ struct ConsoleApp: App {
                     UIApplication.shared.registerForRemoteNotifications()
                 }
             }
+#if SPYDER_MESSENGER_V2
+            .task(id: "messenger-\(scenePhase == .active)-\(walletAccess.sessionReady)-\(walletAccess.unlocked)-\(walletAccess.activeWalletID)") {
+                guard scenePhase == .active, walletAccess.sessionReady, walletAccess.unlocked,
+                      SpyderMessengerCandidateRegistry.provider == nil else { return }
+                let account = walletAccess.activeWalletID
+                do {
+                    try await SpyderMessengerStartup.activate(wallet: walletAccess, account: account, active: { scenePhase == .active })
+                    guard !Task.isCancelled, scenePhase == .active, walletAccess.unlocked, walletAccess.activeWalletID == account else { return }
+                    await spyderChat.refresh()
+                } catch is CancellationError { return }
+                catch {
+                    guard !Task.isCancelled, scenePhase == .active, walletAccess.unlocked, walletAccess.activeWalletID == account else { return }
+                    spyderChat.errorMessage = "Не удалось запустить новый движок сообщений. Проверь подключение и регистрацию Spyder ID."
+                }
+            }
+#endif
             .onReceive(NotificationCenter.default.publisher(for: .spyderChatDeviceToken)) { notification in
                 guard walletAccess.sessionReady, walletAccess.unlocked else { return }
                 if let token = notification.userInfo?["token"] as? Data {

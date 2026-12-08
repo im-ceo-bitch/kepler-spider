@@ -45,9 +45,13 @@ class CandidateTests(unittest.TestCase):
 a=YAML.safe_load(File.read(ARGV[0])); b=YAML.safe_load(File.read(ARGV[1])); x=a['targets']['Console']; y=b['targets']['Console'];
 abort unless b['name']=='ConsoleMessengerCandidate' && a['packages']==b['packages'] && x['settings']['base']['PRODUCT_BUNDLE_IDENTIFIER']==y['settings']['base']['PRODUCT_BUNDLE_IDENTIFIER'];
 abort unless y['settings']['base']['CODE_SIGNING_ALLOWED']=='NO' && y['settings']['base']['SKIP_INSTALL']=='YES' && y['settings']['base']['SWIFT_ACTIVE_COMPILATION_CONDITIONS'].include?('SPYDER_MESSENGER_V2');
-abort unless y['sources'].length==x['sources'].length+12 && y['sources'].none?{|s| s['path'].include?('Stub') || s['path'].include?('/tests/')};
+abort unless y['sources'].length==x['sources'].length+14 && y['sources'].none?{|s| s['path'].include?('Stub') || s['path'].include?('/tests/')};
 abort unless y['dependencies'].last['embed']==false && y['dependencies'].last['framework'].end_with?('Fake.xcframework');
 ''',str(base),output.name],check=True)
+            config=Path(tmp)/'SpyderMessengerNetwork.json'; config.write_text('{}')
+            with tempfile.NamedTemporaryFile(suffix='.yml',dir=root) as output:
+                subprocess.run(['ruby',str(build.MODULE/'tools/apple_candidate_spec.rb'),str(root),str(framework),output.name,str(config)],check=True)
+                subprocess.run(['ruby','-ryaml','-e', "s=YAML.safe_load(File.read(ARGV[0]))['targets']['Console']['sources'].last; abort unless s['buildPhase']=='resources' && s['path'].end_with?('/SpyderMessengerNetwork.json')",output.name],check=True)
         self.assertEqual(before,hashlib.sha256(base.read_bytes()).digest())
 
 if __name__=='__main__': unittest.main(verbosity=2)
