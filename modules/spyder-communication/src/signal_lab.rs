@@ -20,7 +20,9 @@ fn remote(binding:&VerifiedBinding)->Result<(signal::ProtocolAddress,signal::Ide
     let id=signal::IdentityKey::decode(&raw).map_err(|_| "bad Signal identity")?;
     Ok((addr,id))
 }
-fn crypto_err(_:signal::SignalProtocolError)->String {"Signal operation rejected".into()}
+// Upstream returns CurveError for signatures and SignalProtocolError for protocol operations.
+// Keep the diagnostic independent of the upstream error type and never expose key material.
+fn crypto_err<E>(_:E)->String {"Signal operation rejected".into()}
 async fn pin(store:&mut signal::InMemSignalProtocolStore,addr:&signal::ProtocolAddress,id:&signal::IdentityKey)->Result<(),String>{
     if let Some(old)=store.identity_store.get_identity(addr).await.map_err(crypto_err)? {
         if old!=*id {return Err("identity changed; explicit trust reset required".into());}

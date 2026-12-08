@@ -2,5 +2,6 @@
   "modules/spyder-communication/Cargo.toml": "5a3b85b368321700ed8503048b8d6fdd878a5c9f3e7baa3e5b909731e12b10bc",
   "modules/spyder-communication/src/mailbox.rs": "ab75cf37b49d0be0c506fe094a14cc0e40c174755b57632a7df024b08cfa64b3",
   "modules/spyder-communication/src/media_transport.rs": "18aa557ce51a3676656c9ba68907e412526a28a4d19c785b138de73ebcaaf60a",
+  "modules/spyder-communication/src/signal_lab.rs": "5a7da930ee2f3698a35b91569cf23c2ae5adf42948d495c785055b2feb2e368e",
   "modules/spyder-communication/tools/verify_block10.sh": "9aca1c95bb99d3ab76dbb7abd55166fb4ec9fd16f1f1d98c5bb42716b6e4dc7c"
 }
