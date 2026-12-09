@@ -70,7 +70,10 @@ swiftc -warnings-as-errors -swift-version 6 "${call_sources[@]}" modules/spyder-
 # Test proof synchronization and cross-language canonical binding with actual production code.
 swiftc -warnings-as-errors -swift-version 6 Console/ChatLive/SpyderIdentityProofSync.swift Packages/SpyderCore/Sources/SpyderCore/CommunicationDeviceBinding.swift modules/spyder-communication/tests/apple/IdentityProvisioningTests.swift -o "$tmp/identity-provisioning"
 "$tmp/identity-provisioning" modules/spyder-communication/test-vectors/binding-v1.json
-swiftc -warnings-as-errors -swift-version 6 -I modules/spyder-communication/include -typecheck modules/spyder-communication/apple/SpyderMessengerKeyMaterial.swift modules/spyder-communication/apple/SpyderMessengerKeychain.swift
+# Security is available on Apple runners only. Include the actual production
+# provider declarations here so the contact-hint Keychain adapter can resolve
+# SpyderKnownPeerStore; a Linux-only check otherwise hides this dependency.
+swiftc -warnings-as-errors -swift-version 6 -I modules/spyder-communication/include -typecheck "${provider_sources[@]}" modules/spyder-communication/apple/SpyderMessengerKeyMaterial.swift modules/spyder-communication/apple/SpyderMessengerKeychain.swift
 swiftc -parse Packages/SpyderCore/Sources/SpyderCore/LocalIdentityStore.swift
 # Verify the pinned configuration and checkpoint restore contract on every run.
 swiftc -warnings-as-errors -swift-version 6 modules/spyder-light-node/apple/SpyderCheckpointPolicy.swift modules/spyder-communication/apple/SpyderMessengerNetworkConfig.swift modules/spyder-communication/tests/apple/NetworkConfigTests.swift -o "$tmp/network-config"

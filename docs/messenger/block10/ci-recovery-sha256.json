@@ -93,7 +93,7 @@
   "modules/spyder-communication/tools/apple_candidate_spec.rb": "c14203d0d872800bcb7585826fa25d4c213896bde2ff8f7fbe893b7725df5647",
   "modules/spyder-communication/tools/build_apple_candidate.py": "87f722d860239a35d44b9ecd862b470f20da1d45e100c9cde7fbf238e81850b2",
   "modules/spyder-communication/tools/test_apple_candidate.py": "2a4cecb0f87fc89c35cc0a86dab19580018790e375cab8cc3d5d2863f467f16d",
-  "modules/spyder-communication/tools/verify_block10.sh": "32d3adbd3b5d84af7ba466a256b90f31a51a7512e64051851ee8704f60533718",
+  "modules/spyder-communication/tools/verify_block10.sh": "cdba26df7fef439fbff3e4a2f6b43208ebf6ab8c17388b8a9b69943edc398bed",
   "modules/spyder-communication/tools/verify_wallet_provider.py": "2cff46a2a7671c0ca9e51097aba1a60821082d53b8be5a068776c989d1c19a27",
   "modules/spyder-light-node/apple/SpyderCheckpointKeychain.swift": "9698d043d57114d459af005a701a036743ee747990c34c5318653ad35be27797",
   "modules/spyder-light-node/chain/src/identity/registry.rs": "956718cbd9e40c16a6dd93ba55931e0dc35c7f3ff38756857f4b6e82204bc2a3",
