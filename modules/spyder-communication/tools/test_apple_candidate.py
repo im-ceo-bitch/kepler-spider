@@ -5,6 +5,8 @@ import json
 import sys
 from pathlib import Path
 import plistlib
+import contextlib
+import io
 import subprocess
 import tempfile
 import unittest
@@ -19,6 +21,52 @@ class CandidateTests(unittest.TestCase):
     def test_matrix(self):
         self.assertEqual(len({t for p in build.MATRIX.values() for t in p[1]}), 5)
         self.assertEqual(build.MATRIX['catalyst'][5], 'maccatalyst')
+
+    def test_clang_targets(self):
+        self.assertEqual([build.apple_clang_target(t) for name in build.MATRIX
+                          for t in build.MATRIX[name][1]], [
+            'arm64-apple-ios17.0', 'arm64-apple-ios17.0-simulator',
+            'x86_64-apple-ios17.0-simulator', 'arm64-apple-ios17.0-macabi',
+            'x86_64-apple-ios17.0-macabi'])
+        with self.assertRaises(KeyError): build.apple_clang_target('unknown')
+
+    def test_capture_failure_prints_diagnostics(self):
+        output=io.StringIO()
+        with contextlib.redirect_stdout(output), self.assertRaises(subprocess.CalledProcessError):
+            build.run([sys.executable, '-c', 'import sys; print("diagnostic marker", file=sys.stderr); sys.exit(9)'], capture=True)
+        self.assertIn('diagnostic marker', output.getvalue().splitlines()[-1])
+
+    def test_abi_probe_requires_every_symbol(self):
+        # Host-only link test with synthetic implementations; no production
+        # archive or Apple SDK is claimed. Every omission must fail linkage.
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp); source=path/'probe.c'; source.write_text(build.link_probe_source())
+            include=build.MODULE/'include'
+            fixture=path/'fixture.c'
+            fixture.write_text('''#include "spyder_communication.h"
+ptrdiff_t spyder_light_verify_v1(const uint8_t *a,size_t b,const uint8_t *c,size_t d,uint8_t *e,size_t f){return 0;}
+ptrdiff_t spyder_comm_verify_peer_v1(const uint8_t *a,size_t b,const uint8_t *c,size_t d,uint8_t *e,size_t f){return 0;}
+ptrdiff_t spyder_comm_generate_keys_v1(uint8_t *a,size_t b){return 0;}
+SpyderNativeHost *spyder_comm_host_open_v1(const uint8_t *a,size_t b,const uint8_t *c,const uint8_t *d,size_t e,SpyderCheckpointPersist f,void *g){return 0;}
+ptrdiff_t spyder_comm_host_command_v1(SpyderNativeHost *a,const uint8_t *b,size_t c,uint8_t *d,size_t e){return 0;}
+void spyder_comm_host_close_v1(SpyderNativeHost *a){}
+''')
+            probe=path/'probe.o'; obj=path/'fixture.o'; exe=path/'linked'
+            subprocess.run(['clang','-std=c11','-O0','-Werror','-I',str(include),'-c',str(source),'-o',str(probe)],check=True)
+            for missing in (None,*build.SYMBOLS):
+                rename=[] if missing is None else ['-D'+missing+'=omitted_'+missing]
+                subprocess.run(['clang','-std=c11','-I',str(include),*rename,'-c',str(fixture),'-o',str(obj)],check=True)
+                archive=path/'fixture.a'; archive.unlink(missing_ok=True)
+                subprocess.run(['ar','rcs',str(archive),str(obj)],check=True)
+                exe.unlink(missing_ok=True)
+                result=subprocess.run(['clang',str(probe),str(archive),'-o',str(exe)],capture_output=True,text=True)
+                if missing is None:
+                    self.assertEqual(result.returncode,0,result.stderr)
+                    self.assertTrue(exe.is_file())
+                else:
+                    self.assertNotEqual(result.returncode,0,missing)
+                    self.assertIn(missing,result.stderr)
+                    self.assertFalse(exe.is_file())
 
     def test_slice_metadata(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -32,10 +32,51 @@ def sha(path):
 
 def run(args, *, cwd=ROOT, env=None, capture=False):
     print('+', shlex.join(map(str, args)), flush=True)
-    result = subprocess.run(list(map(str, args)), cwd=cwd, env=env, check=True,
+    result = subprocess.run(list(map(str, args)), cwd=cwd, env=env, check=False,
                             stdout=subprocess.PIPE if capture else None,
                             stderr=subprocess.STDOUT if capture else None, text=True)
+    if result.returncode:
+        if capture and result.stdout:
+            print(result.stdout, end='' if result.stdout.endswith('\n') else '\n', flush=True)
+        result.check_returncode()
     return result.stdout if capture else ''
+
+
+def apple_clang_target(rust_target):
+    targets = {
+        'aarch64-apple-ios': 'arm64-apple-ios17.0',
+        'aarch64-apple-ios-sim': 'arm64-apple-ios17.0-simulator',
+        'x86_64-apple-ios': 'x86_64-apple-ios17.0-simulator',
+        'aarch64-apple-ios-macabi': 'arm64-apple-ios17.0-macabi',
+        'x86_64-apple-ios-macabi': 'x86_64-apple-ios17.0-macabi',
+    }
+    return targets[rust_target]
+
+
+def link_probe_source():
+    # Volatile typed references force relocations for every required ABI entry.
+    # Never call the functions, use secrets, or run this test on a device.
+    declarations = [f'    __typeof__(&{symbol}) volatile p{i} = &{symbol};'
+                    for i, symbol in enumerate(SYMBOLS)]
+    checks = ' || '.join(f'p{i} == 0' for i in range(len(SYMBOLS)))
+    return '\n'.join(['#include "spyder_communication.h"', 'int main(void) {',
+                      *declarations, f'    return {checks};', '}', ''])
+
+
+def verify_native_abi(lib, target, sdk, env, flags, output):
+    # Apple nm can reject individual members of a Rust static archive. A real
+    # target linker is authoritative: it must resolve all ABI entries and
+    # their native dependencies, using the very same archive passed to Xcode.
+    source = output / (target + '-abi-probe.c')
+    executable = output / (target + '-abi-probe')
+    source.write_text(link_probe_source())
+    run(['xcrun', '--sdk', sdk, 'clang', '-target', apple_clang_target(target),
+         '-isysroot', env['SDKROOT'], '-std=c11', '-O0', '-Werror',
+         '-I', MODULE/'include', source, lib, *flags, '-Wl,-undefined,error',
+         '-o', executable], env=env)
+    if not executable.is_file():
+        raise RuntimeError('Missing linked ABI probe: ' + target)
+    print('PASS required native ABI symbols linked:', target, flush=True)
 
 
 def native_flags(log):
@@ -142,10 +183,7 @@ def main():
                 link_sets.append(native_flags(log_file.read_text()))
                 lib = output / 'cargo' / target / 'release' / 'libspyder_communication.a'
                 if not lib.is_file(): raise RuntimeError('Missing Rust archive: ' + target)
-                exported = run(['xcrun','nm','-gU',str(lib)],capture=True)
-                for symbol in SYMBOLS:
-                    if not re.search(r'\b_'+re.escape(symbol)+r'$', exported, re.M):
-                        raise RuntimeError('Missing exported symbol: '+symbol+' in '+target)
+                verify_native_abi(lib, target, sdk, target_env, link_sets[-1], output)
                 libs.append(lib)
             if any(f != link_sets[0] for f in link_sets):
                 raise RuntimeError('Native link flags differ between architectures: '+name)
