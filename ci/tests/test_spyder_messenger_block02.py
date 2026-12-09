@@ -42,7 +42,8 @@ class MessengerBlock02(unittest.TestCase):
         self.assertIn('atBottom || sending', detail)
         self.assertIn('SpyderMessengerTimeline.day', detail)
         self.assertIn('owner == chat.activePersonaID && server == chat.serverAddress', history)
-        self.assertIn('filter { $0.verified && !$0.text.hasPrefix(SpyderChatReaction.prefix) }', history)
+        self.assertIn('filter { $0.verified && (chat.usesCandidateEvents || !$0.text.hasPrefix(SpyderChatReaction.prefix)) }', history)
+        self.assertIn('guard currentScope else { return [] }', history)
         self.assertIn('guard !message.text.hasPrefix("spyder:")', history)
         self.assertIn('Открыть внешний сайт?', history)
         self.assertIn('if currentScope && SpyderMessengerTimeline.isWebLink(url) { openURL(url) }', history)
@@ -54,7 +55,7 @@ class MessengerBlock02(unittest.TestCase):
         session = read('Console/Features/Chats/SpyderConversationSession.swift')
         profile = read('Console/Features/Chats/SpyderContactProfilePage.swift')
         for token in ('SpyderChatPaymentView(contact: contact', 'transfer.matches(messages: messages',
-                      'await chat.sendMessage(to: contact.id, text: text)', 'SpyderReadViewport.visibleIDs',
+                      'await chat.sendMessage(to: contact.id, text: text, clientID: id, requiredEpoch: epoch)', 'SpyderReadViewport.visibleIDs',
                       'chat.selectChatPersona(id, peer: contact)', 'SpyderNativeComposer'):
             self.assertIn(token, detail)
         self.assertIn('externalPaymentRequest: $paymentRequested', session)

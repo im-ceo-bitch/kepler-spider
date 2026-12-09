@@ -10,9 +10,11 @@ def read(relative):
 class SpyderChatExperienceTests(unittest.TestCase):
     def test_view_uses_live_encrypted_store(self):
         view = read('Console/Features/Chats/ChatDetailView.swift')
-        self.assertIn('chat.sendMessage(to: contact.id, text: text)', view)
+        self.assertIn('chat.sendMessage(to: contact.id, text: text, clientID: id, requiredEpoch: epoch)', view)
         self.assertIn('await chat.loadMessages(peer: contact.id)', view)
         self.assertIn('if await chat.sendMessage(', view)
+        self.assertIn('if chat.usesCandidateEvents && epoch == nil { sending = false; return }', view)
+        self.assertIn('candidateDraft.identifier(for: text)', view)
         self.assertNotIn('Text("✓✓")', view)
 
     def test_accessible_reduced_motion(self):

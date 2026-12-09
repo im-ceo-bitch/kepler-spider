@@ -40,7 +40,7 @@ impl Bundle {
 enum Command {
     UpdateChain { evidence:Vec<String>, snapshot:String },
     FollowChain { evidence:Vec<String> },
-    ChainHeight,
+    ChainHeight {},
     InstallLocal { signed:SignedBinding, identity:String },
     PrepareSignal { identity_key:String },
     EnsureSession { peer:String, local_name:String },
@@ -60,8 +60,8 @@ enum Command {
     Typing { peer:String, active:bool },
     Presence { peer:String, online:bool },
     CallControl { control:call_host::Command },
-    CallEvents,
-    Changes,
+    CallEvents {},
+    Changes {},
 }
 #[derive(Deserialize)] #[serde(deny_unknown_fields)]
 struct ReadMailbox { relay:String, read:String }
@@ -91,7 +91,7 @@ impl Host {
         let v=match c {
             Command::UpdateChain{evidence,snapshot}=>{self.engine.update_chain(&evidence.into_iter().map(String::into_bytes).collect::<Vec<_>>(),snapshot.into_bytes(),policy)?;json!(null)},
             Command::FollowChain{evidence}=>json!(self.engine.follow_chain(&evidence.into_iter().map(String::into_bytes).collect::<Vec<_>>(),policy)?),
-            Command::ChainHeight=>json!(self.engine.chain_height()),
+            Command::ChainHeight {}=>json!(self.engine.chain_height()),
             Command::InstallLocal{signed,identity}=>{self.engine.install_local(&signed,&identity,DeviceRole::Wallet,policy)?;self.local_signed=Some(signed);json!(null)},
             Command::PrepareSignal{identity_key}=>{let secret=Zeroizing::new(identity_key);let raw=Zeroizing::new(unhex(&secret,512)?);let key=sig::IdentityKeyPair::try_from(raw.as_slice()).map_err(signal_err)?;self.engine.prepare_signal(t,&key)?;json!(null)},
             Command::EnsureSession{peer:p,local_name}=>{
@@ -129,8 +129,8 @@ impl Host {
                 if let Some(signal)=signal{if let Err(e)=self.engine.live_signal(p,signal,now()).await{self.calls.invalidate(EndReason::Failed);return Err(e)}}
                 self.changed();value
             },
-            Command::CallEvents=>json!(self.calls.take_events()),
-            Command::Changes=>json!(self.revision),
+            Command::CallEvents {}=>json!(self.calls.take_events()),
+            Command::Changes {}=>json!(self.revision),
         };self.check_calls(now());Ok(v)
     }
     async fn network(&mut self,event:SwarmEvent<BehaviourEvent>){
@@ -244,7 +244,7 @@ pub unsafe extern "C" fn spyder_comm_host_close_v1(h:*mut NativeHost){if !h.is_n
 
 #[cfg(test)] mod tests {
     use super::*;
-    #[test] fn command_schema_rejects_unknown_and_missing_fields(){assert!(serde_json::from_str::<Command>(r#"{"op":"send","peer":"x","text":"hello"}"#).is_err());assert!(serde_json::from_str::<Command>(r#"{"op":"changes","secret":"x"}"#).is_err());assert!(serde_json::from_str::<Command>(r#"{"op":"changes"}"#).is_ok());}
+    #[test] fn command_schema_rejects_unknown_and_missing_fields(){assert!(serde_json::from_str::<Command>(r#"{"op":"send","peer":"x","text":"hello"}"#).is_err());for op in ["changes", "chain_height", "call_events"] { assert!(serde_json::from_str::<Command>(&format!(r#"{{"op":"{op}","secret":"x"}}"#)).is_err()); assert!(serde_json::from_str::<Command>(&format!(r#"{{"op":"{op}"}}"#)).is_ok()); assert!(serde_json::from_str::<Command>(&format!(r#"{{"op":"{op}","op":"{op}"}}"#)).is_err()); }}
     #[test] fn invalid_ffi_does_not_dereference(){unsafe{assert_eq!(spyder_comm_host_command_v1(std::ptr::null_mut(),std::ptr::null(),0,std::ptr::null_mut(),0),-1);spyder_comm_host_close_v1(std::ptr::null_mut());}}
     #[test] fn lease_prevents_second_writer(){let p=std::env::temp_dir().join(format!("spyder-native-lease-{}",std::process::id()));let first=Lease::take(&p).unwrap();assert!(Lease::take(&p).is_err());drop(first);assert!(Lease::take(&p).is_ok());}
 }

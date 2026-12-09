@@ -55,7 +55,7 @@ class NativeExperienceBlock01(unittest.TestCase):
         self.assertIn("NativeComposerHost(focused: focused)", vault)
         self.assertIn("NativeComposer(text: $draft", vault)
         self.assertIn("c.privateInput = true", vault)
-        self.assertIn("await chat.sendMessage(to: contact.id, text: text)", chat)
+        self.assertIn("await chat.sendMessage(to: contact.id, text: text, clientID: id, requiredEpoch: epoch)", chat)
         self.assertIn(".disabled(!canSend)", chat)
         self.assertIn(".privacySensitive().modifier(SIDPrivacyShield())", vault)
         self.assertIn("if !open { clear() }", vault)

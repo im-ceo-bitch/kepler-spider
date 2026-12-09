@@ -17,7 +17,7 @@ class ChatAutoconnectTests(unittest.TestCase):
         self.assertIn('SpyderChatEndpoint.resolve(identity: identity?.server', src)
         self.assertIn('lastPushToken', src)
         self.assertIn('lastRegisteredPushToken != token', src)
-        self.assertIn('guard pushEnabled, hasIdentity, hasConfiguredServer', src)
+        self.assertIn('guard !usesCandidateEvents, pushEnabled, hasIdentity, hasConfiguredServer, personaKind != "private"', src)
         self.assertIn('private static let serverKey', src)
 
     def test_pull_refresh_and_foreground_poll(self):

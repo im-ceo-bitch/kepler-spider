@@ -21,12 +21,14 @@ class VaultTouchHotfix(unittest.TestCase):
         self.assertLess(reset.index('unlockJob?.cancel()'), reset.index('store.lock()'))
         self.assertIn('.onChange(of: wallet.unlocked) { _, open in if !open { reset() } }', view)
         store = src('Console/Features/SpyderID/SpyderIDStore.swift')
-        unlock = store.split('func unlock(accounts: [String]) async {', 1)[1].split('func lock()', 1)[0]
+        unlock = store.split('func unlock(accounts: [String], accept: @MainActor (SpyderPersonalBinding?) -> Bool) async {', 1)[1].split('func lock()', 1)[0]
         setup = src('Console/Features/SpyderID/SpyderPersonalSetup.swift')
         self.assertIn('actor SpyderPersonalSetup', setup)
         self.assertLess(unlock.index('context = auth'), unlock.index('SpyderPersonalSetup.shared.openForPass'))
         self.assertLess(setup.index('authenticate(context: context)'), setup.index('SpyderIDRepository.key(context: context'))
         self.assertIn('guard token == generation, !Task.isCancelled', unlock)
+        self.assertLess(unlock.index('guard accept(result.1) else'), unlock.index('unlocked = true'))
+        self.assertIn('wallet.canPublishPass(ticket, binding: binding, foreground: scenePhase != .background)', view)
         self.assertIn('onCancel: { auth.invalidate() }', unlock)
         self.assertNotIn('try?', unlock)
         repo = src('Shared/SpyderID/SpyderIDRepository.swift')

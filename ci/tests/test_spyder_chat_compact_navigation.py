@@ -32,7 +32,7 @@ class CompactChatNavigationTests(unittest.TestCase):
         self.assertNotIn('SpyderChatTerminalView(', chat)
         self.assertIn('SpyderChatPaymentView(', chat)
         self.assertIn('Button(action: onReturnToChat)', terminal)
-        self.assertIn('await chat.sendMessage(to: contact.id, text: text)', chat)
+        self.assertIn('await chat.sendMessage(to: contact.id, text: text, clientID: id, requiredEpoch: epoch)', chat)
         self.assertIn('await chat.loadMessages(peer: contact.id)', chat)
         self.assertNotIn('SpyderLayeredChatBackdrop(', chat)
 

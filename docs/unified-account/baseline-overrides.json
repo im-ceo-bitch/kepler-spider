@@ -167,17 +167,59 @@
     "reason": "Block 02: restricted root-authorized account registration signatures",
     "uploaded_snapshot": "0756dee8c64f95a2604f9863f62e7dea6fb79c8878d0b3496fa2769f9859010e"
   },
+  "ci/tests/test_spyder_chat_autoconnect.py": {
+    "expected": "8fab9420194c0a41a7876bfb6f36d95806eea85d8aaf2e2622e1ab5f880dd583",
+    "previous_expected": "263b6dd665d10a038c0407c52983f772224cbd7acd02a31375a7e7e1a9790a99",
+    "reason": "CI regression contract updated to current session and message protections; 2026-12-09",
+    "uploaded_snapshot": "263b6dd665d10a038c0407c52983f772224cbd7acd02a31375a7e7e1a9790a99"
+  },
+  "ci/tests/test_spyder_chat_compact_navigation.py": {
+    "expected": "e3081f4298bc6ce30b0692a0875746d519b1622f60d222771b30f040a8205a2d",
+    "previous_expected": "0a83176bc4708c374b0fcdfbb0e3d91d23f71e6c1796fefeacafd151dc9991a8",
+    "reason": "CI regression contract updated to current session and message protections; 2026-12-09",
+    "uploaded_snapshot": "0a83176bc4708c374b0fcdfbb0e3d91d23f71e6c1796fefeacafd151dc9991a8"
+  },
+  "ci/tests/test_spyder_chat_experience.py": {
+    "expected": "2897a557d5d5d53997a591931f6ecc1ec8debbda6b0bcdde0d97edff690a9c34",
+    "previous_expected": "f0586708985c8cb2e82f92c1584ab3ff73fcf6028455e1ddb43b9bc267ea6408",
+    "reason": "CI regression contract updated to current session and message protections; 2026-12-09",
+    "uploaded_snapshot": "f0586708985c8cb2e82f92c1584ab3ff73fcf6028455e1ddb43b9bc267ea6408"
+  },
+  "ci/tests/test_spyder_messenger_block02.py": {
+    "expected": "50a2f1344a55071f6e150cb2045bff52fd8f178ced2890cd9623fb65e005e601",
+    "previous_expected": "c532eefcec1566b86377d902396c0f7bfc9761f49de64046a7e7c5588f802584",
+    "reason": "CI regression contract updated to current session and message protections; 2026-12-09",
+    "uploaded_snapshot": "c532eefcec1566b86377d902396c0f7bfc9761f49de64046a7e7c5588f802584"
+  },
   "ci/tests/test_spyder_native_components_integration.py": {
-    "expected": "5195c7036298211d6defcf654305e35210406f701283121958ff5edfddccdc53",
+    "expected": "7de809912d36da32b8cc6ac30cdcd70b40a5fcbdc534b43b66e5c11b5a56d9e9",
     "previous_expected": "4c5c67428f5b57fb8bbbc48ac4e5298ee1a9b5f3c361c84c83a04951e3089411",
-    "reason": "existing file in user-provided snapshot; retained byte-for-byte",
+    "reason": "CI regression contract updated to current session and message protections; 2026-12-09",
     "uploaded_snapshot": "5195c7036298211d6defcf654305e35210406f701283121958ff5edfddccdc53"
+  },
+  "ci/tests/test_spyder_native_experience_block01.py": {
+    "expected": "77e03df002a45b94735da6c5aa0ebca3d91573d379092096b41c6daa120b352f",
+    "previous_expected": "2f7fbde95c6263f21ac5616ba932ddc9a8a1b5854efa14841b59c41908de09ad",
+    "reason": "CI regression contract updated to current session and message protections; 2026-12-09",
+    "uploaded_snapshot": "2f7fbde95c6263f21ac5616ba932ddc9a8a1b5854efa14841b59c41908de09ad"
   },
   "ci/tests/test_spyder_pass_block01.py": {
     "expected": "8fec7bcbe88d230f89ef1efbda3d3625526013c212b7a1071a58e548d4346270",
     "previous_expected": "10bfc78ba5f2148293b9b0db0d1b0f2256e77e81201fe215236d54317c9036bf",
     "reason": "existing file in user-provided snapshot; retained byte-for-byte",
     "uploaded_snapshot": "8fec7bcbe88d230f89ef1efbda3d3625526013c212b7a1071a58e548d4346270"
+  },
+  "ci/tests/test_spyder_uiux301.py": {
+    "expected": "1f8303fe00fb9aa5fa5746e249df644b5cf3b56bf6f54262e0f1e561999b3345",
+    "previous_expected": "59351b912121c5fcdcf853c16cb389d1b4f039ee73eae88870f7b4d8ea23a906",
+    "reason": "CI regression contract updated to current session and message protections; 2026-12-09",
+    "uploaded_snapshot": "59351b912121c5fcdcf853c16cb389d1b4f039ee73eae88870f7b4d8ea23a906"
+  },
+  "ci/tests/test_spyder_vault_touch_hotfix.py": {
+    "expected": "2f2c1e08fd079a631fad3a3a85e94bac0741526f0e9ed768d64e90936205b687",
+    "previous_expected": "1c70b93329fa50530660168c8680a55b4142244bd5b4aa7720d9504c55064325",
+    "reason": "CI regression contract updated to current session and message protections; 2026-12-09",
+    "uploaded_snapshot": "1c70b93329fa50530660168c8680a55b4142244bd5b4aa7720d9504c55064325"
   },
   "ci/tests/test_spyder_vault_v2.py": {
     "expected": "b68599dac8fed7f63150974f5b43e9f002dcb550e5e87800659c8163e1569734",
