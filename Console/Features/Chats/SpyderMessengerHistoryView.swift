@@ -27,10 +27,10 @@ struct SpyderMessengerHistoryView: View {
     }
     private var history: [SpyderServerMessage] {
         guard currentScope else { return [] }
-        return (chat.messageByPeer[peerID] ?? []).reversed().filter { $0.verified && !$0.text.hasPrefix(SpyderChatReaction.prefix) }
+        return (chat.messageByPeer[peerID] ?? []).reversed().filter { $0.verified && (chat.usesCandidateEvents || !$0.text.hasPrefix(SpyderChatReaction.prefix)) }
     }
     private var results: [SpyderServerMessage] {
-        history.filter { SpyderMessengerTimeline.matches(Self.safePreview($0), query: query, verified: $0.verified) }
+        history.filter { SpyderMessengerTimeline.matches(chat.usesCandidateEvents ? $0.text : Self.safePreview($0), query: query, verified: $0.verified) }
     }
     private var links: [SharedLink] {
         guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return [] }
@@ -96,7 +96,7 @@ struct SpyderMessengerHistoryView: View {
                                         Text(date.formatted(date: .abbreviated, time: .shortened)).font(.caption)
                                     }
                                 }.foregroundStyle(WalletTheme.secondary)
-                                Text(Self.safePreview(message)).font(.body).lineLimit(3)
+                                Text(chat.usesCandidateEvents ? message.text : Self.safePreview(message)).font(.body).lineLimit(3)
                                     .foregroundStyle(WalletTheme.ink)
                             }.frame(minHeight: 44).contentShape(Rectangle())
                         }.buttonStyle(.plain)

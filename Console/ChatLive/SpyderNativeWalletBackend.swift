@@ -14,6 +14,29 @@ struct SpyderNativePeerPlan: Sendable {
     let addresses: [String]
 }
 
+/// Local hints only: names and identity IDs are never treated as proof of ownership.
+/// Storage is scoped to chain, genesis, owner and device by the Apple adapter.
+struct SpyderKnownPeer: Codable, Equatable, Sendable {
+    let identity: String
+    let name: String
+    static let limit = 64
+    static func decode(_ data: Data, owner: String) throws -> [Self] {
+        guard data.count <= 16_384 else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+        let items = try JSONDecoder().decode([Self].self, from: data)
+        guard items.count <= limit, Set(items.map(\.identity)).count == items.count,
+              items.allSatisfy({ item in
+                  item.identity != owner && item.identity.utf8.count == 64 &&
+                  item.identity.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) } &&
+                  (try? SpyderMessengerCutoverPolicy.name(item.name, prefix: false)) == item.name
+              }) else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+        return items
+    }
+}
+@MainActor struct SpyderKnownPeerStore {
+    let load: () throws -> Data?
+    let save: (Data) throws -> Void
+}
+
 @MainActor final class SpyderNativeWalletBackend: SpyderMessengerCandidateBackend {
     typealias PeerDirectory = @MainActor (String, String) async throws -> SpyderNativePeerPlan
     private struct Result<T: Decodable>: Decodable { let ok: Bool; let value: T }
@@ -37,6 +60,10 @@ struct SpyderNativePeerPlan: Sendable {
     private let directory: PeerDirectory
     private var peers: [String: Contact] = [:]
     private var connecting: Set<String> = []
+    private let peerStore: SpyderKnownPeerStore?
+    private var known: [SpyderKnownPeer] = []
+    private var restorationStarted = false
+    private var restoration: Task<Void, Never>?
     private var closed = false
     private var watchers: [UUID: AsyncStream<Void>.Continuation] = [:]
     private var watcherTask: Task<Void, Never>?
@@ -57,8 +84,9 @@ struct SpyderNativePeerPlan: Sendable {
         try await foregroundCalls.start(peer: c.transport, kind: kind)
     }
     #endif
-    private init(channel: SpyderNativeCommandChannel, own: SpyderChatPerson, directory: @escaping PeerDirectory) {
-        self.channel = channel; self.own = own; self.directory = directory
+    private init(channel: SpyderNativeCommandChannel, own: SpyderChatPerson, peerStore: SpyderKnownPeerStore?, directory: @escaping PeerDirectory) throws {
+        self.channel = channel; self.own = own; self.directory = directory; self.peerStore = peerStore
+        if let data = try peerStore?.load() { known = try SpyderKnownPeer.decode(data, owner: own.id) }
     }
     private static func hexID(_ value: String) -> Bool {
         value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
@@ -73,11 +101,11 @@ struct SpyderNativePeerPlan: Sendable {
     /// On any failure ownership of the channel is relinquished and it is closed.
     static func open(channel: SpyderNativeCommandChannel, name: String, identity: String,
                      evidence: [String], snapshot: String, signedLocal: Data,
-                     directory: @escaping PeerDirectory) async throws -> SpyderNativeWalletBackend {
+                     peerStore: SpyderKnownPeerStore? = nil, directory: @escaping PeerDirectory) async throws -> SpyderNativeWalletBackend {
         do {
             let name = try SpyderMessengerCutoverPolicy.name(name, prefix: false)
             guard hexID(identity) else { throw SpyderMessengerCutoverPolicy.Failure.invalidName }
-            let backend = SpyderNativeWalletBackend(channel: channel, own: person(identity, name), directory: directory)
+            let backend = try SpyderNativeWalletBackend(channel: channel, own: person(identity, name), peerStore: peerStore, directory: directory)
             try await backend.ack(["op":"update_chain", "evidence":evidence, "snapshot":snapshot])
             let actual: String = try await backend.call(["op":"resolve", "name":name])
             guard actual == identity else { throw SpyderMessengerCutoverPolicy.Failure.contextChanged }
@@ -90,7 +118,7 @@ struct SpyderNativePeerPlan: Sendable {
     /// No prekey is allocated or published just because the app was opened.
     static func openSynchronized(channel: SpyderNativeCommandChannel, name: String?, identity: String,
                                  sources: [SpyderIdentityProofSource], signedLocal: Data,
-                                 signalKey: String, directory: @escaping PeerDirectory) async throws -> SpyderNativeWalletBackend {
+                                 signalKey: String, peerStore: SpyderKnownPeerStore? = nil, directory: @escaping PeerDirectory) async throws -> SpyderNativeWalletBackend {
         do {
             guard hexID(identity), !signalKey.isEmpty, signalKey.utf8.count <= 1024,
                   signalKey.utf8.count.isMultiple(of: 2), signalKey.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { throw SpyderMessengerCutoverPolicy.Failure.contextChanged }
@@ -104,7 +132,7 @@ struct SpyderNativePeerPlan: Sendable {
                 resolved = reply.value
             }
             let name = try SpyderMessengerCutoverPolicy.name(resolved, prefix: false)
-            let backend = SpyderNativeWalletBackend(channel: channel, own: person(identity, name), directory: directory)
+            let backend = try SpyderNativeWalletBackend(channel: channel, own: person(identity, name), peerStore: peerStore, directory: directory)
             let actual: String = try await backend.call(["op":"resolve", "name":name])
             guard actual == identity else { throw SpyderMessengerCutoverPolicy.Failure.contextChanged }
             try await backend.ack(["op":"install_local", "identity":identity, "signed":try object(signedLocal)])
@@ -141,7 +169,35 @@ struct SpyderNativePeerPlan: Sendable {
               obj["value"] is NSNull else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
     }
     func profile() async throws -> SpyderChatPerson { try check(); return own }
-    func contacts() async throws -> [SpyderChatPerson] { try check(); return peers.values.map(\.person).sorted { $0.id < $1.id } }
+    func contacts() async throws -> [SpyderChatPerson] {
+        try check(); startRestoringContacts(); return peers.values.map(\.person).sorted { $0.id < $1.id }
+    }
+    /// Retry only known names, using the same verified resolve/binding path as an
+    /// explicit connect. A retired/reassigned name is never silently redirected.
+    /// Failures preserve hints for a later unlock or manual search.
+    private func startRestoringContacts() {
+        guard !restorationStarted, !closed else { return }
+        restorationStarted = true
+        let hints = known
+        guard !hints.isEmpty else { return }
+        restoration = Task { [weak self] in
+            for hint in hints {
+                guard let self, !self.closed, !Task.isCancelled else { return }
+                if self.peers[hint.identity] != nil || self.connecting.contains(hint.identity) { continue }
+                _ = try? await self.connect(name: hint.name, expectedIdentity: hint.identity)
+            }
+        }
+    }
+    private func remember(identity: String, name: String) throws {
+        guard let peerStore else { return }
+        var next = known
+        let hint = SpyderKnownPeer(identity: identity, name: name)
+        if let index = next.firstIndex(where: { $0.identity == identity }) { next[index] = hint }
+        else { next.append(hint) }
+        let bytes = try JSONEncoder().encode(next)
+        _ = try SpyderKnownPeer.decode(bytes, owner: own.id)
+        if next != known { try peerStore.save(bytes); known = next }
+    }
     func search(prefix: String) async throws -> [SpyderChatPerson] {
         let prefix = try SpyderMessengerCutoverPolicy.name(prefix, prefix: true)
         let matches: [NameMatch] = try await call(["op":"search", "prefix":prefix, "limit":50])
@@ -172,6 +228,7 @@ struct SpyderNativePeerPlan: Sendable {
         let handle: String = try await call(["op":"conversation", "peer":transport])
         guard !handle.isEmpty, handle.utf8.count <= 256, peers[identity].map({ $0.handle == handle }) ?? true else { throw SpyderMessengerCutoverPolicy.Failure.contextChanged }
         let person = Self.person(identity, name)
+        try check(); try remember(identity: identity, name: name)
         peers[identity] = Contact(person: person, transport: transport, handle: handle)
         notify(); return person
     }
@@ -272,6 +329,7 @@ struct SpyderNativePeerPlan: Sendable {
         #if SPYDER_MESSENGER_V2 && SPYDER_MESSENGER_CALLS
         foregroundCalls?.shutdown(); foregroundCalls = nil
         #endif
+        restoration?.cancel(); restoration = nil; known.removeAll()
         watcherTask?.cancel(); watcherTask = nil
         for c in watchers.values { c.finish() }; watchers.removeAll(); peers.removeAll(); connecting.removeAll()
         let channel = self.channel

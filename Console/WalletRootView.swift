@@ -231,6 +231,7 @@ struct WalletRootView: View {
     }
 
     private func queueChatRoute(_ contact: WalletContact) {
+        guard !SpyderMessengerCutoverPolicy.candidate else { return }
         pendingChatRoute = contact
         pendingChatOwner = chat.activePersonaID
         pendingChatServer = SpyderChatEndpoint.normalized(chat.serverAddress)
@@ -299,7 +300,13 @@ struct WalletRootView: View {
         }
     }
 
-    private var networkNavigation: some View {
+    @ViewBuilder private var networkNavigation: some View {
+        if SpyderMessengerCutoverPolicy.candidate {
+            SpyderCandidateChatsRoot(isActive: selectedTab == .chats && presented == nil && !showingLinkInvite, onRootAvailability: { chatsRootAvailable = $0 })
+        } else { legacyNetworkNavigation }
+    }
+
+    private var legacyNetworkNavigation: some View {
         NavigationStack(path: $networkPath) {
             ChatsHomeView(onOpen: { person in
                 networkPath.append(.chat(person))
@@ -392,7 +399,7 @@ struct WalletRootView: View {
     }
 
     private func openChatAfterNotificationIfNeeded() {
-        guard UserDefaults.standard.bool(forKey: "spyder.chat.push.open.pending") else { return }
+        guard !SpyderMessengerCutoverPolicy.candidate, UserDefaults.standard.bool(forKey: "spyder.chat.push.open.pending") else { return }
         UserDefaults.standard.set(false, forKey: "spyder.chat.push.open.pending")
         selectedTab = .chats
         // Keep the Network path if the person was already reading a conversation.

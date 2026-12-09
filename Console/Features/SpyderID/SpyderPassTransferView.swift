@@ -91,7 +91,7 @@ struct PassTransferView: View {
         .privacySensitive().modifier(SIDPrivacyShield())
     }
     private func prepare() {
-        let selectedScope = scope
+        let selectedScope = scope; let session = store.passSession
         run {
             try await store.authorizeSensitiveAccess()
             let records = try store.latestPassRecords()
@@ -103,7 +103,7 @@ struct PassTransferView: View {
                 return bytes
             }
             let bytes = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
-            guard store.unlocked, !Task.isCancelled else { throw SpyderIDFailure.locked }
+            guard store.unlocked, session == store.passSession, !Task.isCancelled else { throw SpyderIDFailure.locked }
             document = SIDTransferDocument(data: bytes); key = recovery; confirmed = false
             preview = nil; verifiedFull = false
         }

@@ -43,7 +43,8 @@ import SpyderCore
             transportKey:SpyderMessengerKeyMaterial.bytes(material.transport_key,max:512),persistCheckpoint:persistCheckpoint)
         do {
             let backend = try await SpyderNativeWalletBackend.openSynchronized(channel:host.walletChannel(),name:name,identity:identity,
-                sources:sources,signedLocal:JSONEncoder().encode(signed),signalKey:material.signal_key,directory:directory)
+                sources:sources,signedLocal:JSONEncoder().encode(signed),signalKey:material.signal_key,
+                peerStore:SpyderKnownPeerKeychain.store(chain:chain,genesis:genesis,identity:identity,device:device),directory:directory)
             guard listenAddresses.count <= 8, listenAddresses.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 512 }) else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
             for address in listenAddresses {
                 let reply = try await host.command(JSONSerialization.data(withJSONObject: ["op":"listen", "address":address]))

@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use spider_chain::{
     consensus::ValidatorSet,
-    identity::{DeviceRole, Operation, Payload, VERSION, names},
+    identity::{DeviceRole, Operation, Payload, VERSION, names, registry::IdentityRegistry},
     light_node::{Checkpoint, FreshnessPolicy, LightNode, TrustAnchor},
 };
 
@@ -44,10 +44,42 @@ enum Query {
     ResolveName { name: String },
     SearchNames { prefix: String, limit: usize },
     PrepareNameClaim { name: String, identity_id: String },
+    AccountSetup { identity_id: String, device_key: String, controller_key: Option<String>, name: Option<String> },
     Balance {
         address: String,
         asset: String,
     },
+}
+
+/// Read/prepare from an authenticated registry. A payload is never submitted here.
+/// Root authority preserves compatibility with independently rotated controllers.
+fn account_setup(registry: &IdentityRegistry, identity_id: String, device_key: String, controller_key: Option<String>, name: Option<String>) -> Result<Value, String> {
+    if registry.chain_id() != "spider-names-devnet-1" { return Err("names network required".into()); }
+    let valid_key = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if !valid_key(&identity_id) || !valid_key(&device_key) || identity_id == device_key || controller_key.as_ref().is_some_and(|c| !valid_key(c) || c == &identity_id || c == &device_key) { return Err("invalid account keys".into()); }
+    let next = registry.height().checked_add(1).ok_or("height overflow")?;
+    let label = name.as_deref().map(names::normalize).transpose().map_err(|e| format!("{e:?}"))?;
+    let identity = registry.identity(&identity_id);
+    let active_name = registry.active_name(&identity_id).map_err(|e| e.to_string())?;
+    let (stage, operation, sequence, availability) = match identity {
+        None => ("unregistered", controller_key.map(|controller_key| Operation::IdentityRegister { controller_key }), 0, None),
+        Some(record) => match record.devices.get(&device_key) {
+            None => ("device_missing", Some(Operation::DeviceEnroll { device_key, role: DeviceRole::Wallet }), record.next_sequence, None),
+            Some(device) if !device.is_active() || device.role != DeviceRole::Wallet => ("device_blocked", None, record.next_sequence, None),
+            Some(_) => {
+                // Restoring an existing name must never silently rename the account.
+                let available = if active_name.is_none() { label.as_ref().map(|n| registry.check_name_claim(&identity_id, n, next).is_ok()) } else { None };
+                let op = if available == Some(true) { label.map(|name| Operation::NameClaim { name }) } else { None };
+                ("device_active", op, record.next_sequence, available)
+            }
+        },
+    };
+    let payload = operation.map(|operation| -> Result<Payload, String> {
+        let payload = Payload { version: VERSION, chain_id: registry.chain_id().into(), genesis_hash: registry.genesis_hash().into(), identity_id: identity_id.clone(), sequence, valid_from: next, valid_until: next.checked_add(32).ok_or("height overflow")?, author_key: identity_id.clone(), operation };
+        payload.signing_bytes().map_err(|e| format!("{e:?}"))?;
+        Ok(payload)
+    }).transpose()?;
+    Ok(json!({"kind":"account_setup", "identity_id":identity_id, "height":registry.height(), "stage":stage, "active_name":active_name, "name_available":availability, "payload":payload}))
 }
 
 fn run(trusted: &[u8], untrusted: &[u8]) -> Result<Value, String> {
@@ -107,6 +139,12 @@ fn run(trusted: &[u8], untrusted: &[u8]) -> Result<Value, String> {
             let signing_hex: String = preimage.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join("");
             // This is not an availability or finality guarantee; consensus decides.
             json!({"kind":"prepare_name_claim", "payload":payload, "signing_bytes_hex":signing_hex, "height":checkpoint.height, "requires_controller_signature":true})
+        }
+        Some(Query::AccountSetup { identity_id, device_key, controller_key, name }) => {
+            let snapshot = proof.snapshot.ok_or("missing identity snapshot")?;
+            node.require_recent(policy)?;
+            let registry = node.verify_identity_snapshot(snapshot.as_bytes())?;
+            account_setup(&registry, identity_id, device_key, controller_key, name)?
         }
         Some(Query::Balance { address, asset }) => {
             let snapshot = proof.snapshot.ok_or("missing balance snapshot")?;
@@ -220,5 +258,64 @@ mod fixture_tests {
         let mut injected = proof.clone();
         injected["query"] = json!({"kind":"balance", "address":"fake", "asset":"SPD"});
         assert_eq!(execute(&injected)["ok"], false);
+    }
+}
+
+#[cfg(test)]
+mod account_setup_tests {
+    use super::*;
+    #[test]
+    fn first_registration_requires_controller_and_restoration_never_renames() {
+        let fixture: Value = serde_json::from_str(include_str!("../../chain/test-vectors/messenger-names-v1.json")).unwrap();
+        let p = &fixture["envelope"]["payload"];
+        let id = p["identity_id"].as_str().unwrap().to_owned();
+        let controller = p["author_key"].as_str().unwrap().to_owned();
+        let genesis = p["genesis_hash"].as_str().unwrap();
+        let device = "ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d1".to_owned();
+        let empty = IdentityRegistry::new("spider-names-devnet-1", genesis, 0).unwrap();
+        let read = account_setup(&empty, id.clone(), device.clone(), None, None).unwrap();
+        assert_eq!(read["stage"], "unregistered");
+        assert!(read["payload"].is_null());
+        let prepared = account_setup(&empty, id.clone(), device.clone(), Some(controller.clone()), None).unwrap();
+        assert_eq!(prepared["payload"]["operation"]["kind"], "identity_register");
+        assert_eq!(prepared["payload"]["author_key"], id);
+        assert_eq!(prepared["payload"]["sequence"], 0);
+        let registry = IdentityRegistry::from_snapshot(fixture["snapshot"].as_str().unwrap().as_bytes(), "spider-names-devnet-1", genesis, 2, fixture["state_root"].as_str().unwrap()).unwrap();
+        let recovered = account_setup(&registry, id.clone(), device.clone(), Some(controller), Some("other".into())).unwrap();
+        assert_eq!(recovered["stage"], "device_missing");
+        assert_eq!(recovered["active_name"], "asis.spyder");
+        assert_eq!(recovered["payload"]["operation"]["kind"], "device_enroll");
+        assert_eq!(recovered["payload"]["sequence"], 2);
+        assert!(account_setup(&registry, id.clone(), id, None, None).is_err());
+    }
+}
+
+#[cfg(test)]
+mod account_wire_tests {
+    use super::*;
+    use spider_chain::identity::SignedOperation;
+    #[test]
+    fn independent_vectors_and_finalized_registry_transition() {
+        let f: Value = serde_json::from_str(include_str!("../../../../docs/unified-account/network-operation-vectors.json")).unwrap();
+        let id = f["identity"].as_str().unwrap();
+        let device = f["device"].as_str().unwrap();
+        let ctl = f["controller"].as_str().unwrap();
+        let genesis = f["genesis"].as_str().unwrap();
+        let mut registry = IdentityRegistry::new("spider-names-devnet-1", genesis, 9).unwrap();
+        let mut ops = Vec::new();
+        let hex = |b: Vec<u8>| b.iter().map(|v| format!("{v:02x}")).collect::<Vec<_>>().join("");
+        for v in f["vectors"].as_array().unwrap() {
+            let signed: SignedOperation = serde_json::from_value(v["signed"].clone()).unwrap();
+            assert_eq!(hex(signed.payload.signing_bytes().unwrap()), v["bytes"].as_str().unwrap());
+            if signed.key_proof.is_some() { assert_eq!(hex(signed.payload.key_proof_bytes().unwrap()), v["proof"].as_str().unwrap()); }
+            signed.verify_crypto().unwrap();
+            ops.push(signed);
+        }
+        registry.apply_height(10, &ops).unwrap();
+        let restored = account_setup(&registry, id.into(), device.into(), Some(ctl.into()), Some("other".into())).unwrap();
+        assert_eq!(restored["stage"], "device_active");
+        assert_eq!(restored["active_name"], "asis.spyder");
+        assert!(restored["payload"].is_null());
+        assert!(restored["name_available"].is_null());
     }
 }

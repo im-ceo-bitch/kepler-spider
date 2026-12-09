@@ -10,6 +10,7 @@ struct SpyderMessengerNetworkConfig: Codable, Sendable {
     let validators: Validators
     let proof_origins: [URL]
     let directory_origins: [URL]
+    var identity_submit_origin: URL? = nil
     let listen_addresses: [String]
     let max_age_ms: UInt64
     let max_future_ms: UInt64
@@ -41,10 +42,18 @@ struct SpyderMessengerNetworkConfig: Codable, Sendable {
               Set(validators.members.map(\.public_key)).count == validators.members.count,
               validators.members.allSatisfy({ Self.hash($0.public_key) && $0.power > 0 }),
               Self.origins(proof_origins), Self.origins(directory_origins),
+              identity_submit_origin.map({ proof_origins.contains($0) }) ?? true,
               (1...8).contains(listen_addresses.count), Set(listen_addresses).count == listen_addresses.count,
               listen_addresses.allSatisfy({ $0.hasPrefix("/") && $0.utf8.count <= 512 && $0.utf8.allSatisfy { (33...126).contains($0) } }),
               (1...86_400_000).contains(max_age_ms), max_future_ms <= 60_000 else { throw Failure.invalid }
         // The exact validator-set hash and signatures are verified independently in Rust.
+    }
+    /// Fresh-device acceptance requires a public submission endpoint and an
+    /// initial checkpoint obtainable by this revision. A read-only proof
+    /// configuration can still be used for compile-only experiments.
+    func validateFreshEnrollment() throws {
+        try validate()
+        guard identity_submit_origin != nil, minimum_height == 0 else { throw Failure.missingCheckpoint }
     }
     private struct HostConfig: Encodable {
         let anchor: SpyderCheckpointAnchor; let validators: Validators

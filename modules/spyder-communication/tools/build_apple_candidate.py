@@ -23,7 +23,7 @@ MATRIX = {
     'simulator': ('iphonesimulator', ('aarch64-apple-ios-sim', 'x86_64-apple-ios'), ('arm64', 'x86_64'), 'generic/platform=iOS Simulator', 'ios', 'simulator'),
     'catalyst': ('macosx', ('aarch64-apple-ios-macabi', 'x86_64-apple-ios-macabi'), ('arm64', 'x86_64'), 'generic/platform=macOS,variant=Mac Catalyst', 'ios', 'maccatalyst'),
 }
-SYMBOLS = ('spyder_comm_verify_peer_v1', 'spyder_comm_generate_keys_v1', 'spyder_comm_host_open_v1', 'spyder_comm_host_command_v1', 'spyder_comm_host_close_v1')
+SYMBOLS = ('spyder_light_verify_v1', 'spyder_comm_verify_peer_v1', 'spyder_comm_generate_keys_v1', 'spyder_comm_host_open_v1', 'spyder_comm_host_command_v1', 'spyder_comm_host_close_v1')
 
 
 def sha(path):
@@ -70,16 +70,41 @@ def validate_xcframework(path, selected):
             raise RuntimeError('Missing library or module map: ' + name)
 
 
+def network_preflight(path):
+    # Bound the input before reading it. Compile the exact app-side policy,
+    # rather than duplicating it in Python or accepting any JSON object.
+    if not path.is_file() or not 0 < path.stat().st_size <= 128 * 1024:
+        raise RuntimeError('Network configuration missing or too large')
+    with tempfile.TemporaryDirectory(prefix='spyder-network-preflight-') as tmp:
+        executable = Path(tmp) / 'preflight'
+        run(['swiftc', '-warnings-as-errors', '-swift-version', '6',
+             ROOT/'modules/spyder-light-node/apple/SpyderCheckpointPolicy.swift',
+             MODULE/'apple/SpyderMessengerNetworkConfig.swift',
+             MODULE/'tools/NetworkPreflight.swift', '-o', executable])
+        run([executable, path.resolve()])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--platform', choices=['all', *MATRIX], default='all')
     parser.add_argument('--network-config', type=Path, help='Independently reviewed public network configuration (optional for compile only)')
     parser.add_argument('--plan', action='store_true', help='Print targets without running any build tools')
+    parser.add_argument('--network-preflight', action='store_true', help='Check supplied config using actual app policy; does not build or contact network')
     args = parser.parse_args()
     selected = list(MATRIX) if args.platform == 'all' else [args.platform]
+    if args.network_preflight:
+        if not args.network_config or args.plan: parser.error('--network-preflight requires --network-config and cannot be combined with --plan')
+        network_preflight(args.network_config); return
     if args.plan:
         print(json.dumps({n: {'rust_targets': MATRIX[n][1], 'architectures': MATRIX[n][2], 'destination': MATRIX[n][3]} for n in selected}, indent=2))
         return
+    config_digest = None
+    if args.network_config:
+        if not args.network_config.is_file() or not 0 < args.network_config.stat().st_size <= 128 * 1024:
+            raise RuntimeError('Network configuration missing or too large')
+        config_digest = sha(args.network_config)
+        network_preflight(args.network_config)
+        if sha(args.network_config) != config_digest: raise RuntimeError('Network configuration changed during preflight')
     if platform.system() != 'Darwin':
         raise SystemExit('BLOCKED: Apple candidate requires macOS/Xcode; no build was performed')
     for tool in ('cargo', 'rustup', 'rustc', 'ruby', 'xcodegen', 'xcodebuild', 'xcrun', 'protoc', 'cmake', 'ninja'):
@@ -135,7 +160,7 @@ def main():
         spec_args = ['ruby', MODULE/'tools/apple_candidate_spec.rb', ROOT, framework, spec]
         if args.network_config:
             data = args.network_config.read_bytes()
-            if not data or len(data) > 128 * 1024 or not isinstance(json.loads(data), dict):
+            if not data or len(data) > 128 * 1024 or hashlib.sha256(data).hexdigest() != config_digest or not isinstance(json.loads(data), dict):
                 raise RuntimeError('Invalid network configuration file')
             config = output / 'SpyderMessengerNetwork.json'
             config.write_bytes(data)

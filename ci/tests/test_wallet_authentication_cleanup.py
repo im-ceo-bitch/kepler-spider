@@ -7,6 +7,7 @@ class AuthenticationCleanupTests(unittest.TestCase):
     def test_primary_actions_and_demo_separation(self):
         source = (ROOT / 'Console/Features/Onboarding/WalletOnboardingView.swift').read_text()
         welcome = source.split('private var welcome: some View',1)[1].split('private var keychainRecovery',1)[0]
+        self.assertIn('Button("Создать Spyder ID")', welcome)
         self.assertIn('Button("Создать новый кошелёк")', welcome)
         self.assertIn('Button("Восстановить Spyder ID · 24 слова")', welcome)
         self.assertIn('DisclosureGroup(isExpanded: $showRecoveryOptions)', welcome)

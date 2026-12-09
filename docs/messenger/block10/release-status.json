@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "candidate": "messenger-native-startup",
+  "candidate": "unified-account-block05-source-candidate",
   "production_ready": false,
   "gates": [
     {
@@ -21,12 +21,12 @@
     {
       "id": "identity",
       "state": "blocked",
-      "reason": "Client mirror lookup and authenticated peer prekey exchange prepared; actual public profile publication/mirrors, trusted endpoints/pins, on-chain enrollment/SNS activation, refresh and inbound contacts remain required"
+      "reason": "Candidate account setup and root-authorized operations prepared; locked Rust/Apple compilation, pinned deployed names network, public ingress, registration/finality, device management, public profiles and two-user acceptance still blocked"
     },
     {
       "id": "runtime",
       "state": "blocked",
-      "reason": "Candidate startup and checkpoint wiring added; exact locked Rust/Apple build, deployed network configuration, automatic peer/relay routes and refresh integration remain required"
+      "reason": "Verified text UI and device-local known-name rehydration prepared; locked Rust/Apple compilation, live directory publication, inbound-first-contact, refresh, relay and physical acceptance remain blocked"
     },
     {
       "id": "relay",
@@ -46,12 +46,12 @@
     {
       "id": "apple",
       "state": "blocked",
-      "reason": "Existing candidate workflow now attempts real iPhone compile/link after Rust matrix; no Apple SDK build or device test executed for this revision"
+      "reason": "Unsigned candidate compile/link workflow and config preflight prepared; no actual Apple SDK build, signed isolated device candidate or device acceptance executed for this revision"
     },
     {
       "id": "migration",
       "state": "blocked",
-      "reason": "Candidate now starts on Wallet unlock with reviewed bundled config and verified local identity; production activation, persisted contacts and migration/rollback rehearsal still blocked"
+      "reason": "Candidate known contacts revalidated on unlock; independent root storage, signed device migration, legacy history migration, cross-device restore and rollback still not validated"
     },
     {
       "id": "security",

@@ -58,8 +58,8 @@ final class SpyderIDStore: ObservableObject {
         }
     }
     var hasVault: Bool { SpyderIDRepository.hasVault() }
-    func unlock(accounts: [String]) async {
-        guard !busy else { return }
+    func unlock(accounts: [String], accept: @MainActor (SpyderPersonalBinding?) -> Bool) async {
+        guard !busy, !unlocked else { return }
         error = nil; busy = true
         let token = generation
         let auth = LAContext()
@@ -74,6 +74,7 @@ final class SpyderIDStore: ObservableObject {
                 try await SpyderPersonalSetup.shared.openForPass(accounts: accounts, context: auth)
             }, onCancel: { auth.invalidate() })
             guard token == generation, !Task.isCancelled else { return }
+            guard accept(result.1) else { throw SpyderIDFailure.locked }
             // Finish the authentication context before exposing any sensitive SwiftUI content.
             auth.invalidate(); context = nil
             key = result.0; binding = result.1; records = result.2

@@ -19,6 +19,7 @@ files = %w[
   modules/spyder-communication/apple/SpyderMessengerKeychain.swift
   modules/spyder-communication/apple/SpyderWalletIdentityBootstrap.swift
   modules/spyder-communication/apple/SpyderMessengerNetworkConfig.swift
+  modules/spyder-communication/apple/SpyderAccountNetwork.swift
   modules/spyder-communication/apple/SpyderMessengerStartup.swift
   modules/spyder-communication/apple/SpyderCallPolicy.swift
   modules/spyder-communication/apple/SpyderForegroundCalls.swift

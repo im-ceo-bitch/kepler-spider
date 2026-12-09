@@ -6,12 +6,12 @@ import SpyderCore
 /// and after every suspension. No automatic identity enrollment, no financial key,
 /// no remote-selected trust anchor, and no fallback to legacy chat.
 @MainActor enum SpyderMessengerStartup {
-    static func activate(wallet: WalletAccess, account: String, active: @escaping @MainActor () -> Bool) async throws {
+    static func activate(wallet: WalletAccess, ticket: SpyderIdentitySessionTicket, active: @escaping @MainActor () -> Bool) async throws {
         let stillUnlocked: @MainActor () -> Bool = {
-            active() && wallet.sessionReady && wallet.unlocked && wallet.activeWalletID == account && !Task.isCancelled
+            wallet.isCurrentIdentity(ticket, active: active()) && !Task.isCancelled
         }
         guard stillUnlocked(), SpyderMessengerCandidateRegistry.provider == nil,
-              let binding = try SpyderPersonalBinding.read(), binding.accountID == account,
+              let binding = try SpyderPersonalBinding.read(), binding.accountID == ticket.rootAccountID, binding.identityID == ticket.identityID,
               let file = Bundle.main.url(forResource: "SpyderMessengerNetwork", withExtension: "json") else {
             throw SpyderMessengerCutoverPolicy.Failure.unavailable
         }

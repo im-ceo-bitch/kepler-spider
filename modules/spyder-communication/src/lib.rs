@@ -41,3 +41,7 @@ pub mod prekey;
 
 #[cfg(all(feature="transport",feature="signal-lab"))]
 mod call_host;
+
+// Compile the same stateless Light Node verifier into the Apple communication archive.
+#[path = "../../spyder-light-node/ffi/src/lib.rs"]
+pub mod account_light_ffi;

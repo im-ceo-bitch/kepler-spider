@@ -64,6 +64,7 @@ struct SpyderPersonalEnrollmentView: View {
             do {
                 let prepared = try await SpyderPersonalSetup.shared.prepare(accounts: accounts, context: context)
                 guard !Task.isCancelled, wallet.unlocked else { return }
+                wallet.refreshIdentityBinding()
                 certificate = prepared.certificate
             } catch { if !Task.isCancelled { status = error.localizedDescription } }
         }

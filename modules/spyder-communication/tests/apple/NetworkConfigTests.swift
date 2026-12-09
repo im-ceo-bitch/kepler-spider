@@ -17,6 +17,17 @@ import Foundation
     }
     static func main() throws {
         let config = try load(fixture())
+        precondition(config.identity_submit_origin == nil)
+        reject { try config.validateFreshEnrollment() }
+        var writable = fixture(); writable["identity_submit_origin"] = "https://proof-a.example"
+        let writableConfig = try load(writable)
+        precondition(writableConfig.identity_submit_origin?.absoluteString == "https://proof-a.example")
+        try writableConfig.validateFreshEnrollment()
+        var incompatible = writable; incompatible["minimum_height"] = 1
+        reject { try load(incompatible).validateFreshEnrollment() }
+        for bad in ["https://unknown.example", "http://proof-a.example", "https://proof-a.example/other", "https://user@proof-a.example"] {
+            var modified = fixture(); modified["identity_submit_origin"] = bad; reject { _ = try load(modified) }
+        }
         let path = URL(fileURLWithPath: "/tmp/messages.sqlite")
         let first = try config.hostConfig(database: path, checkpoint: nil, databaseExists: false)
         let decoded = try JSONSerialization.jsonObject(with: first) as! [String: Any]

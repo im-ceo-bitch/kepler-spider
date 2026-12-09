@@ -35,8 +35,8 @@ private actor HostDouble {
     func channel() -> SpyderNativeCommandChannel { .init(command: { try await self.command($0) }, close: { await self.close() }) }
 }
 @main struct NativeWalletBackendTests {
-    @MainActor private static func make(_ host: HostDouble) async throws -> SpyderNativeWalletBackend {
-        try await SpyderNativeWalletBackend.open(channel: host.channel(), name:"owner.spyder", identity:host.own, evidence:[], snapshot:"fixture", signedLocal:Data("{}".utf8)) { _, _ in
+    @MainActor private static func make(_ host: HostDouble, store: SpyderKnownPeerStore? = nil) async throws -> SpyderNativeWalletBackend {
+        try await SpyderNativeWalletBackend.open(channel: host.channel(), name:"owner.spyder", identity:host.own, evidence:[], snapshot:"fixture", signedLocal:Data("{}".utf8), peerStore:store) { _, _ in
             .init(signedBinding:Data("{}".utf8), addresses:["/ip4/127.0.0.1/tcp/8000"])
         }
     }
@@ -87,6 +87,54 @@ private actor HostDouble {
             preconditionFailure("wrong owner accepted")
         } catch {}
         let mismatchClosed = await mismatch.closed; precondition(mismatchClosed)
+        // Device-local hints persist only after verified binding and session.
+        var persisted: Data?; var writes = 0; var failWrite = false
+        let store = SpyderKnownPeerStore(load: { persisted }, save: { bytes in
+            if failWrite { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+            persisted = bytes; writes += 1
+        })
+        let firstHost = HostDouble(); let firstBackend = try await make(firstHost, store: store)
+        failWrite = true
+        do { _ = try await firstBackend.connect(name:"alex",expectedIdentity:firstHost.remote); preconditionFailure() } catch {}
+        let empty = try await firstBackend.contacts(); precondition(empty.isEmpty && persisted == nil)
+        failWrite = false
+        _ = try await firstBackend.connect(name:"alex",expectedIdentity:firstHost.remote)
+        precondition(writes == 1)
+        firstBackend.lock()
+        let restoredHost = HostDouble(); let restored = try await make(restoredHost, store:store)
+        // Contacts arrive asynchronously without blocking initial startup.
+        for _ in 0..<100 {
+            if try await restored.contacts().count == 1 { break }
+            try await Task.sleep(for:.milliseconds(10))
+        }
+        let restoredContacts = try await restored.contacts()
+        precondition(restoredContacts.map(\.id) == [restoredHost.remote] && writes == 1)
+        let restoredHistory = try await restored.history(peer:restoredHost.remote); precondition(restoredHistory.count == 2)
+        let restoredTrace = await restoredHost.commands
+        precondition(restoredTrace.contains("install_peer") && restoredTrace.contains("ensure_session"))
+        restored.lock()
+        // A name now assigned to another identity cannot silently reconnect.
+        let otherID = String(repeating:"c",count:64)
+        persisted = try JSONEncoder().encode([SpyderKnownPeer(identity:otherID,name:"alex")])
+        let reassignedHost = HostDouble(); let reassigned = try await make(reassignedHost,store:store)
+        _ = try await reassigned.contacts()
+        for _ in 0..<100 {
+            if await reassignedHost.commands.filter({$0 == "resolve"}).count >= 2 { break }
+            try await Task.sleep(for:.milliseconds(10))
+        }
+        let rejectedContacts = try await reassigned.contacts(); precondition(rejectedContacts.isEmpty)
+        let rejectedTrace = await reassignedHost.commands; precondition(!rejectedTrace.contains("install_peer"))
+        reassigned.lock()
+        let valid = SpyderKnownPeer(identity:firstHost.remote,name:"alex")
+        for items in [[valid,valid], [.init(identity:firstHost.own,name:"alex")], [.init(identity:firstHost.remote,name:"Alex")], [.init(identity:"bad",name:"alex")]] {
+            let bytes = try JSONEncoder().encode(items)
+            do { _ = try SpyderKnownPeer.decode(bytes,owner:firstHost.own); preconditionFailure() } catch {}
+        }
+        persisted = Data("invalid".utf8)
+        let corruptHost = HostDouble()
+        do { _ = try await make(corruptHost,store:store); preconditionFailure() } catch {}
+        let corruptClosed = await corruptHost.closed; precondition(corruptClosed)
+        print("PASS contact hints: save failure, restart, revalidation, reassignment, invalid input, corrupt store (test transport/storage)")
         // The legacy response must never be able to supply a native preview.
         let legacy = """
         {"peer":{"id":"p","name":"p"},"preferences":{"muted":false,"hidden":false},"unread_count":0,"online":false,"typing":false,"nativeLastMessage":{"id":"forged"}}

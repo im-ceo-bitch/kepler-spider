@@ -895,3 +895,29 @@
 "Подтверждаю: не использую фразу с реальными средствами" = "I confirm I am not using a recovery phrase holding real funds";
 "Перенос по QR пока не прошёл аудит безопасности. Не используйте его для кошельков с реальными средствами." = "QR recovery has not been security audited. Do not use it with wallets holding real funds.";
 "Подтверждаю: кошелёк без реальных средств" = "I confirm the wallet holds no real funds";
+
+/* Unified account — local onboarding */
+"Создать Spyder ID" = "Create Spyder ID";
+"Создание кошелька включает локальную настройку Spyder ID и Spider Pass. Подтверждение в сети — отдельный шаг." = "Wallet creation includes local setup of Spyder ID and Spider Pass. Network verification is a separate step.";
+"Запиши слова на бумаге в правильном порядке. Они нужны для восстановления Spyder ID и основного кошелька." = "Write these words on paper in the correct order. They recover your Spyder ID and primary wallet.";
+"Spyder ID создан локально" = "Spyder ID created locally";
+"Настройка Spyder ID" = "Set up Spyder ID";
+"Кошелёк готов" = "Wallet ready";
+"Локальная настройка завершена. Регистрация в сети и публичное имя пока не подтверждены." = "Local setup is complete. Network registration and your public name are not yet verified.";
+"Кошелёк сохранён. Завершаем защищённую локальную настройку." = "Your wallet is saved. Finishing secure local setup.";
+"Твой кошелёк готов к использованию." = "Your wallet is ready to use.";
+"Spyder ID и личное хранилище Spider Pass настроены на этом устройстве." = "Spyder ID and your personal Spider Pass vault are set up on this device.";
+"Подтверди локальную настройку кодом устройства или Face ID." = "Confirm local setup using your device passcode or Face ID.";
+"Регистрация в сети не подтверждена" = "Network registration not verified";
+"Продолжить только с кошельком" = "Continue with wallet only";
+
+/* Unified Account — optional financial service */
+"Продолжить без активации кошелька" = "Continue without activating Wallet";
+"Фраза восстановления сохранена. Кошелёк можно активировать позже без создания новой личности." = "Your recovery phrase is saved. You can activate Wallet later without creating another identity.";
+"Открыть Spyder ID" = "Open Spyder ID";
+"Кошелёк не активирован" = "Wallet not activated";
+"Используй Spyder ID и Spider Pass без финансовых операций. При активации будет использована существующая фраза восстановления." = "Use Spyder ID and Spider Pass without financial operations. Activation uses your existing recovery phrase.";
+"Активировать кошелёк" = "Activate Wallet";
+"Не удалось активировать кошелёк" = "Could not activate Wallet";
+"Новый мессенджер ещё не готов к использованию в режиме без кошелька. Старый сервер чатов не подключается в этом режиме." = "The new messenger is not yet ready in wallet-free mode. The legacy chat server is not used in this mode.";
+"Сначала подтвердите локальный Spyder ID. При несовпадении данных восстановите исходную личность; существующие ключи не удалены." = "First confirm your local Spyder ID. If the data does not match, recover the original identity; existing keys have not been deleted.";

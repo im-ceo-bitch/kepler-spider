@@ -5,6 +5,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+ptrdiff_t spyder_light_verify_v1(const uint8_t *trusted, size_t trusted_len, const uint8_t *proof, size_t proof_len, uint8_t *out, size_t capacity);
 ptrdiff_t spyder_comm_verify_peer_v1(const uint8_t *host, size_t host_len, const uint8_t *proof, size_t proof_len, uint8_t *out, size_t capacity);
 /* Available only in a native build with transport + signal-lab. Calls must
  * be serialized. Persist callback returns 1 only after trusted durable save.

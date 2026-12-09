@@ -6,7 +6,7 @@ import LocalAuthentication
 struct SpyderUnifiedIdentityView: View {
     var body: some View {
         ScrollView { SpyderWalletIdentityContent().padding(WalletTheme.pageInset).frame(maxWidth: 620).frame(maxWidth: .infinity) }
-            .background(WalletTheme.canvas).navigationTitle(sidText("ID кошелька", "Wallet identity")).navigationBarTitleDisplayMode(.inline)
+            .background(WalletTheme.canvas).navigationTitle("Spyder ID").navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -40,6 +40,11 @@ struct SpyderWalletIdentityContent: View {
                                 status = sidText("Метка сохранена только на устройстве.", "Label saved on this device only.")
                             }.buttonStyle(SpyderActionButtonStyle(.secondary))
                     }
+                    #if SPYDER_MESSENGER_V2
+                    if !pairingDeviceKey.isEmpty {
+                        SpyderNetworkIdentityPanel(identity: identity, device: pairingDeviceKey).id(identity + pairingDeviceKey)
+                    }
+                    #else
                     if !pairingDeviceKey.isEmpty {
                         DisclosureGroup("Identity Devnet · 0 SPD") {
                             Text("Test identities only. Compare the network genesis and controller key directly with your trusted Root device. This creates a signed request, not a confirmed registration.").font(.footnote)
@@ -51,6 +56,7 @@ struct SpyderWalletIdentityContent: View {
                             if !pairingResponse.isEmpty { Text(pairingResponse).font(.caption.monospaced()).textSelection(.enabled); ShareLink(item: pairingResponse) { Label("Share signed request", systemImage: "square.and.arrow.up") } }
                         }
                     }
+                    #endif
                 } else {
                     Button { unlock() } label: { Label(sidText("Показать ID", "Show ID"), systemImage: "faceid") }
                         .buttonStyle(SpyderActionButtonStyle()).disabled(!wallet.unlocked)
@@ -59,7 +65,7 @@ struct SpyderWalletIdentityContent: View {
                     .font(.footnote).foregroundStyle(WalletTheme.secondary)
                 if let status { Text(status).font(.footnote).foregroundStyle(WalletTheme.secondary) }
         }.padding(18).modifier(SpyderCardSurface()).foregroundStyle(WalletTheme.ink)
-        .onChange(of: wallet.activeWalletID) { _, _ in reset() }
+        .onChange(of: wallet.identitySessionEpoch) { _, _ in if !wallet.unlocked || phase != .active { reset() } }
         .onChange(of: phase) { _, value in if value == .background { reset() } }
         .onChange(of: wallet.unlocked) { _, value in if !value { reset() } }
         .onDisappear { reset() }
@@ -67,11 +73,13 @@ struct SpyderWalletIdentityContent: View {
     }
     private func unlock() {
         guard wallet.unlocked else { return }
+        let epoch = wallet.identitySessionEpoch
         Task { @MainActor in
             let context = LAContext(); defer { context.invalidate() }
             do {
                 let prepared = try await SpyderPersonalSetup.shared.prepare(accounts: wallet.accounts.map(\.id), context: context)
-                guard wallet.unlocked, phase == .active else { return }
+                guard wallet.unlocked, phase == .active, wallet.identitySessionEpoch == epoch, !Task.isCancelled else { return }
+                wallet.refreshIdentityBinding()
                 let id = prepared.binding.identityID
                 identity = id; pairingDeviceKey = IdentityConsensusPairing.deviceKey(prepared.certificate); nickname = UserDefaults.standard.string(forKey: "spyder.identity.localname.v1." + id) ?? ""; status = nil
             } catch { status = error.localizedDescription }

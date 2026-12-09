@@ -1,0 +1,206 @@
+{
+  "Console/ChatLive/SpyderChatService.swift": {
+    "expected": "4f554839fa1d16a835b7975c9e3e903f1879f06fc64248bca39b681a6bcc4798",
+    "previous_expected": "9b9128cf3000160f081e92ce3fc0ce9166753e84aa46c44114e75e8bfeff804a",
+    "reason": "unified account block 04: explicit candidate chat route, session and legacy isolation change",
+    "uploaded_snapshot": "9b9128cf3000160f081e92ce3fc0ce9166753e84aa46c44114e75e8bfeff804a"
+  },
+  "Console/ConsoleApp.swift": {
+    "expected": "d684bf1fbd2604b0b29723736262bfa0b578762c5073b23984cc5773726eef60",
+    "previous_expected": "fae41e5f9b9daaa8508de0975c6dd4a48b4e39b515b58109aa9948a7a8f6b3aa",
+    "reason": "unified account block 04: explicit candidate chat route, session and legacy isolation change",
+    "uploaded_snapshot": "39d42150c40102653e10b6ad8028b6eab3ade92ad9f996c325c7486e03acdd48"
+  },
+  "Console/Features/Chats/ChatDetailView.swift": {
+    "expected": "b0af893c0de952968fa7fec3fabcefaa7676e6007bdc4dab2979235f3d57880d",
+    "previous_expected": "c4562d6de9761efc0912e2d09fc1e1acbcd13e5ce0f349466fa6a16498d89170",
+    "reason": "unified account block 04: explicit candidate chat route, session and legacy isolation change",
+    "uploaded_snapshot": "c4562d6de9761efc0912e2d09fc1e1acbcd13e5ce0f349466fa6a16498d89170"
+  },
+  "Console/Features/Chats/SpyderMessengerHistoryView.swift": {
+    "expected": "3e379808d2d86c38c7c7c6a410590784442aca7d66bfe45732f92c95fab9a9f0",
+    "previous_expected": "13c2045062d82c095f1114138d51d90377f36b16fc99ae07a97f0e72b89d28e8",
+    "reason": "unified account block 04: explicit candidate chat route, session and legacy isolation change",
+    "uploaded_snapshot": "13c2045062d82c095f1114138d51d90377f36b16fc99ae07a97f0e72b89d28e8"
+  },
+  "Console/Features/Onboarding/WalletOnboardingView.swift": {
+    "expected": "a2a053c5268b04dd647279bbdaf0af9d1d2bca93295da5f3732b796f74ecbfa1",
+    "previous_expected": "0e30378cd800c1e8c58e9d92be7fff35becd1b450083e863864e498b99c6870b",
+    "reason": "unified account block 01 continued: exact local service and identity lifecycle change",
+    "uploaded_snapshot": "0e30378cd800c1e8c58e9d92be7fff35becd1b450083e863864e498b99c6870b"
+  },
+  "Console/Features/SpyderID/SpyderIDStore.swift": {
+    "expected": "f1b16d7ac4d97e82392949bb769eb9ad99966a4148fed4cb99b4b9a0520275af",
+    "previous_expected": "4d6e1c78aca434a636c299899078485f528fdf413f833424dec53ad7a29ce7b0",
+    "reason": "unified account block 03: explicit Pass owner/session and recovery compatibility change",
+    "uploaded_snapshot": "472501573b8ade12537330cb2b8657f6199227d90013d44d82cf95e89ea94d4e"
+  },
+  "Console/Features/SpyderID/SpyderIDVisualPreview.swift": {
+    "expected": "e29f2efbd15f6f86a0d1db80ae893de636f3c68ad8217cf75de1604626e3e73f",
+    "previous_expected": "39384ced5b059001ea28e5406c093b2284248ae5e00f1ffd327c733e45a29a6c",
+    "reason": "unified account block 03: explicit Pass owner/session and recovery compatibility change",
+    "uploaded_snapshot": "1c0ab5a8b2c23fdc787e58745d6cc429b1aa8c0359f1f951fe1bbab6472bc676"
+  },
+  "Console/Features/SpyderID/SpyderPassIntelligencePolicy.swift": {
+    "expected": "51503096266c3b64796b3ed6afbf6ed61c269ec78a6abd9472a3ec3c5b8d488b",
+    "previous_expected": "469ff1017ea546ac1dd53960d30d7dcfd82d978ece795d203dc8b4229f72fe89",
+    "reason": "existing file in user-provided snapshot; retained byte-for-byte",
+    "uploaded_snapshot": "51503096266c3b64796b3ed6afbf6ed61c269ec78a6abd9472a3ec3c5b8d488b"
+  },
+  "Console/Features/SpyderID/SpyderPassLanguage.swift": {
+    "expected": "116f9edc630642af60630cdc4f4884ac32c0d64a7d7581f276ace538a0ec7dd8",
+    "previous_expected": "16d13d62a3ee63d41d8cde23c0ca4f18a9786288a9851667bb82162e69ebafa0",
+    "reason": "existing file in user-provided snapshot; retained byte-for-byte",
+    "uploaded_snapshot": "116f9edc630642af60630cdc4f4884ac32c0d64a7d7581f276ace538a0ec7dd8"
+  },
+  "Console/Features/SpyderID/SpyderPassMediaIntelligence.swift": {
+    "expected": "b7b5d159fde44a664a30d535383ce5f488b8ba805ec96f14d5c398f89a73e763",
+    "previous_expected": "34d363b9aee4554b11b051a842fc390a61068c5c671cdd5ecc9bbc3b1feba282",
+    "reason": "existing file in user-provided snapshot; retained byte-for-byte",
+    "uploaded_snapshot": "b7b5d159fde44a664a30d535383ce5f488b8ba805ec96f14d5c398f89a73e763"
+  },
+  "Console/Features/SpyderID/SpyderPassQuickActions.swift": {
+    "expected": "ad8fbee5d0662dbf34a71b0dda40a50ebd96880028c377b9c0e317ec354710b2",
+    "previous_expected": "dc6d72d828a76b49cdd96aea87f820ac5596d86b1a6ec9dcfb40092333ea779b",
+    "reason": "existing file in user-provided snapshot; retained byte-for-byte",
+    "uploaded_snapshot": "ad8fbee5d0662dbf34a71b0dda40a50ebd96880028c377b9c0e317ec354710b2"
+  },
+  "Console/Features/SpyderID/SpyderPassSearch.swift": {
+    "expected": "e8c8e0ac2adda95eea375d1ffa0ab927a4dabccf22647cbb0ac8e7bb6f8a9141",
+    "previous_expected": "447754f90c32c83535e3d4ed9459cb9ad759cfac58bea41b63050206d964c3ef",
+    "reason": "existing file in user-provided snapshot; retained byte-for-byte",
+    "uploaded_snapshot": "e8c8e0ac2adda95eea375d1ffa0ab927a4dabccf22647cbb0ac8e7bb6f8a9141"
+  },
+  "Console/Features/SpyderID/SpyderPassTemporaryMedia.swift": {
+    "expected": "4ba00dd21ec192e2d76db5282458f414afb136a73c2479ecc6ae7f83acf2e804",
+    "previous_expected": "eb60701a5ff113bd7ef93e1ad0f465241cd8a2361bc6e60ec09e5f99e3e7e1bc",
+    "reason": "existing file in user-provided snapshot; retained byte-for-byte",
+    "uploaded_snapshot": "4ba00dd21ec192e2d76db5282458f414afb136a73c2479ecc6ae7f83acf2e804"
+  },
+  "Console/Features/SpyderID/SpyderPassTransferView.swift": {
+    "expected": "290491a0b634f4c72623225a2b01046d28f27c2facb96502ff782b9500404ef2",
+    "previous_expected": "3d3a9b3406456364315327fad4c4855e2c447c5aea05a4641d224b0bea573b8b",
+    "reason": "unified account block 03: explicit Pass owner/session and recovery compatibility change",
+    "uploaded_snapshot": "3d3a9b3406456364315327fad4c4855e2c447c5aea05a4641d224b0bea573b8b"
+  },
+  "Console/Features/SpyderID/SpyderPersonalBinding.swift": {
+    "expected": "b38ad467adb6fdb69c03ec911ce2f3499260ce90ea91e14d8bd8fbd445155653",
+    "previous_expected": "6b3ce4a64109c964968dd8cf1b1a186c342d7df686175562d1ab53afa4361af6",
+    "reason": "unified account block 03: explicit Pass owner/session and recovery compatibility change",
+    "uploaded_snapshot": "6b3ce4a64109c964968dd8cf1b1a186c342d7df686175562d1ab53afa4361af6"
+  },
+  "Console/Features/SpyderID/SpyderPersonalEnrollmentView.swift": {
+    "expected": "7a29d465bde8fe099443cc1761c60b47fcb69f794455be622ffa3d318f550457",
+    "previous_expected": "f6e471a22457cf93cbbb8f4b36a3a6904b28307b4232d4aeffc382f97b1630b5",
+    "reason": "unified account block 01 continued: explicit source/test change",
+    "uploaded_snapshot": "f6e471a22457cf93cbbb8f4b36a3a6904b28307b4232d4aeffc382f97b1630b5"
+  },
+  "Console/Features/SpyderID/SpyderSeedBackupView.swift": {
+    "expected": "a8f094800743789423fcf4355ecac96587fac65ae1e0ad49242352fd369f74ac",
+    "previous_expected": "d801dc64cfb0e6730e82595ab1dcf540798813432a8aedcf9cd3dfbf2aaa5af4",
+    "reason": "unified account block 03: explicit Pass owner/session and recovery compatibility change",
+    "uploaded_snapshot": "d801dc64cfb0e6730e82595ab1dcf540798813432a8aedcf9cd3dfbf2aaa5af4"
+  },
+  "Console/Features/SpyderID/SpyderUnifiedIdentityView.swift": {
+    "expected": "0f912ce93f5b49505551ad80b033d6087fd4767f5ad698ae2077f8662e5d4a67",
+    "previous_expected": "43e3250c956e2369db5f76afc0be02c1fb3b2d0b9024fcaab83fc7753765e2ae",
+    "reason": "Block 02: network identity panel for candidate",
+    "uploaded_snapshot": "43e3250c956e2369db5f76afc0be02c1fb3b2d0b9024fcaab83fc7753765e2ae"
+  },
+  "Console/Features/SpyderID/SpyderVaultChatView.swift": {
+    "expected": "654709c2e901687b24e68e93df16f689173c0333f82f0dc8f7f8e050813873ad",
+    "previous_expected": "6e3e0e4674bd735b83716f9533c29379251f706a3bb430de0ef3cdaaab129db6",
+    "reason": "existing file in user-provided snapshot; retained byte-for-byte",
+    "uploaded_snapshot": "654709c2e901687b24e68e93df16f689173c0333f82f0dc8f7f8e050813873ad"
+  },
+  "Console/Resources/en.lproj/Localizable.strings": {
+    "expected": "731ba577eda5679b19d424ebbae7651bf02ef68b41168d9c5c07ebd32fce489b",
+    "previous_expected": "965fee14386af23df7d3641085ae57105c985992cdd7c1ee218afa6697fd24a2",
+    "reason": "unified account block 01 continued: exact local service and identity lifecycle change",
+    "uploaded_snapshot": "965fee14386af23df7d3641085ae57105c985992cdd7c1ee218afa6697fd24a2"
+  },
+  "Console/Resources/ru.lproj/Localizable.strings": {
+    "expected": "c3b4c19b9a304b9ff2d9e9ac7c23ebfa7d1afe7da0051b946db0a4e0e665fc99",
+    "previous_expected": "7bab3dfb8d0e433d66cc3e2c9c18480e85db67de446f7c1aec7c7103c216235d",
+    "reason": "unified account block 01 continued: exact local service and identity lifecycle change",
+    "uploaded_snapshot": "7bab3dfb8d0e433d66cc3e2c9c18480e85db67de446f7c1aec7c7103c216235d"
+  },
+  "Console/Security/WalletAppLockPreference.swift": {
+    "expected": "7ad9befb23c9d2f2e160406c3b561e03b1d301693a888f032d14c26ac121e55b",
+    "previous_expected": "9ffee48b14cfe801c829d3fbde40d937b5af5a2835db5d8f2cb0115fe37c106d",
+    "reason": "existing file in user-provided snapshot; retained byte-for-byte",
+    "uploaded_snapshot": "7ad9befb23c9d2f2e160406c3b561e03b1d301693a888f032d14c26ac121e55b"
+  },
+  "Console/Security/WalletSessionPolicy.swift": {
+    "expected": "2a78ac9eb11449363ebdc4cbdb0c7b198c3d4b5265ebe4409f0a3dce17caf914",
+    "previous_expected": "c73b297331b9a6681e5602c6cb8ecfd6aed8ac66f970c3651da6f194a5f3580f",
+    "reason": "unified account block 01 continued: exact local service and identity lifecycle change",
+    "uploaded_snapshot": "c73b297331b9a6681e5602c6cb8ecfd6aed8ac66f970c3651da6f194a5f3580f"
+  },
+  "Console/Security/WalletVault.swift": {
+    "expected": "8528c04205c63a24feca9ad2851c006427a085295c3eaa50bf0a0f5991f0bfd1",
+    "previous_expected": "2dc50c5ca61cfb69fe755da672085e1d071adc88a92d35ad81217151e06ce2bc",
+    "reason": "unified account block 03: explicit Pass owner/session and recovery compatibility change",
+    "uploaded_snapshot": "36b90890852cc83a38f6396c923c6b6573228559a4488c3f6e4e033bf4339ff9"
+  },
+  "Console/WalletRootView.swift": {
+    "expected": "ae6aa72b64e42e5d71152b01dcbbef2906d5cca881a1007ce8490e6f45432da4",
+    "previous_expected": "83fcf2b4b40e7adb603058c435810b6e180ab849bbf150e2a6573cf7881b855f",
+    "reason": "unified account block 04: explicit candidate chat route, session and legacy isolation change",
+    "uploaded_snapshot": "52d3b6d77c06f31d7c9c7705c99927725bbf742f67d735e18c2e2bc6653c4ca5"
+  },
+  "Packages/NativeComposerKit/Sources/NativeComposerKit/Composer.swift": {
+    "expected": "4b0eb85088f905470c2fc35d2b17900f68c676de360f5540e12c2f8ade8d8597",
+    "previous_expected": "2443d7faa1fc82ba6f4f7d33349ab77dde9b80463809603dc00df94762524089",
+    "reason": "existing file in user-provided snapshot; retained byte-for-byte",
+    "uploaded_snapshot": "4b0eb85088f905470c2fc35d2b17900f68c676de360f5540e12c2f8ade8d8597"
+  },
+  "Packages/NativeComposerKit/Sources/NativeComposerKit/Configuration.swift": {
+    "expected": "364d08f5ec980d19841e3e5e3c4bbda7aa8fb40ca0159bb053e3d6c1213751d6",
+    "previous_expected": "7b52ce2cca196443b38bc94c53f626e2bdd5181004d144d9a66e412e4f2e4278",
+    "reason": "existing file in user-provided snapshot; retained byte-for-byte",
+    "uploaded_snapshot": "364d08f5ec980d19841e3e5e3c4bbda7aa8fb40ca0159bb053e3d6c1213751d6"
+  },
+  "Packages/SpyderCore/Sources/SpyderCore/LocalIdentityStore.swift": {
+    "expected": "4cb151514cdabcc35e8e301fbf85953bdbc8d8f3d9cfd1dc67d54d1d3d68f6cc",
+    "previous_expected": "0756dee8c64f95a2604f9863f62e7dea6fb79c8878d0b3496fa2769f9859010e",
+    "reason": "Block 02: restricted root-authorized account registration signatures",
+    "uploaded_snapshot": "0756dee8c64f95a2604f9863f62e7dea6fb79c8878d0b3496fa2769f9859010e"
+  },
+  "ci/tests/test_spyder_native_components_integration.py": {
+    "expected": "5195c7036298211d6defcf654305e35210406f701283121958ff5edfddccdc53",
+    "previous_expected": "4c5c67428f5b57fb8bbbc48ac4e5298ee1a9b5f3c361c84c83a04951e3089411",
+    "reason": "existing file in user-provided snapshot; retained byte-for-byte",
+    "uploaded_snapshot": "5195c7036298211d6defcf654305e35210406f701283121958ff5edfddccdc53"
+  },
+  "ci/tests/test_spyder_pass_block01.py": {
+    "expected": "8fec7bcbe88d230f89ef1efbda3d3625526013c212b7a1071a58e548d4346270",
+    "previous_expected": "10bfc78ba5f2148293b9b0db0d1b0f2256e77e81201fe215236d54317c9036bf",
+    "reason": "existing file in user-provided snapshot; retained byte-for-byte",
+    "uploaded_snapshot": "8fec7bcbe88d230f89ef1efbda3d3625526013c212b7a1071a58e548d4346270"
+  },
+  "ci/tests/test_spyder_vault_v2.py": {
+    "expected": "b68599dac8fed7f63150974f5b43e9f002dcb550e5e87800659c8163e1569734",
+    "previous_expected": "8dd7a095813d638491539b54ddda6b89f093d0cf97ec779b06a845829c07015b",
+    "reason": "existing file in user-provided snapshot; retained byte-for-byte",
+    "uploaded_snapshot": "b68599dac8fed7f63150974f5b43e9f002dcb550e5e87800659c8163e1569734"
+  },
+  "ci/tests/test_wallet_authentication_cleanup.py": {
+    "expected": "df09ce0321621257caec8a432c538b42cf4fc746631d7fd19c8c9ed6376bb9bc",
+    "previous_expected": "0abef8bbad258188863837b5be834f4cbbacbe6168e851eec430b7491db0b194",
+    "reason": "unified account block 01 source/test/localization update",
+    "uploaded_snapshot": "0abef8bbad258188863837b5be834f4cbbacbe6168e851eec430b7491db0b194"
+  },
+  "ci/tests/test_wallet_installation_session.py": {
+    "expected": "4cc30728a912e4a98d3cd82cd22ee0b457513c86ece574a0941b9fbe0768b373",
+    "previous_expected": "29c1661308c8f850c8ab16fec0e26acc83ac51d3ad6ab444cf89ad18b40a4b62",
+    "reason": "unified account block 03: explicit Pass owner/session and recovery compatibility change",
+    "uploaded_snapshot": "29c1661308c8f850c8ab16fec0e26acc83ac51d3ad6ab444cf89ad18b40a4b62"
+  },
+  "ci/tests/wallet_installation_session_driver.swift": {
+    "expected": "e31f7a68f229fd76da53fbcf353bf3d9167217ba6ba40bd6f2e8ba51225413e5",
+    "previous_expected": "3e545fdaae50f9042c97b2e5bcccf1818112f1fd5dc192d60dbb4fd820916e8c",
+    "reason": "unified account block 01 continued: exact local service and identity lifecycle change",
+    "uploaded_snapshot": "3e545fdaae50f9042c97b2e5bcccf1818112f1fd5dc192d60dbb4fd820916e8c"
+  }
+}

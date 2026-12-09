@@ -43,4 +43,40 @@ actor SpyderMessengerKeychain {
         return keys
     }
 }
+/// Device-local, non-synchronizing contact hints. No messages, secrets or trust
+/// decisions are written here. The native host verifies every restored contact.
+@MainActor enum SpyderKnownPeerKeychain {
+    static func store(chain: String, genesis: String, identity: String, device: String) -> SpyderKnownPeerStore {
+        var query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.spyder.wallet.messenger.peer-hints.v1",
+            kSecAttrAccount as String: "\(chain):\(genesis):\(identity):\(device)",
+            kSecAttrSynchronizable as String: false]
+        #if os(macOS)
+        query[kSecUseDataProtectionKeychain as String] = true
+        #endif
+        let base = query
+        return SpyderKnownPeerStore(load: {
+            var q = base; q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne
+            var item: CFTypeRef?
+            let status = SecItemCopyMatching(q as CFDictionary, &item)
+            if status == errSecItemNotFound { return nil }
+            guard status == errSecSuccess else { throw SpyderMessengerKeychain.Failure.keychain(status) }
+            guard let data = item as? Data, data.count <= 16_384 else { throw SpyderMessengerKeychain.Failure.invalid }
+            return data
+        }, save: { data in
+            guard data.count <= 16_384 else { throw SpyderMessengerKeychain.Failure.invalid }
+            let status = SecItemUpdate(base as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+            if status == errSecSuccess { return }
+            guard status == errSecItemNotFound else { throw SpyderMessengerKeychain.Failure.keychain(status) }
+            var add = base; add[kSecValueData as String] = data
+            #if os(macOS)
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            #else
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
+            #endif
+            let saved = SecItemAdd(add as CFDictionary, nil)
+            guard saved == errSecSuccess else { throw SpyderMessengerKeychain.Failure.keychain(saved) }
+        })
+    }
+}
 #endif

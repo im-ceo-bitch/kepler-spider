@@ -118,6 +118,11 @@ struct WalletOnboardingView: View {
                 if cloudBusy { cloudAttempt = UUID(); cloudBusy = false }
             }
         }
+        .onAppear {
+            if !isAddingAccount, access.finishingSetup, access.unlocked, step == .start {
+                finishLocalSetup()
+            }
+        }
         .onDisappear { identityJob?.cancel(); identityContext?.invalidate(); access.cancelStoredRecovery() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, step == .complete, identityEligible, !identityConnected, identityStatus.isEmpty { connectIdentity() }
@@ -163,11 +168,15 @@ struct WalletOnboardingView: View {
             Text(isAddingAccount ? "Создай отдельный кошелёк или восстанови существующий. Ключи других кошельков останутся на устройстве." : "Твои активы, цифровая личность и личные данные в одном месте.")
                 .font(.body).foregroundStyle(WalletTheme.secondary).multilineTextAlignment(.center)
             if !isAddingAccount {
-                Text("Spyder ID и Vault настраиваются автоматически вместе с первым кошельком.")
+                Text("Создание кошелька включает локальную настройку Spyder ID и Spider Pass. Подтверждение в сети — отдельный шаг.")
                     .font(.subheadline).foregroundStyle(WalletTheme.secondary).multilineTextAlignment(.center)
             }
             Spacer(minLength: 24)
-            Button("Создать новый кошелёк") { create() }.buttonStyle(SpyderActionButtonStyle())
+            if isAddingAccount {
+                Button("Создать новый кошелёк") { create() }.buttonStyle(SpyderActionButtonStyle())
+            } else {
+                Button("Создать Spyder ID") { create() }.buttonStyle(SpyderActionButtonStyle())
+            }
             if isAddingAccount {
                 Button("Импорт отдельного кошелька") { identityImport = false; recovery.reset(count: 12); step = .importWallet }
                     .buttonStyle(SpyderActionButtonStyle(.secondary))
@@ -234,7 +243,7 @@ struct WalletOnboardingView: View {
 
     private var backup: some View {
         VStack(alignment: .leading, spacing: 19) {
-            heading("Фраза восстановления", subtitle: "Запиши слова на бумаге в правильном порядке. Они нужны для восстановления кошелька.")
+            heading("Фраза восстановления", subtitle: isAddingAccount ? "Запиши слова на бумаге в правильном порядке. Они нужны для восстановления кошелька." : "Запиши слова на бумаге в правильном порядке. Они нужны для восстановления Spyder ID и основного кошелька.")
             Label("24 слова · Spyder ID", systemImage: "key.horizontal").font(.subheadline)
             ProgressView(value: 0.5).tint(WalletTheme.accent)
             WalletCard {
@@ -481,8 +490,8 @@ struct WalletOnboardingView: View {
             Image(systemName: "checkmark").font(.largeTitle.weight(.semibold))
                 .foregroundStyle(WalletTheme.contrast).frame(width: 84, height: 84)
                 .background(WalletTheme.accent, in: Circle())
-            Text(identityEligible && !identityConnected ? "Настройка Spyder ID" : "Всё готово").font(.largeTitle.weight(.semibold)).foregroundStyle(WalletTheme.ink)
-            Text(identityEligible && !identityConnected ? "Кошелёк сохранён. Завершаем защищённую настройку." : "Твой Spyder Wallet готов к использованию.")
+            Text(LocalizedStringKey(identityEligible ? (identityConnected ? "Spyder ID создан локально" : "Настройка Spyder ID") : "Кошелёк готов")).font(.largeTitle.weight(.semibold)).foregroundStyle(WalletTheme.ink)
+            Text(LocalizedStringKey(identityEligible ? (identityConnected ? "Локальная настройка завершена. Регистрация в сети и публичное имя пока не подтверждены." : "Кошелёк сохранён. Завершаем защищённую локальную настройку.") : "Твой кошелёк готов к использованию."))
                 .font(.body).foregroundStyle(WalletTheme.secondary).multilineTextAlignment(.center)
             VStack(alignment: .leading, spacing: 8) {
                 Text("Название кошелька").font(.subheadline.weight(.medium))
@@ -502,7 +511,9 @@ struct WalletOnboardingView: View {
                 WalletCard {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Spyder ID").font(.headline)
-                        Text(identityConnected ? "Spyder ID и личный Vault готовы на этом устройстве." : "Spyder ID и Vault настраиваются автоматически. Подтвердите доступ кодом устройства или Face ID.").font(.footnote)
+                        Text(LocalizedStringKey(identityConnected ? "Spyder ID и личное хранилище Spider Pass настроены на этом устройстве." : "Подтверди локальную настройку кодом устройства или Face ID.")).font(.footnote)
+                        Label("Регистрация в сети не подтверждена", systemImage: "clock")
+                            .font(.footnote).foregroundStyle(WalletTheme.secondary)
                         if identityBusy { ProgressView() }
                         else if !identityConnected {
                             Button("Повторить настройку") { connectIdentity() }.buttonStyle(SpyderActionButtonStyle(.secondary))
@@ -513,16 +524,24 @@ struct WalletOnboardingView: View {
             }
             Text("Резервное копирование в iCloud Keychain доступно в настройках безопасности.")
                 .font(.footnote).foregroundStyle(WalletTheme.secondary)
-            Button(identityEligible && !identityConnected ? "Продолжить только с кошельком" : "Открыть Spyder Wallet") {
+            Button(LocalizedStringKey(!access.financialServiceEnabled ? "Открыть Spyder ID" : (identityEligible && !identityConnected ? "Продолжить только с кошельком" : "Открыть Spyder Wallet"))) {
+                guard access.unlocked else { return }
                 access.renameActive(walletName)
                 access.finishSetup()
                 onComplete?()
-            }.buttonStyle(SpyderActionButtonStyle()).disabled(identityBusy)
+            }.buttonStyle(SpyderActionButtonStyle()).disabled(identityBusy || !access.unlocked)
+            if !isAddingAccount, identityConnected, access.financialServiceEnabled, access.accounts.count == 1 {
+                Button("Продолжить без активации кошелька") {
+                    if access.finishIdentityOnlySetup() { onComplete?() }
+                }.buttonStyle(SpyderActionButtonStyle(.secondary)).disabled(identityBusy || !access.unlocked)
+                Text("Фраза восстановления сохранена. Кошелёк можно активировать позже без создания новой личности.")
+                    .font(.footnote).foregroundStyle(WalletTheme.secondary).multilineTextAlignment(.center)
+            }
         }.frame(maxWidth: .infinity).padding(.vertical, 24).foregroundStyle(WalletTheme.ink)
     }
 
     private func connectIdentity() {
-        guard identityEligible, !identityBusy else { return }
+        guard identityEligible, !identityBusy, access.unlocked else { return }
         let accounts = access.accounts.map(\.id)
         let context = LAContext()
         identityContext = context
@@ -531,7 +550,8 @@ struct WalletOnboardingView: View {
             defer { context.invalidate(); if !Task.isCancelled { identityBusy = false; identityContext = nil } }
             do {
                 _ = try await SpyderPersonalSetup.shared.prepare(accounts: accounts, context: context)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, access.unlocked, access.accounts.map(\.id) == accounts else { return }
+                access.refreshIdentityBinding()
                 identityConnected = true
             } catch {
                 if !Task.isCancelled { identityStatus = error.localizedDescription }

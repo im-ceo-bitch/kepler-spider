@@ -148,3 +148,46 @@ extension PersonalIdentityStore {
         return SignedCommunicationDeviceBinding(binding: binding, signature: CommunicationDeviceBinding.hex(try key.signature(for: message)))
     }
 }
+
+extension PersonalIdentityStore {
+    /// Deterministically separate the initial controller from recovery and wallet keys.
+    public static func networkController(phrase: String) throws -> String {
+        let canonical = try PersonalIdentity.canonicalPhrase(phrase)
+        let key = try Curve25519.Signing.PrivateKey(rawRepresentation: PersonalIdentity.derive(canonical, purpose: "network-controller.names.v1").withUnsafeBytes { Data($0) })
+        return IdentityNetworkOperation.hex(key.publicKey.rawRepresentation)
+    }
+    /// Caller must independently verify the payload via Light Node and obtain
+    /// user presence before revealing the root. Only the three setup mutations
+    /// are supported. No seed or private key crosses this API or the wire.
+    public static func signNetworkSetup(phrase: String, payload: IdentityNetworkOperation,
+                                        expectedGenesis: String, expectedIdentity: String, expectedDevice: String,
+                                        expectedName: String?, height: UInt64, context: LAContext) throws -> Data {
+        let canonical = try PersonalIdentity.canonicalPhrase(phrase)
+        let root = try PersonalIdentity.root(canonical)
+        guard IdentityNetworkOperation.hex(root.publicKey.rawRepresentation) == expectedIdentity else { throw PersonalIdentityError.invalidCredential }
+        let controller = try Curve25519.Signing.PrivateKey(rawRepresentation: PersonalIdentity.derive(canonical, purpose: "network-controller.names.v1").withUnsafeBytes { Data($0) })
+        let bytes = try payload.signingBytes(expectedGenesis: expectedGenesis, expectedIdentity: expectedIdentity, expectedDevice: expectedDevice,
+            expectedController: IdentityNetworkOperation.hex(controller.publicKey.rawRepresentation), expectedName: expectedName, height: height)
+        var q = query(.wallet); q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne; q[kSecUseAuthenticationContext as String] = context
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(q as CFDictionary, &result)
+        guard status == errSecSuccess, let data = result as? Data else { throw PersonalIdentityError.keychain(status) }
+        let credential = try JSONDecoder().decode(PersonalLocalCredential.self, from: data)
+        try credential.validate(role: .wallet)
+        guard credential.certificate.identityID == expectedIdentity, IdentityConsensusPairing.deviceKey(credential.certificate) == expectedDevice else { throw PersonalIdentityError.invalidCredential }
+        var proof: String?
+        switch payload.operation.kind {
+        case "identity_register": proof = IdentityNetworkOperation.hex(try controller.signature(for: IdentityNetworkOperation.proofBytes(bytes)))
+        case "device_enroll":
+            let device = try Curve25519.Signing.PrivateKey(rawRepresentation: credential.devicePrivateKey)
+            proof = IdentityNetworkOperation.hex(try device.signature(for: IdentityNetworkOperation.proofBytes(bytes)))
+        case "name_claim": proof = nil
+        default: throw PersonalIdentityError.invalidCredential
+        }
+        struct Envelope: Encodable { let payload: IdentityNetworkOperation; let signature: String; let key_proof: String? }
+        let envelope = Envelope(payload: payload, signature: IdentityNetworkOperation.hex(try root.signature(for: bytes)), key_proof: proof)
+        let wire = try JSONEncoder().encode(envelope)
+        guard wire.count <= 4096 else { throw PersonalIdentityError.invalidCredential }
+        return wire
+    }
+}

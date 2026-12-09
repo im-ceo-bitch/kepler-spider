@@ -13,6 +13,8 @@ struct SpyderSeedBackupView: View {
     @State private var pending: Data?
     @State private var message: String?
     @State private var exportAccount: String?
+    @State private var exportSession: UUID?
+    @State private var importSession: UUID?
     var body: some View {
         Form {
             Section("Spyder ID") {
@@ -22,18 +24,18 @@ struct SpyderSeedBackupView: View {
             }
             Section(sidText("Экспорт", "Export")) {
                 Button(sidText("Подготовить зашифрованную копию", "Prepare encrypted backup")) { confirm = true }
-                    .disabled(!store.unlocked || !wallet.unlocked)
+                    .disabled(!store.unlocked || !wallet.unlocked || store.binding == nil)
                 if doc != nil {
                     Button(sidText("Сохранить файл", "Save file")) { exporting = true }
-                        .disabled(!store.unlocked || exportAccount != store.binding?.accountID)
+                        .disabled(!store.unlocked || exportAccount != store.binding?.accountID || exportSession != store.passSession)
                 }
             }
             Section(sidText("Восстановление", "Restore")) {
-                Text(sidText("Сначала восстановите кошелёк с той же seed-фразой. Записи из файла добавляются в текущий сейф, а не заменяют его.", "Restore the wallet with the same seed phrase first. File items are merged into the current vault, not replaced."))
-                Button(sidText("Выбрать файл", "Choose file")) { importing = true }.disabled(!store.unlocked || !wallet.unlocked)
+                Text(sidText("Сначала восстановите Spyder ID с той же seed-фразой. Записи из файла добавляются в текущий сейф, а не заменяют его.", "Restore Spyder ID with the same seed phrase first. File items are merged into the current vault, not replaced."))
+                Button(sidText("Выбрать файл", "Choose file")) { importSession = store.passSession; importing = true }.disabled(!store.unlocked || !wallet.unlocked || store.binding == nil)
                 if pending != nil {
                     Button(sidText("Восстановить через Spyder ID", "Restore with Spyder ID")) {
-                        guard let data = pending, store.unlocked, wallet.unlocked else { return }
+                        guard let data = pending, store.unlocked, wallet.unlocked, importSession == store.passSession else { return }
                         do { let count = try store.seedRestore(data); pending = nil; message = "\(count) " + sidText("записей прочитано", "items read") }
                         catch { message = sidText("Неверная фраза или повреждённый файл. Сейф не изменён.", "Wrong phrase or damaged file. Vault unchanged.") }
                     }
@@ -47,22 +49,33 @@ struct SpyderSeedBackupView: View {
                 guard store.unlocked, wallet.unlocked else { return }
                 do {
                     let result = try store.seedBackup()
-                    doc = SIDTransferDocument(data: result.data); exportIDs = result.passkeyIDs; exportAccount = store.binding?.accountID; message = nil
+                    doc = SIDTransferDocument(data: result.data); exportIDs = result.passkeyIDs; exportAccount = store.binding?.accountID; exportSession = store.passSession; message = nil
                 } catch { message = error.localizedDescription }
             }
             Button(sidText("Отмена", "Cancel"), role: .cancel) {}
         }
         .fileExporter(isPresented: $exporting, document: doc, contentType: .data, defaultFilename: "Spyder-Vault-seed-v1.spyderid") { result in
             switch result {
-            case .success:
-                if store.unlocked { do { try store.markPasskeysBackedUp(exportIDs) } catch { message = error.localizedDescription; return } }
-                message = sidText("Файл экспортирован. Храните резервную копию в надёжном месте.", "File exported. Keep the backup somewhere safe.")
+            case .success(let url):
+                guard store.unlocked, wallet.unlocked, exportSession == store.passSession,
+                      exportAccount == store.binding?.accountID, let expected = doc?.data else { reset(); return }
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                do {
+                    let file = try FileHandle(forReadingFrom: url); defer { try? file.close() }
+                    let actual = try file.read(upToCount: expected.count + 1) ?? Data()
+                    guard actual == expected else { throw SpyderIDFailure.storage }
+                    try store.markPasskeysBackedUp(exportIDs)
+                    message = sidText("Файл записан и проверен. Пробное восстановление ещё не выполнено.", "File written and verified. A recovery test has not been performed.")
+                } catch {
+                    message = sidText("Не удалось подтвердить копию. Не удаляйте исходный сейф.", "Could not verify backup. Keep the original vault.")
+                }
             case .failure(let error): message = error.localizedDescription
             }
-            doc = nil; exportIDs = []; exportAccount = nil
+            doc = nil; exportIDs = []; exportAccount = nil; exportSession = nil
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
-            guard store.unlocked, wallet.unlocked else { return }
+            guard store.unlocked, wallet.unlocked, importSession == store.passSession else { return }
             do {
                 let url = try result.get(); let accessed = url.startAccessingSecurityScopedResource()
                 defer { if accessed { url.stopAccessingSecurityScopedResource() } }
@@ -76,6 +89,8 @@ struct SpyderSeedBackupView: View {
         .onChange(of: store.binding?.accountID) { _, _ in reset() }
         .onChange(of: store.unlocked) { _, open in if !open { reset() } }
         .onChange(of: phase) { _, value in if value == .background { reset() } }
+        .onChange(of: store.passSession) { _, _ in reset() }
+        .onDisappear { reset() }
     }
-    private func reset() { doc = nil; pending = nil; exportIDs = []; exportAccount = nil; confirm = false; exporting = false; importing = false; message = nil }
+    private func reset() { doc = nil; pending = nil; exportIDs = []; exportAccount = nil; exportSession = nil; importSession = nil; confirm = false; exporting = false; importing = false; message = nil }
 }

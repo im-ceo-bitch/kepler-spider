@@ -37,3 +37,23 @@ struct SpyderPersonalBinding: Codable, Equatable {
         return accounts
     }
 }
+
+/// Publication guard for a decrypted Pass session. The financial selection is
+/// intentionally absent. A first authenticated provisioning may introduce the
+/// binding; a legacy session may remain unbound only when no binding exists.
+struct SpyderPassOpenTicket {
+    let epoch: UUID
+    let accounts: [String]
+    let initialBinding: SpyderPersonalBinding?
+
+    func permits(epoch: UUID, authorizedIDs: [String], persisted: SpyderPersonalBinding?,
+                 returned: SpyderPersonalBinding?, ready: Bool, unlocked: Bool, foreground: Bool) -> Bool {
+        guard self.epoch == epoch, ready, unlocked, foreground, !accounts.isEmpty else { return false }
+        guard persisted == returned else { return false }
+        if let initialBinding, initialBinding != returned { return false }
+        if let returned {
+            return accounts.contains(returned.accountID) && authorizedIDs.contains(returned.accountID)
+        }
+        return initialBinding == nil && accounts == authorizedIDs
+    }
+}
