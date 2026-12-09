@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Public mobile OAuth client configuration. Never contains a client secret or gateway token.
 struct PassSIWCConfiguration: Equatable, Sendable {
@@ -112,14 +115,28 @@ struct PassSIWCResponseParser {
     private var pending = Data()
     private var afterCR = false
     private var firstLine = true
+    private var requireFramingEvidence = false
+    private var sawFraming = false
+
+    init() {}
+    init(contentType: String?) throws {
+        try Self.validateContentType(contentType)
+        requireFramingEvidence = Self.mediaType(contentType) == nil
+    }
 
     static func invalid(_ reason: String) -> PassChatGPTError {
         PassChatGPTError(code:"INVALID_MODEL_RESPONSE", diagnostic:"MODEL_RESPONSE · HTTP 200 · " + reason)
     }
+    private static func mediaType(_ value: String?) -> String? {
+        guard let media = value?.split(separator:";", maxSplits:1, omittingEmptySubsequences:false).first?.trimmingCharacters(in:.whitespacesAndNewlines).lowercased(), !media.isEmpty else { return nil }
+        return media
+    }
     static func validateContentType(_ value: String?) throws {
-        let media = value?.split(separator:";",maxSplits:1).first?.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+        // Missing metadata is not a protocol failure by itself. The byte parser
+        // still requires valid SSE framing, a completed event and nonempty text.
+        guard let media = mediaType(value) else { return }
         guard media == "text/event-stream" else {
-            let reason = media == "application/json" ? "UNEXPECTED_JSON" : media == "text/html" ? "UNEXPECTED_HTML" : media == nil ? "MISSING_CONTENT_TYPE" : "UNEXPECTED_CONTENT_TYPE"
+            let reason = media == "application/json" ? "UNEXPECTED_JSON" : media == "text/html" ? "UNEXPECTED_HTML" : "UNEXPECTED_CONTENT_TYPE"
             throw invalid(reason)
         }
     }
@@ -141,6 +158,19 @@ struct PassSIWCResponseParser {
         var line=raw
         if firstLine {firstLine=false; if line.hasPrefix("\u{FEFF}"){line.removeFirst()}}
         if line.isEmpty { try flush(); return }
+        if requireFramingEvidence && !sawFraming {
+            // On a headerless response, fail closed on a non-SSE first line.
+            // Do not echo the response body in diagnostics.
+            if line.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty { return }
+            let field = line.split(separator:":",maxSplits:1,omittingEmptySubsequences:false).first.map(String.init) ?? ""
+            if line.hasPrefix(":") || ["data", "event", "id", "retry"].contains(field) {
+                sawFraming = true
+            } else {
+                let prefix = line.trimmingCharacters(in:.whitespacesAndNewlines)
+                let reason = prefix.hasPrefix("<") ? "HEADERLESS_HTML" : prefix.hasPrefix("{") || prefix.hasPrefix("[") ? "HEADERLESS_JSON" : "HEADERLESS_NOT_SSE"
+                throw Self.invalid(reason)
+            }
+        }
         if line.hasPrefix(":") {return}
         let fields=line.split(separator:":",maxSplits:1,omittingEmptySubsequences:false)
         guard let field=fields.first else{return}
@@ -196,6 +226,7 @@ struct PassSIWCResponseParser {
     mutating func finish() throws -> String {
         if !pending.isEmpty {try consumePending()}
         try flush()
+        if requireFramingEvidence && !sawFraming { throw Self.invalid("HEADERLESS_EMPTY_BODY") }
         guard completed else {throw Self.invalid("MISSING_COMPLETION")}
         guard !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {throw Self.invalid("EMPTY_OUTPUT_TEXT")}
         return text
@@ -224,6 +255,9 @@ enum PassSIWCDiagnostics {
         let code: String
         if stage == .refresh && remote == "invalid_grant" { code = "AUTH_EXPIRED" }
         else if stage == .tokenExchange && remote == "invalid_grant" { code = "AUTH_CODE_EXPIRED" }
+        else if remote == "subscription_sharing_usage_limit_exceeded" { code = "USAGE_LIMIT" }
+        else if remote == "subscription_sharing_invalid_user" || remote == "token_expired" { code = "AUTH_EXPIRED" }
+        else if ["subscription_sharing_user_not_eligible", "subscription_sharing_route_not_supported", "chatpass_v2_scope_not_authorized", "chatpass_v2_invalid_authorization_context"].contains(remote ?? "") { code = "PLAN_ACCESS_DENIED" }
         else if status == 401 { code = stage == .catalog || stage == .inference || stage == .refresh ? "AUTH_EXPIRED" : "OAUTH_REQUEST_FAILED" }
         else if status == 429 { code = "USAGE_LIMIT" }
         else if status == 403 { code = "PLAN_ACCESS_DENIED" }
@@ -234,5 +268,122 @@ enum PassSIWCDiagnostics {
         if let known = error as? PassChatGPTError { return PassChatGPTError(code: known.code, diagnostic: known.diagnostic ?? stage.rawValue + " · " + known.code) }
         if let network = error as? URLError { return PassChatGPTError(code: "NETWORK_FAILURE", diagnostic: stage.rawValue + " · URLSession \(network.code.rawValue)") }
         return PassChatGPTError(code: "INVALID_SERVER_RESPONSE", diagnostic: stage.rawValue + " · INVALID_SERVER_RESPONSE")
+    }
+}
+
+/// Bounded streaming transport. Uses the same Foundation data-task delegate on iOS
+/// and in the local HTTP integration tests; no credential or response body is logged.
+final class PassSIWCInferenceTransport: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var task: URLSessionDataTask?
+    private var cancelled = false
+    // All fields below are owned by the serial URLSession delegate queue after start.
+    private var continuation: CheckedContinuation<String, Error>?
+    private var parser: PassSIWCResponseParser?
+    private var failure: PassChatGPTError?
+    private var status: Int?
+    private var received = 0
+    private var errorData = Data()
+    private var requestID: String?
+    private var clientID = ""
+    private var media = "unknown"
+
+    static func configuration() -> URLSessionConfiguration {
+        let c = URLSessionConfiguration.ephemeral
+        c.urlCache = nil; c.httpCookieStorage = nil; c.httpShouldSetCookies = false
+        c.urlCredentialStorage = nil; c.requestCachePolicy = .reloadIgnoringLocalCacheData
+        c.timeoutIntervalForRequest = 45; c.timeoutIntervalForResource = 120
+        return c
+    }
+    static func request(prompt: String, model: String, access: String) throws -> URLRequest {
+        guard PassChatGPTStatus.validModel(model), !prompt.isEmpty, prompt.utf8.count <= PassChatGPTClient.maxPromptBytes, !access.isEmpty else { throw PassChatGPTError(code:"INVALID_ACTION") }
+        var request = URLRequest(url: URL(string: "https://api.openai.com/v1/responses")!)
+        request.httpMethod = "POST"
+        request.setValue("Bearer " + access, forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        request.setValue("spyder-" + UUID().uuidString.lowercased(), forHTTPHeaderField: "X-Client-Request-Id")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["model":String(model.dropFirst(7)),"input":[["role":"user","content":prompt]],"store":false,"stream":true])
+        return request
+    }
+    static func execute(_ request: URLRequest, configuration: URLSessionConfiguration = configuration()) async throws -> String {
+        let transport = PassSIWCInferenceTransport()
+        return try await withTaskCancellationHandler(operation: {
+            try await withCheckedThrowingContinuation { continuation in
+                transport.start(request, configuration: configuration, continuation: continuation)
+            }
+        }, onCancel: { transport.cancel() })
+    }
+    private func start(_ request: URLRequest, configuration: URLSessionConfiguration, continuation: CheckedContinuation<String, Error>) {
+        clientID = request.value(forHTTPHeaderField: "X-Client-Request-Id") ?? ""
+        let queue = OperationQueue(); queue.maxConcurrentOperationCount = 1
+        let session = URLSession(configuration: configuration, delegate: self, delegateQueue: queue)
+        let task = session.dataTask(with: request)
+        lock.lock()
+        if cancelled {
+            lock.unlock(); session.invalidateAndCancel(); continuation.resume(throwing: CancellationError()); return
+        }
+        self.continuation = continuation; self.task = task
+        lock.unlock()
+        task.resume()
+    }
+    private func cancel() {
+        lock.lock(); cancelled = true; let current = task; lock.unlock(); current?.cancel()
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        guard let http = response as? HTTPURLResponse else {
+            failure = PassChatGPTError(code:"NETWORK_FAILURE", diagnostic:"MODEL_RESPONSE · NON_HTTP_RESPONSE"); completionHandler(.cancel); return
+        }
+        status = http.statusCode
+        if let id = http.value(forHTTPHeaderField:"x-request-id"), id.range(of:"^req_[A-Za-z0-9_-]{1,100}$", options:.regularExpression) != nil { requestID = id }
+        let raw = http.value(forHTTPHeaderField:"Content-Type")
+        let type = raw?.split(separator:";", maxSplits:1).first?.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+        switch type { case nil, "": media = "missing"; case "text/event-stream": media = "sse"; case "application/json": media = "json"; case "text/html": media = "html"; default: media = "other" }
+        if http.statusCode == 200 {
+            do { parser = try PassSIWCResponseParser(contentType: raw) }
+            catch { failure = PassSIWCDiagnostics.local(.inference,error) }
+        }
+        completionHandler(.allow)
+    }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        received += data.count
+        if status != 200 || failure != nil {
+            if errorData.count < 16_384 { errorData.append(data.prefix(16_384-errorData.count)) }
+            if received > 16_384 { dataTask.cancel() }
+            return
+        }
+        do {
+            for byte in data { try parser?.feed(byte) }
+        } catch {
+            failure = PassSIWCDiagnostics.local(.inference,error); dataTask.cancel()
+        }
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let continuation else { return }
+        self.continuation = nil
+        lock.lock(); let wasCancelled = cancelled; self.task = nil; lock.unlock()
+        defer { session.finishTasksAndInvalidate() }
+        if wasCancelled { continuation.resume(throwing:CancellationError()); return }
+        do {
+            if let status, status != 200 { throw PassSIWCDiagnostics.http(.inference,status:status,body:errorData) }
+            if let failure {
+                if PassSIWCDiagnostics.serverCode(errorData) != nil {
+                    throw PassSIWCDiagnostics.http(.inference,status:200,body:errorData)
+                }
+                throw failure
+            }
+            if let error { throw error }
+            guard var parser else { throw PassSIWCResponseParser.invalid("NO_HTTP_RESPONSE") }
+            continuation.resume(returning:try parser.finish())
+        } catch {
+            let e = PassSIWCDiagnostics.local(.inference,error)
+            var fields = [e.diagnostic ?? e.code, "CT=\(media)", "BYTES=\(received)"]
+            if let requestID { fields.append(requestID) }
+            if clientID.range(of:"^spyder-[a-f0-9-]{36}$",options:.regularExpression) != nil { fields.append(clientID) }
+            continuation.resume(throwing:PassChatGPTError(code:e.code,diagnostic:fields.joined(separator:" · ")))
+        }
     }
 }

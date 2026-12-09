@@ -1,6 +1,12 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 @main struct Test {
-    static func main() throws {
+    static func main() async throws {
+        if CommandLine.arguments.count == 2 {
+            try await transportTests(base: CommandLine.arguments[1]); return
+        }
         var n=0
         func check(_ value:Bool,_ msg:String) {precondition(value,msg);n+=1}
         let config=try PassSIWCConfiguration(clientID:"oaiapp_fixture",redirect:"https://wallet.example.org/auth/callback")
@@ -60,6 +66,25 @@ import Foundation
         for (body,reason) in broken {do {_=try wire(body);preconditionFailure("invalid stream accepted")} catch let error as PassChatGPTError {check(error.diagnostic=="MODEL_RESPONSE · HTTP 200 · "+reason,"stream failure reason")}}
         for (raw,reason) in [("application/json","UNEXPECTED_JSON"),("text/html","UNEXPECTED_HTML"),("text/event-streaming","UNEXPECTED_CONTENT_TYPE")] {do {try PassSIWCResponseParser.validateContentType(raw);preconditionFailure("wrong content type")} catch let error as PassChatGPTError {check(error.diagnostic=="MODEL_RESPONSE · HTTP 200 · "+reason,"media type reason")}}
         try PassSIWCResponseParser.validateContentType("Text/Event-Stream; charset=utf-8");check(true,"SSE media type")
+        // Regression: HTTP 200 with no Content-Type on a real device.
+        func httpWire(_ body: String, media: String?) throws -> String {
+            var p = try PassSIWCResponseParser(contentType: media)
+            for b in body.utf8 { try p.feed(b) }
+            return try p.finish()
+        }
+        let validWire = "data: " + delta + "\n\ndata: " + end + "\n\n"
+        for media: String? in [nil, "", "  ", "text/event-stream; charset=utf-8"] {
+            check((try? httpWire(validWire, media:media)) == "hello", "valid response with optional header")
+            check((try? httpWire("\u{FEFF}: heartbeat\r\n\r\nevent: response.completed\r\ndata: " + finalText + "\r\n\r\n", media:media)) == "Привет 👋", "terminal text with optional header")
+        }
+        let headerlessFailures = [("", "HEADERLESS_EMPTY_BODY"), ("\n \n", "HEADERLESS_EMPTY_BODY"), ("<html>private</html>", "HEADERLESS_HTML"), ("{\"private\":true}", "HEADERLESS_JSON"), ("[]", "HEADERLESS_JSON"), ("private text", "HEADERLESS_NOT_SSE"), ("data: " + delta + "\n\n", "MISSING_COMPLETION"), ("data: " + end + "\n\n", "EMPTY_OUTPUT_TEXT"), ("data: broken\n\n", "INVALID_EVENT_JSON"), ("data: [DONE]\n\n", "MISSING_COMPLETION"), (": heartbeat\n\n", "MISSING_COMPLETION")]
+        for (body, reason) in headerlessFailures {
+            do { _ = try httpWire(body, media:nil); preconditionFailure("invalid headerless body accepted") }
+            catch let error as PassChatGPTError { check(error.diagnostic == "MODEL_RESPONSE · HTTP 200 · " + reason, "headerless diagnostic") }
+        }
+        check((try? httpWire(validWire, media:"text/html")) == nil, "explicit HTML rejected even with SSE body")
+        check((try? httpWire(validWire, media:"application/json")) == nil, "explicit JSON rejected even with SSE body")
+        check((try? httpWire("<html>\n" + validWire, media:nil)) == nil, "reject disguised HTML")
         let terminalErrors=[("subscription_sharing_usage_limit_exceeded","USAGE_LIMIT"),("subscription_sharing_user_not_eligible","PLAN_ACCESS_DENIED"),("token_expired","AUTH_EXPIRED"),("subscription_sharing_usage_unavailable","INVALID_MODEL_RESPONSE")]
         for (code,expected) in terminalErrors {let body=try JSONSerialization.data(withJSONObject:["type":"response.failed","response":["error":["code":code,"message":"secret must not be shown"]]]);do {_=try stream([delta,String(decoding:body,as:UTF8.self)]);preconditionFailure("failed stream accepted")} catch let error as PassChatGPTError {check(error.code==expected && error.diagnostic=="MODEL_RESPONSE · HTTP 200 · STREAM_FAILED · "+code,"server error code retained")}}
         let incomplete=#"{"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}}"#
@@ -108,4 +133,37 @@ import Foundation
         check(PassSIWCDiagnostics.local(.tokenExchange,exchange).diagnostic==exchange.diagnostic,"preserve original error")
         print("PASS \(n) mobile SIWC contract scenarios")
     }
+    static func transportTests(base: String) async throws {
+        let built = try PassSIWCInferenceTransport.request(prompt:"fixture prompt",model:"openai/gpt-fixture",access:"fixture-token")
+        precondition(built.url?.absoluteString == "https://api.openai.com/v1/responses")
+        precondition(built.httpMethod == "POST")
+        precondition(built.value(forHTTPHeaderField:"Authorization") == "Bearer fixture-token")
+        let body = try JSONSerialization.jsonObject(with:built.httpBody!) as! [String:Any]
+        precondition(body["model"] as? String == "gpt-fixture" && body["stream"] as? Bool == true && body["store"] as? Bool == false)
+        func request(_ route:String) -> URLRequest { var r = built; r.url = URL(string:base+route)!; return r }
+        for route in ["/sse", "/headerless", "/terminal"] {
+            let answer = try await PassSIWCInferenceTransport.execute(request(route))
+            precondition(answer == "OK", "unexpected transport result")
+        }
+        let cases:[(String,String,String)] = [
+            ("/empty","INVALID_MODEL_RESPONSE","HEADERLESS_EMPTY_BODY"),
+            ("/html","INVALID_MODEL_RESPONSE","UNEXPECTED_HTML"),
+            ("/truncated","INVALID_MODEL_RESPONSE","MISSING_COMPLETION"),
+            ("/limit","USAGE_LIMIT","subscription_sharing_usage_limit_exceeded"),
+            ("/json-error","USAGE_LIMIT","subscription_sharing_usage_limit_exceeded"),
+            ("/redirect","INVALID_MODEL_RESPONSE","HTTP 302"),
+            ("/failed","PLAN_ACCESS_DENIED","subscription_sharing_user_not_eligible")]
+        for (path,code,reason) in cases {
+            do { _ = try await PassSIWCInferenceTransport.execute(request(path)); preconditionFailure("transport accepted invalid response: " + path) }
+            catch let e as PassChatGPTError {
+                precondition(e.code == code && e.diagnostic?.contains(reason) == true && e.diagnostic?.contains("BYTES=") == true && e.diagnostic?.contains("req_fixture") == true && e.diagnostic?.contains("spyder-") == true, "unexpected diagnostic: " + (e.diagnostic ?? e.code))
+                precondition(e.diagnostic?.contains("never-log-this") != true && e.diagnostic?.contains("fixture-token") != true)
+            }
+        }
+        let pending = Task { try await PassSIWCInferenceTransport.execute(request("/slow")) }
+        try await Task.sleep(nanoseconds:100_000_000); pending.cancel()
+        do { _ = try await pending.value; preconditionFailure("cancel accepted") } catch is CancellationError {}
+        print("PASS 11 HTTP transport integration scenarios (local HTTP fixture)")
+    }
+
 }

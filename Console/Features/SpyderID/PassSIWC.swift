@@ -251,17 +251,9 @@ private enum PassSIWCKeychain {
         }
     }
     private func response(_ prompt:String,model:String,value:PassSIWCCredential) async throws -> String {
-        guard PassChatGPTStatus.validModel(model),!prompt.isEmpty,prompt.utf8.count<=PassChatGPTClient.maxPromptBytes else{throw PassChatGPTError(code:"INVALID_ACTION")}
-        var req=URLRequest(url:URL(string:"https://api.openai.com/v1/responses")!);req.httpMethod="POST";req.setValue("Bearer "+value.access,forHTTPHeaderField:"Authorization");req.setValue("application/json",forHTTPHeaderField:"Content-Type");req.setValue("text/event-stream",forHTTPHeaderField:"Accept")
-        req.httpBody=try JSONSerialization.data(withJSONObject:["model":String(model.dropFirst(7)),"input":[["role":"user","content":prompt]],"store":false,"stream":true])
-        let (bytes,res)=try await session.bytes(for:req);guard let http=res as? HTTPURLResponse else{throw PassChatGPTError(code:"NETWORK_FAILURE")}
-        guard http.statusCode==200 else{if http.statusCode==401{verifiedModel=nil;forceRefresh=true};let body=(try? await errorBody(bytes)) ?? Data();try Task.checkCancellation();throw PassSIWCDiagnostics.http(.inference,status:http.statusCode,body:body)}
-        try PassSIWCResponseParser.validateContentType(http.value(forHTTPHeaderField:"Content-Type"))
-        var parser=PassSIWCResponseParser()
-        do {
-            for try await byte in bytes {try Task.checkCancellation();try parser.feed(byte)}
-            return try parser.finish()
-        } catch let error as PassChatGPTError {
+        let request=try PassSIWCInferenceTransport.request(prompt:prompt,model:model,access:value.access)
+        do {return try await PassSIWCInferenceTransport.execute(request)}
+        catch let error as PassChatGPTError {
             if error.code=="AUTH_EXPIRED" {verifiedModel=nil;forceRefresh=true}
             throw error
         }
