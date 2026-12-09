@@ -50,6 +50,26 @@ import Foundation
         check(parsed.absoluteString==good,"HTTP callback")
         for bad in [request.replacingOccurrences(of:"GET",with:"POST"),request.replacingOccurrences(of:"43210",with:"43211"),request.replacingOccurrences(of:"/auth/callback?",with:"/other?"),request+"body",request.replacingOccurrences(of:"Host:",with:"X-Host:"),request.replacingOccurrences(of:"127.0.0.1",with:"localhost")] {check((try? dynamic.httpCallback(Data(bad.utf8)))==nil,"reject invalid HTTP callback")}
         for bad in ["http://localhost:43210/auth/callback","http://0.0.0.0:43210/auth/callback","http://127.0.0.1:43210/other","https://example.com/auth/callback"] {check((try? PassSIWCConfiguration(clientID:PassSIWCConfiguration.dynamicClient,redirect:bad))==nil,"reject unsafe dynamic redirect")}
+        let oauthError=Data(#"{"error":"invalid_grant","error_description":"private value"}"#.utf8)
+        let exchange=PassSIWCDiagnostics.http(.tokenExchange,status:400,body:oauthError)
+        check(exchange.code=="AUTH_CODE_EXPIRED","fresh authorization required")
+        check(exchange.diagnostic=="TOKEN_EXCHANGE · HTTP 400 · invalid_grant","original OAuth code")
+        check(PassSIWCDiagnostics.http(.refresh,status:400,body:oauthError).code=="AUTH_EXPIRED","expired refresh")
+        let catalogError=Data(#"{"error":{"code":"insufficient_permissions","message":"private value"}}"#.utf8)
+        let forbidden=PassSIWCDiagnostics.http(.catalog,status:403,body:catalogError)
+        check(forbidden.code=="PLAN_ACCESS_DENIED","catalog denied")
+        check(forbidden.diagnostic=="MODEL_CATALOG · HTTP 403 · insufficient_permissions","catalog stage")
+        check(PassSIWCDiagnostics.http(.inference,status:429,body:Data()).code=="USAGE_LIMIT","inference limit")
+        check(PassSIWCDiagnostics.http(.identity,status:401,body:Data()).diagnostic=="ID_TOKEN · HTTP 401","JWKS stage")
+        check(PassSIWCDiagnostics.http(.catalog,status:401,body:Data()).code=="AUTH_EXPIRED","catalog token rejected")
+        for unsafe in ["sk-secret", "eyJxxx", "oaiapp_secret", "Bearer", "https://example.org", "private value", "user@example.org", "abc.def", String(repeating:"a",count:65)] {
+            check(PassSIWCDiagnostics.safeCode(unsafe)==nil,"redact unsafe diagnostic")
+        }
+        check(PassSIWCDiagnostics.serverCode(Data(#"{"error_description":"never show this"}"#.utf8))==nil,"never display error description")
+        check(PassSIWCDiagnostics.serverCode(Data(repeating:65,count:16385))==nil,"bounded error body")
+        check(PassSIWCDiagnostics.local(.catalog,URLError(.timedOut)).diagnostic=="MODEL_CATALOG · URLSession -1001","network stage")
+        check(PassSIWCDiagnostics.local(.identity,PassChatGPTError(code:"INVALID_ID_TOKEN")).diagnostic=="ID_TOKEN · INVALID_ID_TOKEN","signature check stage")
+        check(PassSIWCDiagnostics.local(.tokenExchange,exchange).diagnostic==exchange.diagnostic,"preserve original error")
         print("PASS \(n) mobile SIWC contract scenarios")
     }
 }

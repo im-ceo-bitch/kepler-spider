@@ -29,7 +29,11 @@ class MobileSIWC(unittest.TestCase):
         self.assertIn('account.signIn()',direct);self.assertIn('store.setPassConnection(model)',direct);self.assertNotIn('fromSetupCode',direct);self.assertNotIn('SecureField',direct)
         self.assertIn('PassChatGPTRoute.current()',(B/'SpyderIDStore.swift').read_text());self.assertIn('PassChatGPTRoute.current()',(B/'SpyderVaultChatView.swift').read_text())
         swift=(B/'PassSIWC.swift').read_text();self.assertIn('SFSafariViewController(url:url)',swift);self.assertIn('requiredLocalEndpoint = .hostPort(host:"127.0.0.1",port:.any)',swift);self.assertIn('SecKeyVerifySignature',swift);self.assertIn('"store":false,"stream":true',swift);self.assertIn('kSecAttrAccessibleWhenUnlockedThisDeviceOnly',swift);self.assertNotIn('backend-api',swift);self.assertNotIn('PassSIWCConfiguration.bundled()',swift)
-        self.assertLess(swift.index('_=try await response("Reply with exactly OK."'),swift.index('try PassSIWCKeychain.save(value);generation=UUID()'))
+        self.assertLess(swift.index('try PassSIWCKeychain.saveRegistration(config.clientID)'),swift.index('let tokens=try await exchange(["grant_type":"authorization_code"'))
+        self.assertLess(swift.index('try PassSIWCKeychain.save(value);generation=UUID()'),swift.index('return try await verifySaved(preferred:UserDefaults'))
+        self.assertLess(swift.index('_=try await atStage(.inference) {try await response("Reply with exactly OK."'),swift.index('models=available;verifiedModel=model;verifiedSubject=value.subject'))
+        self.assertIn('old?.clientID ?? PassSIWCKeychain.registration()',swift)
+        self.assertIn('diagnostic=(error as? PassChatGPTError)?.diagnostic',direct)
         self.assertIn('if PassSIWCAccount.shared.connected {return .direct}',swift)
 
 if __name__=='__main__':unittest.main()

@@ -130,19 +130,27 @@ private struct PassSIWCTokens: Decodable {
 }
 private enum PassSIWCKeychain {
     static let query:[String:Any] = [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"com.spyder.wallet.pass.siwc.v1",kSecAttrAccount as String:"account"]
-    static func read() -> PassSIWCCredential? {
-        var q=query;q[kSecReturnData as String]=true;q[kSecMatchLimit as String]=kSecMatchLimitOne;var out:CFTypeRef?
+    private static var registrationQuery:[String:Any] { var q=query; q[kSecAttrAccount as String]="registration"; return q }
+    private static func readData(_ base:[String:Any]) -> Data? {
+        var q=base;q[kSecReturnData as String]=true;q[kSecMatchLimit as String]=kSecMatchLimitOne;var out:CFTypeRef?
         guard SecItemCopyMatching(q as CFDictionary,&out)==errSecSuccess,let data=out as? Data,data.count<=128_000 else{return nil}
-        return try? JSONDecoder().decode(PassSIWCCredential.self,from:data)
+        return data
     }
-    static func save(_ value:PassSIWCCredential) throws {
-        let data=try JSONEncoder().encode(value);guard data.count<=128_000 else {throw PassChatGPTError(code:"KEYCHAIN_FAILURE")}
+    static func read() -> PassSIWCCredential? { guard let data=readData(query) else{return nil};return try? JSONDecoder().decode(PassSIWCCredential.self,from:data) }
+    static func registration() -> String? { guard let data=readData(registrationQuery),let value=String(data:data,encoding:.utf8),PassSIWCConfiguration.issuedID(value) else{return nil};return value }
+    static func saveRegistration(_ value:String) throws {
+        guard PassSIWCConfiguration.issuedID(value) else{throw PassChatGPTError(code:"INVALID_CALLBACK")}
+        try saveData(Data(value.utf8),base:registrationQuery)
+    }
+    static func save(_ value:PassSIWCCredential) throws {try saveData(JSONEncoder().encode(value),base:query)}
+    private static func saveData(_ data:Data,base:[String:Any]) throws {
+        guard data.count<=128_000 else {throw PassChatGPTError(code:"KEYCHAIN_FAILURE")}
         let attributes:[String:Any]=[kSecValueData as String:data,kSecAttrAccessible as String:kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
-        let result=SecItemUpdate(query as CFDictionary,attributes as CFDictionary)
-        if result==errSecItemNotFound {var q=query;attributes.forEach {q[$0.key]=$0.value};guard SecItemAdd(q as CFDictionary,nil)==errSecSuccess else{throw PassChatGPTError(code:"KEYCHAIN_FAILURE")}}
+        let result=SecItemUpdate(base as CFDictionary,attributes as CFDictionary)
+        if result==errSecItemNotFound {var q=base;attributes.forEach {q[$0.key]=$0.value};guard SecItemAdd(q as CFDictionary,nil)==errSecSuccess else{throw PassChatGPTError(code:"KEYCHAIN_FAILURE")}}
         else if result != errSecSuccess {throw PassChatGPTError(code:"KEYCHAIN_FAILURE")}
     }
-    static func remove() throws {let result=SecItemDelete(query as CFDictionary);guard result==errSecSuccess || result==errSecItemNotFound else{throw PassChatGPTError(code:"KEYCHAIN_FAILURE")}}
+    static func remove() throws {for q in [query,registrationQuery] {let result=SecItemDelete(q as CFDictionary);guard result==errSecSuccess || result==errSecItemNotFound else{throw PassChatGPTError(code:"KEYCHAIN_FAILURE")}}}
 }
 
 /// Single mobile account. Tokens never enter the vault, bridge, chat history or diagnostics.
@@ -163,26 +171,36 @@ private enum PassSIWCKeychain {
         guard let value=PassSIWCKeychain.read(),PassSIWCConfiguration.issuedID(value.clientID),let config=try? PassSIWCConfiguration(clientID:value.clientID,redirect:value.redirect),config.redirect.host=="127.0.0.1",PassSIWCConfiguration.hasPlanScope(value.scope) else{return nil};return value
     }
     var connected:Bool {credential() != nil}
+    var hasRegistration:Bool {PassSIWCKeychain.registration() != nil || connected}
     var email:String? {credential()?.email}
     func cancelLogin(){browser.cancel()}
     private func random() throws -> String {var b=[UInt8](repeating:0,count:32);let status=b.withUnsafeMutableBytes{SecRandomCopyBytes(kSecRandomDefault,$0.count,$0.baseAddress!)};guard status==errSecSuccess else{throw PassChatGPTError(code:"AUTH_RANDOM_FAILURE")};return PassSIWCConfiguration.base64URL(Data(b))}
     private func hostID()->String {let key="spyder.pass.siwc.host.v1";if let saved=UserDefaults.standard.string(forKey:key),saved.hasPrefix("urn:uuid:"),UUID(uuidString:String(saved.dropFirst(9))) != nil{return saved};let value="urn:uuid:"+UUID().uuidString.lowercased();UserDefaults.standard.set(value,forKey:key);return value}
-    private func checkedData(_ request:URLRequest, limit:Int=256_000, allowEmpty:Bool=false) async throws -> Data {
+    private func atStage<T>(_ stage:PassSIWCDiagnostics.Stage, _ work:() async throws -> T) async throws -> T {
+        do {return try await work()} catch is CancellationError {throw CancellationError()} catch {if Task.isCancelled {throw CancellationError()};throw PassSIWCDiagnostics.local(stage,error)}
+    }
+    private func errorBody(_ bytes:URLSession.AsyncBytes) async throws -> Data {
+        var data=Data();for try await byte in bytes {try Task.checkCancellation();guard data.count<16_384 else{return Data()};data.append(byte)};return data
+    }
+    private func checkedData(_ request:URLRequest, stage:PassSIWCDiagnostics.Stage, limit:Int=256_000, allowEmpty:Bool=false) async throws -> Data {
         let (bytes,response)=try await session.bytes(for:request)
         guard let http=response as? HTTPURLResponse else{throw PassChatGPTError(code:"NETWORK_FAILURE")}
         if allowEmpty && http.statusCode==204{return Data()}
-        guard http.statusCode==200 else{throw PassChatGPTError(code:http.statusCode==401 ? "AUTH_EXPIRED" : http.statusCode==429 ? "USAGE_LIMIT" : http.statusCode==403 ? "PLAN_ACCESS_DENIED" : "OAUTH_REQUEST_FAILED")}
-        guard response.expectedContentLength<=Int64(limit) else{throw PassChatGPTError(code:"OAUTH_REQUEST_FAILED")};var data=Data();for try await byte in bytes {guard data.count<limit else{throw PassChatGPTError(code:"OAUTH_REQUEST_FAILED")};data.append(byte)};return data
+        guard http.statusCode==200 else{let body=(try? await errorBody(bytes)) ?? Data();try Task.checkCancellation();throw PassSIWCDiagnostics.http(stage,status:http.statusCode,body:body)}
+        guard response.expectedContentLength<=Int64(limit) else{throw PassChatGPTError(code:"INVALID_SERVER_RESPONSE")};var data=Data();for try await byte in bytes {try Task.checkCancellation();guard data.count<limit else{throw PassChatGPTError(code:"INVALID_SERVER_RESPONSE")};data.append(byte)};return data
     }
     private func exchange(_ form:[String:String]) async throws -> PassSIWCTokens {
-        var req=URLRequest(url:URL(string:"https://auth.openai.com/api/accounts/oauth/token")!);req.httpMethod="POST";req.setValue("application/x-www-form-urlencoded",forHTTPHeaderField:"Content-Type");req.setValue("application/json",forHTTPHeaderField:"Accept");req.httpBody=PassSIWCConfiguration.form(form)
-        let result=try JSONDecoder().decode(PassSIWCTokens.self,from:try await checkedData(req))
-        guard result.token_type.lowercased()=="bearer",!result.access_token.isEmpty,result.access_token.utf8.count<=64_000,result.expires_in.isFinite,result.expires_in>0,result.expires_in<=31_536_000 else{throw PassChatGPTError(code:"INVALID_TOKEN")};return result
+        let stage:PassSIWCDiagnostics.Stage=form["grant_type"]=="refresh_token" ? .refresh : .tokenExchange
+        return try await atStage(stage) {
+            var req=URLRequest(url:URL(string:"https://auth.openai.com/api/accounts/oauth/token")!);req.httpMethod="POST";req.setValue("application/x-www-form-urlencoded",forHTTPHeaderField:"Content-Type");req.setValue("application/json",forHTTPHeaderField:"Accept");req.httpBody=PassSIWCConfiguration.form(form)
+            let result=try JSONDecoder().decode(PassSIWCTokens.self,from:try await checkedData(req,stage:stage))
+            guard result.token_type.lowercased()=="bearer",!result.access_token.isEmpty,result.access_token.utf8.count<=64_000,result.expires_in.isFinite,result.expires_in>0,result.expires_in<=31_536_000 else{throw PassChatGPTError(code:"INVALID_TOKEN")};return result
+        }
     }
     private func verifyIdentity(_ token:String, config:PassSIWCConfiguration, nonce:String) async throws -> (String,String?) {
         let parts=token.split(separator:".",omittingEmptySubsequences:false).map(String.init)
         guard token.utf8.count<=64_000,parts.count==3,let hd=PassSIWCConfiguration.decodeBase64(parts[0]),let pd=PassSIWCConfiguration.decodeBase64(parts[1]),let sig=PassSIWCConfiguration.decodeBase64(parts[2]),let header=try JSONSerialization.jsonObject(with:hd) as? [String:Any],header["alg"] as? String=="RS256",let kid=header["kid"] as? String,!kid.isEmpty,let claims=try JSONSerialization.jsonObject(with:pd) as? [String:Any] else{throw PassChatGPTError(code:"INVALID_ID_TOKEN")}
-        let data=try await checkedData(URLRequest(url:URL(string:"https://auth.openai.com/.well-known/jwks.json")!))
+        let data=try await checkedData(URLRequest(url:URL(string:"https://auth.openai.com/.well-known/jwks.json")!),stage:.identity)
         guard let obj=try JSONSerialization.jsonObject(with:data) as? [String:Any],let keys=obj["keys"] as? [[String:Any]] else{throw PassChatGPTError(code:"INVALID_ID_TOKEN")}
         let matches=keys.filter{($0["kid"] as? String)==kid}
         guard matches.count==1,let jwk=matches.first,jwk["kty"] as? String=="RSA",(jwk["alg"] as? String ?? "RS256")=="RS256",(jwk["use"] as? String ?? "sig")=="sig",(jwk["key_ops"] as? [String] ?? ["verify"]).contains("verify"),let n=jwk["n"] as? String,let e=jwk["e"] as? String,let modulus=PassSIWCConfiguration.decodeBase64(n),let exponent=PassSIWCConfiguration.decodeBase64(e),let der=PassSIWCConfiguration.rsaPKCS1(modulus:modulus,exponent:exponent) else{throw PassChatGPTError(code:"INVALID_ID_TOKEN")}
@@ -196,19 +214,19 @@ private enum PassSIWCKeychain {
         guard !signingIn,refreshJob==nil else{throw PassChatGPTError(code:"STATE_BUSY")};signingIn=true;defer{signingIn=false}
         let old=credential(),state=try random(),nonce=try random(),verifier=try random()
         let challenge=PassSIWCConfiguration.base64URL(Data(SHA256.hash(data:Data(verifier.utf8))))
-        let (callback,pending)=try await browser.open(clientID:old?.clientID ?? PassSIWCConfiguration.dynamicClient,state:state,nonce:nonce,challenge:challenge,hostID:hostID(),idTokenHint:old?.idToken)
+        let (callback,pending)=try await browser.open(clientID:old?.clientID ?? PassSIWCKeychain.registration() ?? PassSIWCConfiguration.dynamicClient,state:state,nonce:nonce,challenge:challenge,hostID:hostID(),idTokenHint:old?.idToken)
         try Task.checkCancellation()
         let registration=try pending.registration(from:callback,state:state)
         let config=try PassSIWCConfiguration(clientID:registration.clientID,redirect:pending.redirect.absoluteString)
+        try PassSIWCKeychain.saveRegistration(config.clientID)
         let tokens=try await exchange(["grant_type":"authorization_code","client_id":config.clientID,"redirect_uri":config.redirect.absoluteString,"code_verifier":verifier,"code":registration.code,"resource":PassSIWCConfiguration.resource])
-        guard let scope=tokens.scope,PassSIWCConfiguration.hasPlanScope(scope),let refresh=tokens.refresh_token,!refresh.isEmpty,let idToken=tokens.id_token else{throw PassChatGPTError(code:"PLAN_ACCESS_DENIED")}
-        let (subject,email)=try await verifyIdentity(idToken,config:config,nonce:nonce);try Task.checkCancellation()
+        guard let scope=tokens.scope,PassSIWCConfiguration.hasPlanScope(scope),let refresh=tokens.refresh_token,!refresh.isEmpty,let idToken=tokens.id_token else{throw PassChatGPTError(code:"PLAN_ACCESS_DENIED",diagnostic:"TOKEN_EXCHANGE · MISSING_REQUIRED_GRANT")}
+        let (subject,email)=try await atStage(.identity) {try await verifyIdentity(idToken,config:config,nonce:nonce)};try Task.checkCancellation()
         guard old==nil || old?.subject==subject else{throw PassChatGPTError(code:"ACCOUNT_MISMATCH")}
         let value=PassSIWCCredential(clientID:config.clientID,redirect:config.redirect.absoluteString,subject:subject,email:email,idToken:idToken,access:tokens.access_token,refresh:refresh,scope:scope,expiry:Date().addingTimeInterval(tokens.expires_in))
-        let available=try await catalog(value);guard let model=available.first else{throw PassChatGPTError(code:"MODEL_UNAVAILABLE")}
-        _=try await response("Reply with exactly OK.",model:model,value:value);try Task.checkCancellation()
-        try PassSIWCKeychain.save(value);generation=UUID();verifiedModel=model;verifiedSubject=subject;models=available;forceRefresh=false;UserDefaults.standard.set("direct",forKey:Self.selectionKey)
-        return model
+        // Persist validated credentials before network-dependent model discovery.
+        try PassSIWCKeychain.save(value);generation=UUID();verifiedModel=nil;verifiedSubject=nil;models=[];forceRefresh=false;UserDefaults.standard.set("direct",forKey:Self.selectionKey)
+        return try await verifySaved(preferred:UserDefaults.standard.string(forKey:"spyder.pass.chatgpt.selected.v1"))
     }
 
     private func fresh() async throws -> PassSIWCCredential {
@@ -222,13 +240,13 @@ private enum PassSIWCKeychain {
             guard !value.refresh.isEmpty else{throw PassChatGPTError(code:"INVALID_TOKEN")};try PassSIWCKeychain.save(value);self.forceRefresh=false;return value
         };refreshJob=job;defer{if generation==id{refreshJob=nil}};return try await job.value
     }
-    private func catalog(_ value:PassSIWCCredential) async throws -> [String] {var req=URLRequest(url:URL(string:"https://api.openai.com/v1/models")!);req.setValue("Bearer "+value.access,forHTTPHeaderField:"Authorization");return try PassSIWCConfiguration.models(try await checkedData(req))}
+    private func catalog(_ value:PassSIWCCredential) async throws -> [String] {try await atStage(.catalog) {var req=URLRequest(url:URL(string:"https://api.openai.com/v1/models")!);req.setValue("Bearer "+value.access,forHTTPHeaderField:"Authorization");let available=try PassSIWCConfiguration.models(try await checkedData(req,stage:.catalog));guard !available.isEmpty else{throw PassChatGPTError(code:"MODEL_UNAVAILABLE")};return available}}
     private func response(_ prompt:String,model:String,value:PassSIWCCredential) async throws -> String {
         guard PassChatGPTStatus.validModel(model),!prompt.isEmpty,prompt.utf8.count<=PassChatGPTClient.maxPromptBytes else{throw PassChatGPTError(code:"INVALID_ACTION")}
         var req=URLRequest(url:URL(string:"https://api.openai.com/v1/responses")!);req.httpMethod="POST";req.setValue("Bearer "+value.access,forHTTPHeaderField:"Authorization");req.setValue("application/json",forHTTPHeaderField:"Content-Type");req.setValue("text/event-stream",forHTTPHeaderField:"Accept")
         req.httpBody=try JSONSerialization.data(withJSONObject:["model":String(model.dropFirst(7)),"input":[["role":"user","content":prompt]],"store":false,"stream":true])
         let (bytes,res)=try await session.bytes(for:req);guard let http=res as? HTTPURLResponse else{throw PassChatGPTError(code:"NETWORK_FAILURE")}
-        guard http.statusCode==200 else{if http.statusCode==401{verifiedModel=nil;forceRefresh=true};throw PassChatGPTError(code:http.statusCode==401 ? "AUTH_EXPIRED" : http.statusCode==429 ? "USAGE_LIMIT" : http.statusCode==403 ? "PLAN_ACCESS_DENIED" : "INVALID_MODEL_RESPONSE")}
+        guard http.statusCode==200 else{if http.statusCode==401{verifiedModel=nil;forceRefresh=true};let body=(try? await errorBody(bytes)) ?? Data();try Task.checkCancellation();throw PassSIWCDiagnostics.http(.inference,status:http.statusCode,body:body)}
         guard http.value(forHTTPHeaderField:"Content-Type")?.lowercased().hasPrefix("text/event-stream")==true else{throw PassChatGPTError(code:"INVALID_MODEL_RESPONSE")}
         var parser=PassSIWCResponseParser();var line=Data();var count=0
         for try await byte in bytes {try Task.checkCancellation();count+=1;guard count<=2_000_000 else{throw PassChatGPTError(code:"INVALID_MODEL_RESPONSE")};if byte==10 {if line.last==13{line.removeLast()};guard let s=String(data:line,encoding:.utf8) else{throw PassChatGPTError(code:"INVALID_MODEL_RESPONSE")};try parser.line(s);line.removeAll(keepingCapacity:true)} else {line.append(byte)}}
@@ -236,8 +254,19 @@ private enum PassSIWCKeychain {
         return try parser.finish()
     }
     func verify(preferred:String?=nil) async throws -> String {
-        let id=generation;let value=try await fresh();let available=try await catalog(value);guard let model=preferred.flatMap({available.contains($0) ? $0:nil}) ?? available.first else{throw PassChatGPTError(code:"MODEL_UNAVAILABLE")}
-        _=try await response("Reply with exactly OK.",model:model,value:value);try Task.checkCancellation();guard id==generation,credential()?.subject==value.subject else{throw PassChatGPTError(code:"AUTH_EXPIRED")}
+        guard !signingIn else{throw PassChatGPTError(code:"STATE_BUSY")}
+        signingIn=true;defer{signingIn=false}
+        return try await verifySaved(preferred:preferred)
+    }
+    private func verifySaved(preferred:String?) async throws -> String {
+        let id=generation;verifiedModel=nil;verifiedSubject=nil;models=[]
+        var value=try await fresh();let available:[String]
+        do {available=try await catalog(value)} catch let e as PassChatGPTError where e.code=="AUTH_EXPIRED" {
+            // A rejected catalog token can be renewed once, without a new browser sign-in.
+            forceRefresh=true;value=try await fresh();available=try await catalog(value)
+        }
+        guard let model=preferred.flatMap({available.contains($0) ? $0:nil}) ?? available.first else{throw PassChatGPTError(code:"MODEL_UNAVAILABLE")}
+        _=try await atStage(.inference) {try await response("Reply with exactly OK.",model:model,value:value)};try Task.checkCancellation();guard id==generation,credential()?.subject==value.subject else{throw PassChatGPTError(code:"AUTH_EXPIRED")}
         models=available;verifiedModel=model;verifiedSubject=value.subject;return model
     }
     func status() -> PassChatGPTStatus {
@@ -247,15 +276,15 @@ private enum PassSIWCKeychain {
     }
     func ask(model:String,prompt:String,operation:UUID) async throws -> PassChatGPTStatus {
         let id=generation;let value=try await fresh();guard verifiedModel==model,verifiedSubject==value.subject else{throw PassChatGPTError(code:"MODEL_UNAVAILABLE")}
-        let reply=try await response(prompt,model:model,value:value);try Task.checkCancellation();guard generation==id else{throw PassChatGPTError(code:"AUTH_EXPIRED")}
+        let reply=try await atStage(.inference) {try await response(prompt,model:model,value:value)};try Task.checkCancellation();guard generation==id else{throw PassChatGPTError(code:"AUTH_EXPIRED")}
         return .init(state:"connected",code:"VERIFIED",models:models,model:model,operation:operation.uuidString.lowercased(),reply:reply)
     }
     func signOut() async throws {
         guard !signingIn else{throw PassChatGPTError(code:"STATE_BUSY")};let pending=refreshJob; if let pending {_ = try? await pending.value}
-        let old=credential();generation=UUID();refreshJob=nil;verifiedModel=nil;verifiedSubject=nil;models=[];try PassSIWCKeychain.remove();UserDefaults.standard.set("direct",forKey:Self.selectionKey)
-        guard let old else{return}
+        let old=credential();let registered=hasRegistration;generation=UUID();refreshJob=nil;verifiedModel=nil;verifiedSubject=nil;models=[];try PassSIWCKeychain.remove();UserDefaults.standard.set("direct",forKey:Self.selectionKey)
+        guard let old else{if registered {throw PassChatGPTError(code:"REVOCATION_UNCONFIRMED")};return}
         // Discover the official revocation endpoint. Do not send a token to an arbitrary host.
-        do {let data=try await checkedData(URLRequest(url:URL(string:"https://auth.openai.com/.well-known/openid-configuration")!));guard let obj=try JSONSerialization.jsonObject(with:data) as? [String:Any],obj["issuer"] as? String==PassSIWCConfiguration.issuer,let raw=obj["revocation_endpoint"] as? String,let c=URLComponents(string:raw),c.scheme=="https",c.host=="auth.openai.com",c.user==nil,c.password==nil,c.port==nil,c.query==nil,c.fragment==nil,let url=c.url else{throw PassChatGPTError(code:"REVOCATION_UNCONFIRMED")};var req=URLRequest(url:url);req.httpMethod="POST";req.setValue("application/x-www-form-urlencoded",forHTTPHeaderField:"Content-Type");req.httpBody=PassSIWCConfiguration.form(["token":old.refresh,"token_type_hint":"refresh_token","client_id":old.clientID]);_=try await checkedData(req,allowEmpty:true)} catch {throw PassChatGPTError(code:"REVOCATION_UNCONFIRMED")}
+        do {let data=try await checkedData(URLRequest(url:URL(string:"https://auth.openai.com/.well-known/openid-configuration")!),stage:.revocation);guard let obj=try JSONSerialization.jsonObject(with:data) as? [String:Any],obj["issuer"] as? String==PassSIWCConfiguration.issuer,let raw=obj["revocation_endpoint"] as? String,let c=URLComponents(string:raw),c.scheme=="https",c.host=="auth.openai.com",c.user==nil,c.password==nil,c.port==nil,c.query==nil,c.fragment==nil,let url=c.url else{throw PassChatGPTError(code:"REVOCATION_UNCONFIRMED")};var req=URLRequest(url:url);req.httpMethod="POST";req.setValue("application/x-www-form-urlencoded",forHTTPHeaderField:"Content-Type");req.httpBody=PassSIWCConfiguration.form(["token":old.refresh,"token_type_hint":"refresh_token","client_id":old.clientID]);_=try await checkedData(req,stage:.revocation,allowEmpty:true)} catch {throw PassChatGPTError(code:"REVOCATION_UNCONFIRMED")}
     }
 }
 

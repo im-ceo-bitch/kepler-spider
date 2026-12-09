@@ -33,8 +33,10 @@ import Security
     @State private var job: Task<Void,Never>?
     @State private var generation = UUID()
     @State private var errorCode: String?
+    @State private var diagnostic: String?
     @State private var confirmForget = false
     @State private var connected = false
+    @State private var registered = false
     @State private var email: String?
     let connectionOnly: Bool
     init(connectionOnly: Bool = false) { self.connectionOnly = connectionOnly }
@@ -51,12 +53,12 @@ import Security
                 } else {
                     Button(connected ? sidText("Проверить подключение", "Verify connection") : "Continue with ChatGPT") {connect()}
                         .font(.headline).foregroundStyle(Color.white).frame(maxWidth:.infinity,minHeight:52).background(Color.black,in:Capsule()).buttonStyle(.plain)
-                    if connected {
+                    if connected || registered {
                         Button(sidText("Войти повторно", "Sign in again")) {connect(reauthorize:true)}.buttonStyle(SpyderActionButtonStyle(.secondary))
                         Button(sidText("Отключить аккаунт", "Disconnect account"),role:.destructive) {confirmForget=true}
                     }
                 }
-                if let code=errorCode {Text(explanation(code)).font(.footnote).foregroundStyle(WalletTheme.secondary).multilineTextAlignment(.center);Text(code).font(.caption.monospaced()).foregroundStyle(WalletTheme.secondary)}
+                if let code=errorCode {Text(explanation(code)).font(.footnote).foregroundStyle(WalletTheme.secondary).multilineTextAlignment(.center);Text(code).font(.caption.monospaced()).foregroundStyle(WalletTheme.secondary);if let diagnostic {Text(diagnostic).font(.caption.monospaced()).foregroundStyle(WalletTheme.secondary).textSelection(.enabled)}}
             }.frame(maxWidth:460).padding(WalletTheme.pageInset).frame(maxWidth:.infinity)
         }.background(WalletTheme.canvas).foregroundStyle(WalletTheme.ink)
         .navigationTitle("ChatGPT").navigationBarTitleDisplayMode(.inline)
@@ -67,31 +69,28 @@ import Security
             Button(sidText("Отключить", "Disconnect"),role:.destructive) {forget()}
         }.privacySensitive().modifier(SIDPrivacyShield())
     }
-    private func sync() {let account=PassSIWCAccount.shared;connected=account.connected;email=account.email}
+    private func sync() {let account=PassSIWCAccount.shared;connected=account.connected;registered=account.hasRegistration;email=account.email}
     private func connect(reauthorize:Bool=false) {
-        guard job==nil else{return};errorCode=nil
+        guard job==nil else{return};errorCode=nil;diagnostic=nil
         let id=UUID();generation=id;let account=PassSIWCAccount.shared
         job=Task { @MainActor in
             defer {if generation==id {job=nil;sync()}}
             do {
                 let model:String
                 if !account.connected || reauthorize {model=try await account.signIn()}
-                else {
-                    do {model=try await account.verify(preferred:UserDefaults.standard.string(forKey:"spyder.pass.chatgpt.selected.v1"))}
-                    catch let e as PassChatGPTError where e.code=="AUTH_EXPIRED" {model=try await account.signIn()}
-                }
+                else {model=try await account.verify(preferred:UserDefaults.standard.string(forKey:"spyder.pass.chatgpt.selected.v1"))}
                 try Task.checkCancellation();guard generation==id else{return}
                 UserDefaults.standard.set(model,forKey:"spyder.pass.chatgpt.selected.v1")
                 store.setPassConnection(model)
                 if connectionOnly { dismiss() }
             } catch is CancellationError {} catch {
-                if generation==id,!Task.isCancelled {errorCode=(error as? PassChatGPTError)?.code ?? "NETWORK_FAILURE"}
+                if generation==id,!Task.isCancelled {errorCode=(error as? PassChatGPTError)?.code ?? "NETWORK_FAILURE";diagnostic=(error as? PassChatGPTError)?.diagnostic;if !account.status().verified {store.setPassConnection(nil)}}
             }
         }
     }
     private func stop() {generation=UUID();job?.cancel();job=nil;PassSIWCAccount.shared.cancelLogin()}
     private func forget() {
-        guard job==nil else{return};errorCode=nil;let id=UUID();generation=id
+        guard job==nil else{return};errorCode=nil;diagnostic=nil;let id=UUID();generation=id
         job=Task { @MainActor in
             defer {if generation==id {job=nil;sync()}}
             do {try await PassSIWCAccount.shared.signOut()}
@@ -101,6 +100,8 @@ import Security
     }
     private func explanation(_ code:String)->String {
         switch code {
+        case "AUTH_CODE_EXPIRED":return sidText("Код входа истёк. Повторите вход: регистрация сохранена.", "The authorization code expired. Sign in again; registration is saved.")
+        case "AUTH_EXPIRED":return sidText("Сессия требует обновления. Проверьте подключение или войдите повторно.", "Session needs renewal. Verify the connection or sign in again.")
         case "AUTH_CANCELLED":return sidText("Вход отменён. Можно повторить.", "Sign-in was cancelled. Try again.")
         case "AUTH_TIMEOUT":return sidText("Не получен ответ авторизации. Повторите вход, не закрывая браузер.", "No authorization callback. Retry without closing the browser.")
         case "PLAN_ACCESS_DENIED":return sidText("OpenAI не предоставил разрешение использовать план ChatGPT. Проверьте доступ и согласие.", "OpenAI did not grant ChatGPT plan usage. Check eligibility and consent.")

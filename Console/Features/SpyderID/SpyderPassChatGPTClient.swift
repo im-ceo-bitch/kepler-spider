@@ -66,7 +66,11 @@ struct PassChatGPTStatus: Codable, Sendable {
         return deviceCode
     }
 }
-struct PassChatGPTError: Error { let code: String }
+struct PassChatGPTError: Error {
+    let code: String
+    let diagnostic: String?
+    init(code: String, diagnostic: String? = nil) { self.code = code; self.diagnostic = diagnostic }
+}
 
 /// Defense in depth for explicitly reviewed text. Not a general-purpose secret detector.
 /// Never use this check to authorize unreviewed arbitrary user input.

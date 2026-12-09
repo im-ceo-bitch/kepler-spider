@@ -105,9 +105,44 @@ struct PassSIWCResponseParser {
             guard let response=event["response"] as? [String:Any], response["status"] as? String == "completed" else {throw PassChatGPTError(code:"INVALID_MODEL_RESPONSE")}; completed=true
         case "response.failed", "response.incomplete", "error":
             let response=event["response"] as? [String:Any]; let error=response?["error"] as? [String:Any]; let code=(error?["code"] as? String) ?? (event["code"] as? String) ?? ""
-            throw PassChatGPTError(code:code.contains("usage_limit") || code.contains("rate_limit") ? "USAGE_LIMIT" : "INVALID_MODEL_RESPONSE")
+            throw PassChatGPTError(code:code.contains("usage_limit") || code.contains("rate_limit") ? "USAGE_LIMIT" : "INVALID_MODEL_RESPONSE", diagnostic: ["MODEL_RESPONSE", PassSIWCDiagnostics.safeCode(code)].compactMap { $0 }.joined(separator: " · "))
         default: break
         }
     }
     mutating func finish() throws -> String {try flush();guard completed,!text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {throw PassChatGPTError(code:"INVALID_MODEL_RESPONSE")};return text}
+}
+
+/// Only structured, bounded error codes are shown. Never display server messages,
+/// request bodies, URLs, headers, authorization codes, or token values.
+enum PassSIWCDiagnostics {
+    enum Stage: String { case tokenExchange = "TOKEN_EXCHANGE", refresh = "TOKEN_REFRESH", identity = "ID_TOKEN", catalog = "MODEL_CATALOG", inference = "MODEL_RESPONSE", registration = "REGISTRATION", revocation = "REVOCATION" }
+    static func safeCode(_ value: String?) -> String? {
+        guard let value, value.utf8.count <= 64,
+              value.range(of: "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$", options: .regularExpression) != nil,
+              !["sk-", "eyj", "oaiapp_", "bearer", "ghp_", "github_pat_", "sess-"].contains(where: { value.lowercased().hasPrefix($0) }) else { return nil }
+        // Error codes are identifiers, not opaque high-entropy strings. Require words.
+        guard value.range(of: "^[A-Za-z]+(?:[_-][A-Za-z]+[0-9]{0,4})*$", options: .regularExpression) != nil else { return nil }
+        return value
+    }
+    static func serverCode(_ data: Data) -> String? {
+        guard data.count <= 16_384, let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        let nested = object["error"] as? [String: Any]
+        return safeCode(nested?["code"] as? String) ?? safeCode(object["error"] as? String) ?? safeCode(nested?["type"] as? String) ?? safeCode(object["code"] as? String)
+    }
+    static func http(_ stage: Stage, status: Int, body: Data) -> PassChatGPTError {
+        let remote = serverCode(body)
+        let code: String
+        if stage == .refresh && remote == "invalid_grant" { code = "AUTH_EXPIRED" }
+        else if stage == .tokenExchange && remote == "invalid_grant" { code = "AUTH_CODE_EXPIRED" }
+        else if status == 401 { code = stage == .catalog || stage == .inference || stage == .refresh ? "AUTH_EXPIRED" : "OAUTH_REQUEST_FAILED" }
+        else if status == 429 { code = "USAGE_LIMIT" }
+        else if status == 403 { code = "PLAN_ACCESS_DENIED" }
+        else { code = stage == .inference ? "INVALID_MODEL_RESPONSE" : "OAUTH_REQUEST_FAILED" }
+        return PassChatGPTError(code: code, diagnostic: [stage.rawValue, "HTTP \(status)", remote].compactMap { $0 }.joined(separator: " · "))
+    }
+    static func local(_ stage: Stage, _ error: Error) -> PassChatGPTError {
+        if let known = error as? PassChatGPTError { return PassChatGPTError(code: known.code, diagnostic: known.diagnostic ?? stage.rawValue + " · " + known.code) }
+        if let network = error as? URLError { return PassChatGPTError(code: "NETWORK_FAILURE", diagnostic: stage.rawValue + " · URLSession \(network.code.rawValue)") }
+        return PassChatGPTError(code: "INVALID_SERVER_RESPONSE", diagnostic: stage.rawValue + " · INVALID_SERVER_RESPONSE")
+    }
 }
