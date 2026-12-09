@@ -201,12 +201,22 @@ struct SpyderIDVisualPreview: View {
         }
         .onAppear { if let request = quickRequest { routeQuick(request) } }
         .onChange(of: wallet.unlocked) { _, open in if !open { reset() } }
+        .onChange(of: wallet.identityBinding) { _, binding in
+            if store.unlocked && store.binding != binding { reset() }
+        }
     }
     private func openVault(library: Bool = false) {
         guard !store.busy, !store.unlocked, scenePhase == .active else { return }
         openLibraryAfterUnlock = library
-        let accounts = wallet.accounts.map(\.id)
-        unlockJob?.cancel(); unlockJob = Task { await store.unlock(accounts: accounts) }
+        let ticket: SpyderPassOpenTicket
+        do { ticket = try wallet.passOpenTicket() }
+        catch { store.error = error.localizedDescription; return }
+        unlockJob?.cancel(); unlockJob = Task {
+            await store.unlock(accounts: ticket.accounts) { binding in
+                wallet.canPublishPass(ticket, binding: binding, foreground: scenePhase != .background)
+            }
+            if store.unlocked { wallet.refreshIdentityBinding() }
+        }
     }
     private func routeQuick(_ request: PassQuickRouter.Request) {
         guard handledQuickID != request.id, Date().timeIntervalSince(request.date) < 120 else { return }

@@ -173,13 +173,13 @@ struct WalletRootView: View {
         .onChange(of: presented) { _, value in if value == nil { openPassShortcut() } }
         .onChange(of: showingLinkInvite) { _, value in if !value { openPassShortcut() } }
         .onChange(of: chat.pendingInviteCode) { _, code in
-            if code != nil {
+            if !SpyderMessengerCutoverPolicy.candidate, code != nil {
                 selectedTab = .chats
                 showingLinkInvite = chat.hasIdentity
             }
         }
         .onChange(of: chat.hasIdentity) { _, ready in
-            if ready && chat.pendingInviteCode != nil { showingLinkInvite = true }
+            if !SpyderMessengerCutoverPolicy.candidate, ready && chat.pendingInviteCode != nil { showingLinkInvite = true }
         }
     }
 
@@ -189,7 +189,7 @@ struct WalletRootView: View {
             openChatAfterNotificationIfNeeded()
             openWalletNotificationIfNeeded()
             openPassShortcut()
-            if chat.pendingInviteCode != nil {
+            if !SpyderMessengerCutoverPolicy.candidate, chat.pendingInviteCode != nil {
                 selectedTab = .chats
                 showingLinkInvite = chat.hasIdentity
             }
@@ -237,7 +237,7 @@ struct WalletRootView: View {
     }
 
     private func openPendingChatRoute() {
-        guard let contact = pendingChatRoute else { return }
+        guard !SpyderMessengerCutoverPolicy.candidate, let contact = pendingChatRoute else { return }
         let owner = pendingChatOwner, server = pendingChatServer
         pendingChatRoute = nil; pendingChatOwner = nil; pendingChatServer = nil
         guard owner != nil, owner == chat.activePersonaID,
@@ -299,7 +299,12 @@ struct WalletRootView: View {
         }
     }
 
-    private var networkNavigation: some View {
+    @ViewBuilder private var networkNavigation: some View {
+        if SpyderMessengerCutoverPolicy.candidate {
+            SpyderCandidateChatsRoot(isActive: selectedTab == .chats && presented == nil && !showingLinkInvite, onRootAvailability: { chatsRootAvailable = $0 })
+        } else { legacyNetworkNavigation }
+    }
+    private var legacyNetworkNavigation: some View {
         NavigationStack(path: $networkPath) {
             ChatsHomeView(onOpen: { person in
                 networkPath.append(.chat(person))

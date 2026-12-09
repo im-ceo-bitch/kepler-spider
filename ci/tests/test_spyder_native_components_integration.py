@@ -56,7 +56,9 @@ class NativeComponentsIntegration(unittest.TestCase):
     def test_splash_is_visual_only(self):
         app = read('Console/ConsoleApp.swift')
         self.assertIn('SignatureHeaderDockHost(ready: true, aspectRatio: 1',app)
-        self.assertIn('else if !walletAccess.unlocked { WalletUnlockView() }',app)
+        self.assertIn('switch WalletSessionPolicy.route(hasWallet: walletAccess.hasWallet, unlocked: walletAccess.unlocked, finishingSetup: walletAccess.finishingSetup)',app)
+        self.assertIn('case .unlock: WalletUnlockView()',app)
+        self.assertIn('case .onboarding: WalletOnboardingView()',app)
         self.assertIn('if startupMotion == .signature',app)
         self.assertIn('SpyderMotionKeys.nativeSplashMigrated',app)
         self.assertIn('choice != .simple',app)

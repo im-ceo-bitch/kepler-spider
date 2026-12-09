@@ -6,9 +6,14 @@
     "uploaded_snapshot": "9b9128cf3000160f081e92ce3fc0ce9166753e84aa46c44114e75e8bfeff804a"
   },
   "Console/ConsoleApp.swift": {
-    "expected": "d684bf1fbd2604b0b29723736262bfa0b578762c5073b23984cc5773726eef60",
+    "expected": "65d1e505b0e64dcd1d046a9297b71edcaaa4717aa753a078ecb8d963c656b3a8",
     "previous_expected": "fae41e5f9b9daaa8508de0975c6dd4a48b4e39b515b58109aa9948a7a8f6b3aa",
     "reason": "unified account block 04: explicit candidate chat route, session and legacy isolation change",
+    "repair_20261209": {
+      "input_snapshot_sha256": "39d42150c40102653e10b6ad8028b6eab3ade92ad9f996c325c7486e03acdd48",
+      "previous_expected": "d684bf1fbd2604b0b29723736262bfa0b578762c5073b23984cc5773726eef60",
+      "reason": "Reconcile cumulative Pass update with unified-account policy; restore session and owner gates, candidate route and startup; keep security and OAuth unchanged. Source-contract test now checks the equivalent route switch."
+    },
     "uploaded_snapshot": "39d42150c40102653e10b6ad8028b6eab3ade92ad9f996c325c7486e03acdd48"
   },
   "Console/Features/Chats/ChatDetailView.swift": {
@@ -30,15 +35,25 @@
     "uploaded_snapshot": "0e30378cd800c1e8c58e9d92be7fff35becd1b450083e863864e498b99c6870b"
   },
   "Console/Features/SpyderID/SpyderIDStore.swift": {
-    "expected": "f1b16d7ac4d97e82392949bb769eb9ad99966a4148fed4cb99b4b9a0520275af",
+    "expected": "dc1298662c53136c6edc0cc2d7dafd440c8355c39700b4f008ac15b40d39eaab",
     "previous_expected": "4d6e1c78aca434a636c299899078485f528fdf413f833424dec53ad7a29ce7b0",
     "reason": "unified account block 03: explicit Pass owner/session and recovery compatibility change",
+    "repair_20261209": {
+      "input_snapshot_sha256": "472501573b8ade12537330cb2b8657f6199227d90013d44d82cf95e89ea94d4e",
+      "previous_expected": "f1b16d7ac4d97e82392949bb769eb9ad99966a4148fed4cb99b4b9a0520275af",
+      "reason": "Reconcile cumulative Pass update with unified-account policy; restore session and owner gates, candidate route and startup; keep security and OAuth unchanged. Source-contract test now checks the equivalent route switch."
+    },
     "uploaded_snapshot": "472501573b8ade12537330cb2b8657f6199227d90013d44d82cf95e89ea94d4e"
   },
   "Console/Features/SpyderID/SpyderIDVisualPreview.swift": {
-    "expected": "e29f2efbd15f6f86a0d1db80ae893de636f3c68ad8217cf75de1604626e3e73f",
+    "expected": "a24291e80c2cafde5fa86fbe8736c7f1b4b290d0d92a22c3e05365d3c2d8baac",
     "previous_expected": "39384ced5b059001ea28e5406c093b2284248ae5e00f1ffd327c733e45a29a6c",
     "reason": "unified account block 03: explicit Pass owner/session and recovery compatibility change",
+    "repair_20261209": {
+      "input_snapshot_sha256": "1c0ab5a8b2c23fdc787e58745d6cc429b1aa8c0359f1f951fe1bbab6472bc676",
+      "previous_expected": "e29f2efbd15f6f86a0d1db80ae893de636f3c68ad8217cf75de1604626e3e73f",
+      "reason": "Reconcile cumulative Pass update with unified-account policy; restore session and owner gates, candidate route and startup; keep security and OAuth unchanged. Source-contract test now checks the equivalent route switch."
+    },
     "uploaded_snapshot": "1c0ab5a8b2c23fdc787e58745d6cc429b1aa8c0359f1f951fe1bbab6472bc676"
   },
   "Console/Features/SpyderID/SpyderPassIntelligencePolicy.swift": {
@@ -138,15 +153,25 @@
     "uploaded_snapshot": "c73b297331b9a6681e5602c6cb8ecfd6aed8ac66f970c3651da6f194a5f3580f"
   },
   "Console/Security/WalletVault.swift": {
-    "expected": "8528c04205c63a24feca9ad2851c006427a085295c3eaa50bf0a0f5991f0bfd1",
+    "expected": "2e1053180b868dec56f3e8502758891e77498176a22d2299c15e844cf9c645dc",
     "previous_expected": "2dc50c5ca61cfb69fe755da672085e1d071adc88a92d35ad81217151e06ce2bc",
     "reason": "unified account block 03: explicit Pass owner/session and recovery compatibility change",
+    "repair_20261209": {
+      "input_snapshot_sha256": "36b90890852cc83a38f6396c923c6b6573228559a4488c3f6e4e033bf4339ff9",
+      "previous_expected": "8528c04205c63a24feca9ad2851c006427a085295c3eaa50bf0a0f5991f0bfd1",
+      "reason": "Reconcile cumulative Pass update with unified-account policy; restore session and owner gates, candidate route and startup; keep security and OAuth unchanged. Source-contract test now checks the equivalent route switch."
+    },
     "uploaded_snapshot": "36b90890852cc83a38f6396c923c6b6573228559a4488c3f6e4e033bf4339ff9"
   },
   "Console/WalletRootView.swift": {
-    "expected": "ae6aa72b64e42e5d71152b01dcbbef2906d5cca881a1007ce8490e6f45432da4",
+    "expected": "b466400fa5a1aa0bb826d4d233258e782d03b30343b7338d2fb1b47a74647e98",
     "previous_expected": "83fcf2b4b40e7adb603058c435810b6e180ab849bbf150e2a6573cf7881b855f",
     "reason": "unified account block 04: explicit candidate chat route, session and legacy isolation change",
+    "repair_20261209": {
+      "input_snapshot_sha256": "52d3b6d77c06f31d7c9c7705c99927725bbf742f67d735e18c2e2bc6653c4ca5",
+      "previous_expected": "ae6aa72b64e42e5d71152b01dcbbef2906d5cca881a1007ce8490e6f45432da4",
+      "reason": "Reconcile cumulative Pass update with unified-account policy; restore session and owner gates, candidate route and startup; keep security and OAuth unchanged. Source-contract test now checks the equivalent route switch."
+    },
     "uploaded_snapshot": "52d3b6d77c06f31d7c9c7705c99927725bbf742f67d735e18c2e2bc6653c4ca5"
   },
   "Packages/NativeComposerKit/Sources/NativeComposerKit/Composer.swift": {
@@ -192,9 +217,14 @@
     "uploaded_snapshot": "c532eefcec1566b86377d902396c0f7bfc9761f49de64046a7e7c5588f802584"
   },
   "ci/tests/test_spyder_native_components_integration.py": {
-    "expected": "7de809912d36da32b8cc6ac30cdcd70b40a5fcbdc534b43b66e5c11b5a56d9e9",
+    "expected": "f2cc5a6a788bbc305e2f5a459f32ecfc09ac0aa8752d0328b508e0bcb206726c",
     "previous_expected": "4c5c67428f5b57fb8bbbc48ac4e5298ee1a9b5f3c361c84c83a04951e3089411",
     "reason": "CI regression contract updated to current session and message protections; 2026-12-09",
+    "repair_20261209": {
+      "input_snapshot_sha256": "5195c7036298211d6defcf654305e35210406f701283121958ff5edfddccdc53",
+      "previous_expected": "7de809912d36da32b8cc6ac30cdcd70b40a5fcbdc534b43b66e5c11b5a56d9e9",
+      "reason": "Reconcile cumulative Pass update with unified-account policy; restore session and owner gates, candidate route and startup; keep security and OAuth unchanged. Source-contract test now checks the equivalent route switch."
+    },
     "uploaded_snapshot": "5195c7036298211d6defcf654305e35210406f701283121958ff5edfddccdc53"
   },
   "ci/tests/test_spyder_native_experience_block01.py": {

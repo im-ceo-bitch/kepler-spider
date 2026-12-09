@@ -58,9 +58,13 @@ struct ConsoleApp: App {
 
     private var safeRoute: some View {
         Group {
-            if !walletAccess.hasWallet || walletAccess.finishingSetup { WalletOnboardingView() }
-            else if !walletAccess.unlocked { WalletUnlockView() }
-            else { WalletRootView() }
+            switch WalletSessionPolicy.route(hasWallet: walletAccess.hasWallet, unlocked: walletAccess.unlocked, finishingSetup: walletAccess.finishingSetup) {
+            case .onboarding: WalletOnboardingView()
+            case .unlock: WalletUnlockView()
+            case .home:
+                if walletAccess.financialServiceReady { WalletRootView() }
+                else { SpyderIdentityOnlyRootView() }
+            }
         }
         .environmentObject(walletAccess)
         .environmentObject(walletChains)
@@ -101,21 +105,21 @@ struct ConsoleApp: App {
     var body: some Scene {
         WindowGroup {
             launchRoot
-            .task(id: scenePhase) {
-                guard scenePhase == .active else { return }
+            .task(id: "market-\(scenePhase == .active)-\(walletAccess.financialServiceReady)-\(walletAccess.unlocked)") {
+                guard scenePhase == .active, walletAccess.financialServiceReady, walletAccess.unlocked else { return }
                 await liveMarket.run()
             }
-            .task(id: "transfers-\(scenePhase == .active)-\(walletAccess.sessionReady)-\(walletAccess.unlocked)-\(walletAccess.activeWalletID)") {
-                guard scenePhase == .active, walletAccess.sessionReady, walletAccess.unlocked else { return }
+            .task(id: "transfers-\(scenePhase == .active)-\(walletAccess.financialServiceReady)-\(walletAccess.unlocked)-\(walletAccess.activeWalletID)") {
+                guard scenePhase == .active, walletAccess.financialServiceReady, walletAccess.unlocked else { return }
                 while !Task.isCancelled {
                     await transfers.refresh(walletID: walletAccess.activeWalletID)
-                    guard !Task.isCancelled, scenePhase == .active, walletAccess.sessionReady, walletAccess.unlocked else { return }
-                    await transfers.announce(chat: spyderChat)
+                    guard !Task.isCancelled, scenePhase == .active, walletAccess.financialServiceReady, walletAccess.unlocked else { return }
+                    if !SpyderMessengerCutoverPolicy.candidate { await transfers.announce(chat: spyderChat) }
                     do { try await Task.sleep(for: .seconds(15)) } catch { return }
                 }
             }
-            .task(id: "spd-\(scenePhase == .active)-\(walletAccess.sessionReady)-\(walletAccess.unlocked)-\(walletAccess.activeWalletID)") {
-                guard scenePhase == .active, walletAccess.sessionReady, walletAccess.unlocked else { return }
+            .task(id: "spd-\(scenePhase == .active)-\(walletAccess.financialServiceReady)-\(walletAccess.unlocked)-\(walletAccess.activeWalletID)") {
+                guard scenePhase == .active, walletAccess.financialServiceReady, walletAccess.unlocked else { return }
                 spiderDevnet.selectAccount(walletAccess.activeWalletID)
                 while !Task.isCancelled {
                     if spiderDevnet.address != nil, spiderDevnet.hasConfiguration { await spiderDevnet.refresh() }
@@ -133,7 +137,7 @@ struct ConsoleApp: App {
                 }
 #endif
                 if let code = SpyderInviteLink.code(from: url.absoluteString) {
-                    spyderChat.pendingInviteCode = code
+                    if !SpyderMessengerCutoverPolicy.candidate, walletAccess.financialServiceReady { spyderChat.pendingInviteCode = code }
                 }
             }
 #if SPY_EXPERIMENTAL
@@ -148,17 +152,37 @@ struct ConsoleApp: App {
             .preferredColorScheme(preferredScheme)
             .environment(\.locale, Locale(identifier: language))
             .tint(WalletTheme.ink)
-            .task(id: walletAccess.sessionReady && walletAccess.unlocked) {
-                guard walletAccess.sessionReady, walletAccess.unlocked else { return }
-                // Resolve the public endpoint and refresh identity when the app starts.
-                await spyderChat.refresh()
+#if SPYDER_MESSENGER_V2
+            .task(id: SpyderMessengerStartupRequest(ticket: scenePhase != .background ? walletAccess.identityTicket : nil, retry: spyderChat.candidateStartupAttempt)) {
+                guard scenePhase != .background, let ticket = walletAccess.identityTicket else { return }
+                SpyderMessengerCandidateRegistry.lock()
+                spyderChat.beginCandidateStartup()
+                do {
+                    try await SpyderMessengerStartup.activate(wallet: walletAccess, ticket: ticket, active: { scenePhase != .background })
+                    guard !Task.isCancelled, walletAccess.isCurrentIdentity(ticket, active: scenePhase != .background) else { return }
+                    spyderChat.resumeDecryption()
+                    await spyderChat.refresh()
+                    guard !Task.isCancelled, walletAccess.isCurrentIdentity(ticket, active: scenePhase != .background) else { return }
+                    spyderChat.finishCandidateStartup(failed: !spyderChat.candidateReady)
+                } catch {
+                    guard !Task.isCancelled, walletAccess.isCurrentIdentity(ticket, active: scenePhase != .background) else { return }
+                    SpyderMessengerCandidateRegistry.lock()
+                    spyderChat.clearDecryptedCache()
+                    spyderChat.finishCandidateStartup(failed: true)
+                }
+            }
+#endif
+            .task(id: walletAccess.sessionReady && walletAccess.unlocked && walletAccess.financialServiceReady) {
+                guard walletAccess.financialServiceReady, walletAccess.unlocked else { return }
+                // Legacy chat is disabled in candidate builds; wallet notifications remain independent.
+                if !SpyderMessengerCutoverPolicy.candidate { await spyderChat.refresh() }
                 if walletPush.revokePending { await walletPush.sync() }
-                if (spyderChat.pushEnabled && spyderChat.hasIdentity) || walletPush.needsToken {
+                if (!SpyderMessengerCutoverPolicy.candidate && spyderChat.pushEnabled && spyderChat.hasIdentity) || walletPush.needsToken {
                     UIApplication.shared.registerForRemoteNotifications()
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .spyderChatDeviceToken)) { notification in
-                guard walletAccess.sessionReady, walletAccess.unlocked else { return }
+                guard walletAccess.financialServiceReady, walletAccess.unlocked else { return }
                 if let token = notification.userInfo?["token"] as? Data {
                     Task { await spyderChat.registerPushToken(token) }
                     Task { await walletPush.receiveToken(token) }
@@ -169,19 +193,25 @@ struct ConsoleApp: App {
             }
             .onChange(of: walletAccess.activeWalletID) { _, id in
                 transfers.cancelAuthorization()
-                if SpyderMessengerCutoverPolicy.candidate {
-                    SpyderMessengerCandidateRegistry.lock()
-                    spyderChat.clearDecryptedCache()
-                }
-                guard walletAccess.sessionReady else { return }
+                guard walletAccess.financialServiceReady else { return }
                 publicAssets.resetForAccountChange()
                 walletHistory.clear()
                 walletChains.selectAccount(id)
                 spiderDevnet.selectAccount(id)
                 addressBook.selectWallet(id)
             }
+            .onChange(of: walletAccess.financialServiceReady) { _, ready in
+                if !ready {
+                    liveMarket.stop(); transfers.cancelAuthorization(); walletChains.clear(); publicAssets.resetForAccountChange(); walletHistory.clear(); spiderDevnet.clear()
+                } else {
+                    let id = walletAccess.activeWalletID
+                    walletChains.selectAccount(id)
+                    spiderDevnet.selectAccount(id)
+                    addressBook.selectWallet(id)
+                }
+            }
             .onChange(of: walletAccess.sessionReady) { _, ready in
-                guard ready else { return }
+                guard ready, walletAccess.financialServiceReady else { return }
                 let id = walletAccess.activeWalletID
                 walletChains.selectAccount(id)
                 spiderDevnet.selectAccount(id)
@@ -203,10 +233,10 @@ struct ConsoleApp: App {
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
                     walletAccess.resumeAfterBackground()
-                    if walletAccess.sessionReady && walletAccess.unlocked {
-                        Task { await spyderChat.refresh() }
+                    if walletAccess.financialServiceReady && walletAccess.unlocked {
+                        if !SpyderMessengerCutoverPolicy.candidate { Task { await spyderChat.refresh() } }
                         if walletPush.revokePending { Task { await walletPush.sync() } }
-                        if (spyderChat.pushEnabled && spyderChat.hasIdentity) || walletPush.needsToken {
+                        if (!SpyderMessengerCutoverPolicy.candidate && spyderChat.pushEnabled && spyderChat.hasIdentity) || walletPush.needsToken {
                             UIApplication.shared.registerForRemoteNotifications()
                         }
                     }

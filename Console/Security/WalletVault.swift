@@ -273,7 +273,71 @@ final class WalletAccess: ObservableObject {
     private var recoveryAttempt: UUID?
     private var recoveryContext: LAContext?
 
+    @Published private(set) var identitySessionEpoch = UUID()
+    @Published private(set) var identityBinding: SpyderPersonalBinding?
+    @Published private(set) var financialServiceEnabled = SpyderAccountServicePolicy.financeEnabled(marker: UserDefaults.standard.object(forKey: SpyderAccountServicePolicy.deferredRootKey))
+    @Published private(set) var activatingFinancialService = false
+    private var financialActivationContext: LAContext?
+    private var financialActivationAttempt: UUID?
+
     var sessionReady: Bool { hasWallet && !finishingSetup }
+    var financialServiceReady: Bool { sessionReady && financialServiceEnabled }
+    var identityTicket: SpyderIdentitySessionTicket? {
+        guard sessionReady, unlocked, let binding = identityBinding,
+              accounts.contains(where: { $0.id == binding.accountID }),
+              (try? SpyderPersonalBinding.read()) == binding else { return nil }
+        return .init(epoch: identitySessionEpoch, rootAccountID: binding.accountID, identityID: binding.identityID)
+    }
+    func refreshIdentityBinding() {
+        let next = SpyderPersonalBinding.saved
+        if identityBinding != next { identityBinding = next; identitySessionEpoch = UUID(); cancelFinancialActivation() }
+    }
+    func isCurrentIdentity(_ ticket: SpyderIdentitySessionTicket, active: Bool) -> Bool {
+        guard let current = identityTicket else { return false }
+        return ticket.isCurrent(epoch: identitySessionEpoch, rootAccountID: current.rootAccountID,
+            identityID: current.identityID, ready: sessionReady, unlocked: unlocked, active: active)
+    }
+    func passOpenTicket() throws -> SpyderPassOpenTicket {
+        guard sessionReady, unlocked else { throw SpyderIDFailure.locked }
+        let binding = try SpyderPersonalBinding.read()
+        let ids = accounts.map(\.id)
+        guard !ids.isEmpty, binding.map({ ids.contains($0.accountID) }) ?? true else { throw SpyderIDFailure.identityMismatch }
+        return .init(epoch: identitySessionEpoch, accounts: ids, initialBinding: binding)
+    }
+    func canPublishPass(_ ticket: SpyderPassOpenTicket, binding: SpyderPersonalBinding?, foreground: Bool) -> Bool {
+        do {
+            let persisted = try SpyderPersonalBinding.read()
+            return ticket.permits(epoch: identitySessionEpoch, authorizedIDs: accounts.map(\.id), persisted: persisted,
+                returned: binding, ready: sessionReady, unlocked: unlocked, foreground: foreground)
+        } catch { return false }
+    }
+    func finishIdentityOnlySetup() -> Bool {
+        guard let binding = SpyderPersonalBinding.saved, SpyderAccountServicePolicy.canDefer(authorizedIDs: accounts.map(\.id), rootID: binding.accountID, finishing: finishingSetup, unlocked: unlocked) else { return false }
+        UserDefaults.standard.set(binding.accountID, forKey: SpyderAccountServicePolicy.deferredRootKey)
+        financialServiceEnabled = false
+        finishSetup()
+        return sessionReady
+    }
+    var canActivateFinancialService: Bool {
+        SpyderAccountServicePolicy.canActivate(marker: UserDefaults.standard.object(forKey: SpyderAccountServicePolicy.deferredRootKey), authorizedIDs: accounts.map(\.id), rootID: identityTicket?.rootAccountID, ready: sessionReady, unlocked: unlocked)
+    }
+    func cancelFinancialActivation() {
+        financialActivationAttempt = nil; financialActivationContext?.invalidate(); financialActivationContext = nil
+        activatingFinancialService = false
+    }
+    func activateFinancialService() async {
+        guard !activatingFinancialService, canActivateFinancialService, let ticket = identityTicket else { return }
+        let epoch = identitySessionEpoch, attempt = UUID(), context = LAContext()
+        financialActivationAttempt = attempt; financialActivationContext = context; activatingFinancialService = true
+        defer { if financialActivationAttempt == attempt { cancelFinancialActivation() } }
+        do {
+            guard try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Activate Spyder Wallet"),
+                  epoch == identitySessionEpoch, financialActivationAttempt == attempt, !Task.isCancelled,
+                  isCurrentIdentity(ticket, active: true), canActivateFinancialService else { return }
+            UserDefaults.standard.removeObject(forKey: SpyderAccountServicePolicy.deferredRootKey)
+            financialServiceEnabled = true
+        } catch { if financialActivationAttempt == attempt, !Task.isCancelled { errorMessage = error.localizedDescription } }
+    }
 
     init() {
         let defaults = UserDefaults.standard
@@ -289,7 +353,9 @@ final class WalletAccess: ObservableObject {
         recoverableWalletIDs = available.subtracting(authorized).sorted()
         hasWallet = !accounts.isEmpty
         activeWalletID = accounts.first(where: { $0.id == wanted })?.id ?? accounts.first?.id ?? ""
-        unlocked = WalletAppLockPreference.initiallyUnlocked(hasWallet: hasWallet, enabled: appLockEnabled)
+        finishingSetup = WalletSessionPolicy.resumesSetup(session: session, pendingID: defaults.string(forKey: WalletSessionPolicy.pendingSetupKey), authorizedIDs: accounts.map(\.id), selectedID: activeWalletID)
+        identityBinding = SpyderPersonalBinding.saved
+        unlocked = WalletAppLockPreference.initiallyUnlocked(hasWallet: hasWallet, enabled: appLockEnabled || finishingSetup)
         // Never persist discovered accounts or create an authorization marker at first launch.
         if hasWallet { persistAccounts() }
         else { defaults.set(false, forKey: WalletSessionPolicy.key) }
@@ -339,18 +405,26 @@ final class WalletAccess: ObservableObject {
         finishingSetup = first
         hasWallet = true
         unlocked = true
-        if !first { persistAccounts() }
+        if first {
+            UserDefaults.standard.set(id, forKey: WalletSessionPolicy.pendingSetupKey)
+            persistAuthorizedAccounts()
+        } else { persistAccounts() }
+        refreshIdentityBinding()
     }
 
     func setAppLockEnabled(_ enabled: Bool) {
         guard appLockEnabled != enabled else { return }
         appLockEnabled = enabled
         UserDefaults.standard.set(enabled, forKey: WalletAppLockPreference.key)
-        if !enabled && hasWallet { unlocked = true }
+        if !enabled && hasWallet && !finishingSetup { unlocked = true }
     }
 
     private func persistAccounts() {
         guard sessionReady else { return }
+        persistAuthorizedAccounts()
+    }
+    private func persistAuthorizedAccounts() {
+        guard hasWallet, !accounts.isEmpty else { return }
         if let bytes = try? JSONEncoder().encode(accounts) {
             UserDefaults.standard.set(bytes, forKey: Self.accountsKey)
         }
@@ -400,16 +474,19 @@ final class WalletAccess: ObservableObject {
     }
 
     func finishSetup() {
-        guard hasWallet else { return }
+        guard hasWallet, unlocked else { return }
         finishingSetup = false
         persistAccounts()
+        UserDefaults.standard.removeObject(forKey: WalletSessionPolicy.pendingSetupKey)
+        refreshIdentityBinding()
     }
     /// Tear down sensitive UI on background even when the presentation lock is off.
     /// Only resume a session that was open before backgrounding; a manual lock stays locked.
     func suspendForBackground() {
         // Preserve ordinary navigation for app-switcher snapshots with the optional
         // presentation lock off. Transaction and vault caches are cleared by their owners.
-        if WalletAppLockPreference.canResumeWithoutPrompt(wasUnlocked: unlocked, enabled: appLockEnabled) {
+        identitySessionEpoch = UUID(); cancelFinancialActivation()
+        if !finishingSetup, WalletAppLockPreference.canResumeWithoutPrompt(wasUnlocked: unlocked, enabled: appLockEnabled) {
             cancelStoredRecovery(); unlockGate.cancel(); unlockContext?.invalidate(); unlockContext = nil
             resumeWithoutPrompt = false
             return
@@ -425,6 +502,7 @@ final class WalletAccess: ObservableObject {
 
     func lock() {
         resumeWithoutPrompt = false
+        identitySessionEpoch = UUID(); cancelFinancialActivation()
         // A system-auth callback may arrive after the app has been backgrounded.
         cancelStoredRecovery()
         unlockGate.cancel()
