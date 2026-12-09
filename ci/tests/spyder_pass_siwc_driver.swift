@@ -43,6 +43,29 @@ import Foundation
         check((try? stream([delta,end,delta]))==nil,"late delta")
         check((try? stream([end]))==nil,"empty reply")
         check((try? stream([delta,#"{"type":"response.completed","response":{"status":"failed"}}"#]))==nil,"failed status")
+        // Real wire fixtures exercise the same byte decoder as URLSession.
+        func wire(_ body:String) throws -> String {var p=PassSIWCResponseParser();for b in body.utf8 {try p.feed(b)};return try p.finish()}
+        let finalText=#"{"type":"response.completed","response":{"status":"completed","output":[{"type":"reasoning","summary":[{"text":"not an answer"}]},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Привет 👋"}]}]}}"#
+        check((try? stream([finalText]))=="Привет 👋","terminal output without deltas")
+        check((try? stream([delta,finalText]))=="Привет 👋","no duplication of terminal output")
+        let minimalEnd=#"{"type":"response.completed","response":{}}"#
+        check((try? stream([delta,minimalEnd]))=="hello","terminal event without redundant status")
+        for sep in ["\n","\r\n","\r"] {
+            let payload=["\u{FEFF}: heartbeat","event: response.completed","data: "+finalText,"","data: [DONE]","", ""].joined(separator:sep)
+            check((try? wire(payload))=="Привет 👋","wire newline and UTF8")
+        }
+        check((try? wire("event: response.output_text.delta\ndata: {\"delta\":\"hello\"}\n\nevent: response.completed\ndata: {\"response\":{}}\n\n"))=="hello","named SSE events")
+        check((try? wire("data: {\n data: bad\n\n"))==nil,"malformed SSE JSON")
+        let broken:[(String,String)]=[("data: "+delta+"\n\n","MISSING_COMPLETION"),("data: "+end+"\n\n","EMPTY_OUTPUT_TEXT"),("data: not-json\n\n","INVALID_EVENT_JSON"),("event: response.failed\ndata: "+delta+"\n\n","EVENT_TYPE_MISMATCH"),("data: "+delta+"\n\ndata: "+end+"\n\ndata: "+delta+"\n\n","EVENT_AFTER_COMPLETION"),("data: {\"type\":\"response.completed\"}\n\n","MISSING_FINAL_RESPONSE")]
+        for (body,reason) in broken {do {_=try wire(body);preconditionFailure("invalid stream accepted")} catch let error as PassChatGPTError {check(error.diagnostic=="MODEL_RESPONSE · HTTP 200 · "+reason,"stream failure reason")}}
+        for (raw,reason) in [("application/json","UNEXPECTED_JSON"),("text/html","UNEXPECTED_HTML"),("text/event-streaming","UNEXPECTED_CONTENT_TYPE")] {do {try PassSIWCResponseParser.validateContentType(raw);preconditionFailure("wrong content type")} catch let error as PassChatGPTError {check(error.diagnostic=="MODEL_RESPONSE · HTTP 200 · "+reason,"media type reason")}}
+        try PassSIWCResponseParser.validateContentType("Text/Event-Stream; charset=utf-8");check(true,"SSE media type")
+        let terminalErrors=[("subscription_sharing_usage_limit_exceeded","USAGE_LIMIT"),("subscription_sharing_user_not_eligible","PLAN_ACCESS_DENIED"),("token_expired","AUTH_EXPIRED"),("subscription_sharing_usage_unavailable","INVALID_MODEL_RESPONSE")]
+        for (code,expected) in terminalErrors {let body=try JSONSerialization.data(withJSONObject:["type":"response.failed","response":["error":["code":code,"message":"secret must not be shown"]]]);do {_=try stream([delta,String(decoding:body,as:UTF8.self)]);preconditionFailure("failed stream accepted")} catch let error as PassChatGPTError {check(error.code==expected && error.diagnostic=="MODEL_RESPONSE · HTTP 200 · STREAM_FAILED · "+code,"server error code retained")}}
+        let incomplete=#"{"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}}"#
+        do {_=try stream([delta,incomplete]);preconditionFailure("incomplete accepted")} catch let error as PassChatGPTError {check(error.diagnostic=="MODEL_RESPONSE · HTTP 200 · STREAM_INCOMPLETE · max_output_tokens","incomplete reason")}
+        let refused=#"{"type":"response.completed","response":{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"refusal","refusal":"not allowed"}]}]}}"#
+        check((try? stream([refused]))==nil,"refusal not a successful text response")
         let dynamic=try PassSIWCConfiguration.loopback(port:43210)
         let url=try dynamic.authorizationURL(state:"state",nonce:"nonce",challenge:"challenge",hostID:"urn:uuid:123")
         let dynamicQ=Dictionary(uniqueKeysWithValues:URLComponents(url:url,resolvingAgainstBaseURL:false)!.queryItems!.map{($0.name,$0.value!)})

@@ -256,11 +256,15 @@ private enum PassSIWCKeychain {
         req.httpBody=try JSONSerialization.data(withJSONObject:["model":String(model.dropFirst(7)),"input":[["role":"user","content":prompt]],"store":false,"stream":true])
         let (bytes,res)=try await session.bytes(for:req);guard let http=res as? HTTPURLResponse else{throw PassChatGPTError(code:"NETWORK_FAILURE")}
         guard http.statusCode==200 else{if http.statusCode==401{verifiedModel=nil;forceRefresh=true};let body=(try? await errorBody(bytes)) ?? Data();try Task.checkCancellation();throw PassSIWCDiagnostics.http(.inference,status:http.statusCode,body:body)}
-        guard http.value(forHTTPHeaderField:"Content-Type")?.lowercased().hasPrefix("text/event-stream")==true else{throw PassChatGPTError(code:"INVALID_MODEL_RESPONSE")}
-        var parser=PassSIWCResponseParser();var line=Data();var count=0
-        for try await byte in bytes {try Task.checkCancellation();count+=1;guard count<=2_000_000 else{throw PassChatGPTError(code:"INVALID_MODEL_RESPONSE")};if byte==10 {if line.last==13{line.removeLast()};guard let s=String(data:line,encoding:.utf8) else{throw PassChatGPTError(code:"INVALID_MODEL_RESPONSE")};try parser.line(s);line.removeAll(keepingCapacity:true)} else {line.append(byte)}}
-        if !line.isEmpty{guard let s=String(data:line,encoding:.utf8) else{throw PassChatGPTError(code:"INVALID_MODEL_RESPONSE")};try parser.line(s)}
-        return try parser.finish()
+        try PassSIWCResponseParser.validateContentType(http.value(forHTTPHeaderField:"Content-Type"))
+        var parser=PassSIWCResponseParser()
+        do {
+            for try await byte in bytes {try Task.checkCancellation();try parser.feed(byte)}
+            return try parser.finish()
+        } catch let error as PassChatGPTError {
+            if error.code=="AUTH_EXPIRED" {verifiedModel=nil;forceRefresh=true}
+            throw error
+        }
     }
     func verify(preferred:String?=nil) async throws -> String {
         guard !signingIn else{throw PassChatGPTError(code:"STATE_BUSY")}

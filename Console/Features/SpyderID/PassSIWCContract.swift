@@ -106,28 +106,100 @@ struct PassSIWCResponseParser {
     private(set) var text = ""
     private(set) var completed = false
     private var lines: [String] = []
+    private var eventName: String?
     private var bytes = 0
-    mutating func line(_ line: String) throws {
-        bytes += line.utf8.count + 1; guard bytes <= 2_000_000 else {throw PassChatGPTError(code:"INVALID_MODEL_RESPONSE")}
+    private var rawBytes = 0
+    private var pending = Data()
+    private var afterCR = false
+    private var firstLine = true
+
+    static func invalid(_ reason: String) -> PassChatGPTError {
+        PassChatGPTError(code:"INVALID_MODEL_RESPONSE", diagnostic:"MODEL_RESPONSE · HTTP 200 · " + reason)
+    }
+    static func validateContentType(_ value: String?) throws {
+        let media = value?.split(separator:";",maxSplits:1).first?.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+        guard media == "text/event-stream" else {
+            let reason = media == "application/json" ? "UNEXPECTED_JSON" : media == "text/html" ? "UNEXPECTED_HTML" : media == nil ? "MISSING_CONTENT_TYPE" : "UNEXPECTED_CONTENT_TYPE"
+            throw invalid(reason)
+        }
+    }
+    // Parse the actual wire framing, including CRLF, LF, CR and split UTF-8.
+    mutating func feed(_ byte: UInt8) throws {
+        rawBytes += 1; guard rawBytes <= 2_000_000 else {throw Self.invalid("STREAM_TOO_LARGE")}
+        if afterCR {afterCR=false; if byte==10 {return}}
+        if byte==13 || byte==10 {
+            try consumePending(); afterCR = byte==13
+        } else {pending.append(byte)}
+    }
+    private mutating func consumePending() throws {
+        guard let value=String(data:pending,encoding:.utf8) else {throw Self.invalid("INVALID_UTF8")}
+        pending.removeAll(keepingCapacity:true)
+        try line(value)
+    }
+    mutating func line(_ raw: String) throws {
+        bytes += raw.utf8.count + 1; guard bytes <= 2_000_000 else {throw Self.invalid("STREAM_TOO_LARGE")}
+        var line=raw
+        if firstLine {firstLine=false; if line.hasPrefix("\u{FEFF}"){line.removeFirst()}}
         if line.isEmpty { try flush(); return }
-        if line.hasPrefix("data:") { let value = line.dropFirst(5); lines.append(String(value.first == " " ? value.dropFirst() : value)) }
+        if line.hasPrefix(":") {return}
+        let fields=line.split(separator:":",maxSplits:1,omittingEmptySubsequences:false)
+        guard let field=fields.first else{return}
+        let rest=fields.count==2 ? fields[1] : ""
+        let value=String(rest.first == " " ? rest.dropFirst() : rest)
+        if field=="data" {lines.append(value)}
+        else if field=="event" {eventName=value}
     }
     private mutating func flush() throws {
+        let name=eventName;eventName=nil
         guard !lines.isEmpty else {return}; let data=lines.joined(separator:"\n"); lines=[]
         if data == "[DONE]" {return}
-        guard !completed, let event=try JSONSerialization.jsonObject(with:Data(data.utf8)) as? [String:Any], let type=event["type"] as? String else {throw PassChatGPTError(code:"INVALID_MODEL_RESPONSE")}
+        guard !completed else {throw Self.invalid("EVENT_AFTER_COMPLETION")}
+        guard let event=(try? JSONSerialization.jsonObject(with:Data(data.utf8))) as? [String:Any] else {throw Self.invalid("INVALID_EVENT_JSON")}
+        guard let type=event["type"] as? String ?? name, !type.isEmpty else {throw Self.invalid("MISSING_EVENT_TYPE")}
+        if let name, name != "message", name != type {throw Self.invalid("EVENT_TYPE_MISMATCH")}
         switch type {
         case "response.output_text.delta":
-            guard let delta=event["delta"] as? String, text.utf8.count+delta.utf8.count<=64_000 else {throw PassChatGPTError(code:"INVALID_MODEL_RESPONSE")};text += delta
+            guard let delta=event["delta"] as? String else {throw Self.invalid("INVALID_TEXT_DELTA")}
+            guard text.utf8.count+delta.utf8.count<=64_000 else {throw Self.invalid("TEXT_TOO_LARGE")};text += delta
         case "response.completed":
-            guard let response=event["response"] as? [String:Any], response["status"] as? String == "completed" else {throw PassChatGPTError(code:"INVALID_MODEL_RESPONSE")}; completed=true
+            guard let response=event["response"] as? [String:Any] else {throw Self.invalid("MISSING_FINAL_RESPONSE")}
+            if let status=response["status"], (status as? String) != "completed", !(status is NSNull) {throw Self.invalid("UNEXPECTED_FINAL_STATUS")}
+            guard response["error"] == nil || response["error"] is NSNull else {throw Self.invalid("FINAL_RESPONSE_HAS_ERROR")}
+            // The terminal event can carry the authoritative text even when no deltas arrived.
+            if let output=response["output"] as? [[String:Any]] {
+                var final=""
+                for item in output where item["type"] as? String == "message" && item["role"] as? String == "assistant" {
+                    for part in item["content"] as? [[String:Any]] ?? [] where part["type"] as? String == "output_text" {
+                        guard let value=part["text"] as? String else {throw Self.invalid("INVALID_FINAL_TEXT")}
+                        guard final.utf8.count+value.utf8.count<=64_000 else {throw Self.invalid("TEXT_TOO_LARGE")};final += value
+                    }
+                }
+                if !final.isEmpty {text=final}
+            }
+            completed=true
         case "response.failed", "response.incomplete", "error":
-            let response=event["response"] as? [String:Any]; let error=response?["error"] as? [String:Any]; let code=(error?["code"] as? String) ?? (event["code"] as? String) ?? ""
-            throw PassChatGPTError(code:code.contains("usage_limit") || code.contains("rate_limit") ? "USAGE_LIMIT" : "INVALID_MODEL_RESPONSE", diagnostic: ["MODEL_RESPONSE", PassSIWCDiagnostics.safeCode(code)].compactMap { $0 }.joined(separator: " · "))
+            let response=event["response"] as? [String:Any]
+            let error=(response?["error"] as? [String:Any]) ?? (event["error"] as? [String:Any])
+            let incomplete=response?["incomplete_details"] as? [String:Any]
+            let code=(error?["code"] as? String) ?? (event["code"] as? String) ?? (incomplete?["reason"] as? String)
+            let local: String
+            switch code {
+            case "subscription_sharing_usage_limit_exceeded", "rate_limit_exceeded", "usage_limit_reached": local="USAGE_LIMIT"
+            case "subscription_sharing_user_not_eligible", "subscription_sharing_route_not_supported", "chatpass_v2_scope_not_authorized", "chatpass_v2_invalid_authorization_context": local="PLAN_ACCESS_DENIED"
+            case "subscription_sharing_invalid_user", "token_expired": local="AUTH_EXPIRED"
+            default: local="INVALID_MODEL_RESPONSE"
+            }
+            throw PassChatGPTError(code:local, diagnostic:["MODEL_RESPONSE", "HTTP 200", type=="response.failed" ? "STREAM_FAILED" : type=="response.incomplete" ? "STREAM_INCOMPLETE" : "STREAM_ERROR", PassSIWCDiagnostics.safeCode(code)].compactMap{$0}.joined(separator:" · "))
         default: break
         }
     }
-    mutating func finish() throws -> String {try flush();guard completed,!text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {throw PassChatGPTError(code:"INVALID_MODEL_RESPONSE")};return text}
+    mutating func finish() throws -> String {
+        if !pending.isEmpty {try consumePending()}
+        try flush()
+        guard completed else {throw Self.invalid("MISSING_COMPLETION")}
+        guard !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {throw Self.invalid("EMPTY_OUTPUT_TEXT")}
+        return text
+    }
 }
 
 /// Only structured, bounded error codes are shown. Never display server messages,
