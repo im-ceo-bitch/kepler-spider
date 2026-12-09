@@ -18,6 +18,19 @@ import Foundation
         check(String(data:PassSIWCConfiguration.form(["code":"a+b c&d"]),encoding:.utf8)=="code=a%2Bb%20c%26d","form escaping")
         let modelData=Data(#"{"models":[{"slug":"gpt-test","visibility":"list"},{"slug":"hidden","visibility":"hidden"},{"slug":"../bad","visibility":"list"},{"slug":"gpt-test","visibility":"list"}]}"#.utf8)
         let models=try PassSIWCConfiguration.models(modelData);check(models==["openai/gpt-test"],"catalog")
+        let mixed=Data(#"{"models":[null,42,{}, {"slug":"missing-visibility"},{"visibility":"hidden"},{"slug":123,"visibility":"list"},{"slug":"gpt-first","visibility":"list"},{"slug":"gpt-second","visibility":"list","display_name":null},{"slug":"gpt-first","visibility":"list"}]}"#.utf8)
+        let mixedModels=try PassSIWCConfiguration.models(mixed)
+        check(mixedModels==["openai/gpt-first","openai/gpt-second"],"skip malformed rows preserve order")
+        let emptyModels=try PassSIWCConfiguration.models(Data(#"{"models":[]}"#.utf8))
+        check(emptyModels.isEmpty,"empty list not fallback")
+        let hiddenModels=try PassSIWCConfiguration.models(Data(#"{"models":[{"slug":"hidden","visibility":"hidden"},{}]}"#.utf8))
+        check(hiddenModels.isEmpty,"no displayable models")
+        for (body,reason) in [("","EMPTY_BODY"),("<html>private</html>","INVALID_JSON"),("[]","INVALID_ENVELOPE"),(#"{"models":null}"#,"MODELS_NOT_ARRAY"),(#"{"data":[{"id":"gpt-test"}]}"#,"UNEXPECTED_DATA_ENVELOPE"),(#"{"private":"secret"}"#,"MODELS_MISSING")] {
+            do { _=try PassSIWCConfiguration.models(Data(body.utf8));preconditionFailure("invalid accepted") }
+            catch let error as PassChatGPTError {check(error.diagnostic=="MODEL_CATALOG · HTTP 200 · "+reason,"safe catalog shape diagnostic")}
+        }
+        let many=try JSONSerialization.data(withJSONObject:["models":(0..<100).map{["slug":"gpt-\($0)","visibility":"list"]}])
+        let capped=try PassSIWCConfiguration.models(many);check(capped.count==80 && capped.last=="openai/gpt-79","bounded catalog order")
         check(PassSIWCConfiguration.rsaPKCS1(modulus:Data(repeating:0x80,count:256),exponent:Data([1,0,1]))?.first==0x30,"DER")
         check(PassSIWCConfiguration.rsaPKCS1(modulus:Data(repeating:0x80,count:128),exponent:Data([1,0,1]))==nil,"short RSA")
         check(PassSIWCConfiguration.rsaPKCS1(modulus:Data(repeating:0x80,count:256),exponent:Data([4]))==nil,"even exponent")

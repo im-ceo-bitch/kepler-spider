@@ -68,11 +68,29 @@ struct PassSIWCConfiguration: Equatable, Sendable {
         guard !value.isEmpty, value.range(of:"^[A-Za-z0-9_-]+$",options:.regularExpression) != nil, value.count % 4 != 1 else { return nil }
         return Data(base64Encoded:value.replacingOccurrences(of:"-",with:"+").replacingOccurrences(of:"_",with:"/") + String(repeating:"=",count:(4-value.count%4)%4))
     }
+    // The account catalog owns eligibility and order. Ignore malformed individual
+    // rows, as OpenClaw does, but never invent models or accept a different envelope.
     static func models(_ data: Data) throws -> [String] {
-        struct Catalog: Decodable { struct Model: Decodable { let slug: String; let visibility: String }; let models:[Model] }
-        let decoded = try JSONDecoder().decode(Catalog.self,from:data)
+        func invalid(_ reason: String) -> PassChatGPTError {
+            PassChatGPTError(code:"INVALID_SERVER_RESPONSE", diagnostic:"MODEL_CATALOG · HTTP 200 · " + reason)
+        }
+        guard !data.isEmpty else { throw invalid("EMPTY_BODY") }
+        guard let json = try? JSONSerialization.jsonObject(with:data) else { throw invalid("INVALID_JSON") }
+        guard let root = json as? [String:Any] else { throw invalid("INVALID_ENVELOPE") }
+        guard let rows = root["models"] as? [Any] else {
+            throw invalid(root["models"] != nil ? "MODELS_NOT_ARRAY" : (root["data"] is [Any] ? "UNEXPECTED_DATA_ENVELOPE" : "MODELS_MISSING"))
+        }
         var seen = Set<String>()
-        return Array(decoded.models.filter {$0.visibility == "list"}.map {"openai/" + $0.slug}.filter {PassChatGPTStatus.validModel($0) && seen.insert($0).inserted}.prefix(80))
+        var result = [String]()
+        for row in rows {
+            guard let record = row as? [String:Any], record["visibility"] as? String == "list",
+                  let raw = record["slug"] as? String else { continue }
+            let model = "openai/" + raw.trimmingCharacters(in:.whitespacesAndNewlines)
+            guard PassChatGPTStatus.validModel(model), seen.insert(model).inserted else { continue }
+            result.append(model)
+            if result.count == 80 { break }
+        }
+        return result
     }
     static func rsaPKCS1(modulus: Data, exponent: Data) -> Data? {
         func length(_ n:Int) -> Data { if n < 128 {return Data([UInt8(n)])}; var x=n; var b=[UInt8](); while x>0 {b.insert(UInt8(x&255),at:0);x >>= 8};return Data([0x80|UInt8(b.count)]+b) }

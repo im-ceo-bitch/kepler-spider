@@ -187,7 +187,7 @@ private enum PassSIWCKeychain {
         guard let http=response as? HTTPURLResponse else{throw PassChatGPTError(code:"NETWORK_FAILURE")}
         if allowEmpty && http.statusCode==204{return Data()}
         guard http.statusCode==200 else{let body=(try? await errorBody(bytes)) ?? Data();try Task.checkCancellation();throw PassSIWCDiagnostics.http(stage,status:http.statusCode,body:body)}
-        guard response.expectedContentLength<=Int64(limit) else{throw PassChatGPTError(code:"INVALID_SERVER_RESPONSE")};var data=Data();for try await byte in bytes {try Task.checkCancellation();guard data.count<limit else{throw PassChatGPTError(code:"INVALID_SERVER_RESPONSE")};data.append(byte)};return data
+        guard response.expectedContentLength<=Int64(limit) else{throw PassChatGPTError(code:"INVALID_SERVER_RESPONSE",diagnostic:stage.rawValue+" · HTTP 200 · BODY_TOO_LARGE")};var data=Data();for try await byte in bytes {try Task.checkCancellation();guard data.count<limit else{throw PassChatGPTError(code:"INVALID_SERVER_RESPONSE",diagnostic:stage.rawValue+" · HTTP 200 · BODY_TOO_LARGE")};data.append(byte)};return data
     }
     private func exchange(_ form:[String:String]) async throws -> PassSIWCTokens {
         let stage:PassSIWCDiagnostics.Stage=form["grant_type"]=="refresh_token" ? .refresh : .tokenExchange
@@ -240,7 +240,16 @@ private enum PassSIWCKeychain {
             guard !value.refresh.isEmpty else{throw PassChatGPTError(code:"INVALID_TOKEN")};try PassSIWCKeychain.save(value);self.forceRefresh=false;return value
         };refreshJob=job;defer{if generation==id{refreshJob=nil}};return try await job.value
     }
-    private func catalog(_ value:PassSIWCCredential) async throws -> [String] {try await atStage(.catalog) {var req=URLRequest(url:URL(string:"https://api.openai.com/v1/models")!);req.setValue("Bearer "+value.access,forHTTPHeaderField:"Authorization");let available=try PassSIWCConfiguration.models(try await checkedData(req,stage:.catalog));guard !available.isEmpty else{throw PassChatGPTError(code:"MODEL_UNAVAILABLE")};return available}}
+    private func catalog(_ value:PassSIWCCredential) async throws -> [String] {
+        try await atStage(.catalog) {
+            var req=URLRequest(url:URL(string:"https://api.openai.com/v1/models")!)
+            req.setValue("Bearer "+value.access,forHTTPHeaderField:"Authorization")
+            req.setValue("application/json",forHTTPHeaderField:"Accept")
+            let available=try PassSIWCConfiguration.models(try await checkedData(req,stage:.catalog,limit:2_000_000))
+            guard !available.isEmpty else{throw PassChatGPTError(code:"MODEL_UNAVAILABLE",diagnostic:"MODEL_CATALOG · HTTP 200 · NO_DISPLAYABLE_MODELS")}
+            return available
+        }
+    }
     private func response(_ prompt:String,model:String,value:PassSIWCCredential) async throws -> String {
         guard PassChatGPTStatus.validModel(model),!prompt.isEmpty,prompt.utf8.count<=PassChatGPTClient.maxPromptBytes else{throw PassChatGPTError(code:"INVALID_ACTION")}
         var req=URLRequest(url:URL(string:"https://api.openai.com/v1/responses")!);req.httpMethod="POST";req.setValue("Bearer "+value.access,forHTTPHeaderField:"Authorization");req.setValue("application/json",forHTTPHeaderField:"Content-Type");req.setValue("text/event-stream",forHTTPHeaderField:"Accept")
