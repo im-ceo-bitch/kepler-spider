@@ -49,7 +49,7 @@ struct SpyderPayConfiguration {
     }
 }
 
-private struct PayAccessClaims: Decodable {
+struct PayAccessClaims: Decodable {
     let iss, sub, sid, client_id, jti: String
     let exp, iat: Int64
     let auth_time: Int64?
@@ -72,9 +72,10 @@ private struct PayAccessClaims: Decodable {
 
 actor SpyderPayTokenVault {
     private var token: String?
-    func set(_ value: String?) { token = value }
+    private var expiresAt: Int64 = 0
+    func set(_ value: String?, expires: Int64 = 0) { token = value; expiresAt = expires }
     func read() throws -> String {
-        guard let token else { throw WalletError.http(401) }
+        guard let token, expiresAt > Int64(Date().timeIntervalSince1970) else { token = nil; throw WalletError.http(401) }
         return token
     }
 }
@@ -128,7 +129,7 @@ final class SpyderPayBrowser: NSObject, ASWebAuthenticationPresentationContextPr
             if !s.start() {finish(.failure(WalletError.invalidInput),id:id)}
         }
     }
-    func authorize(_ config:SpyderPayConfiguration, fresh:Bool, previous:String?) async throws -> String {
+    func authorize(_ config:SpyderPayConfiguration, fresh:Bool, previous:String?, chooseUser:Bool = false) async throws -> String {
         let state=try random(), verifier=try random(), nonce=try random()
         guard var components=URLComponents(url:config.authorization,resolvingAgainstBaseURL:false) else {throw WalletError.invalidInput}
         var q:[URLQueryItem]=[
@@ -138,6 +139,7 @@ final class SpyderPayBrowser: NSObject, ASWebAuthenticationPresentationContextPr
             .init(name:"code_challenge_method",value:"S256"),.init(name:"code_challenge",value:base64URL(Data(SHA256.hash(data:Data(verifier.utf8))))),
             .init(name:"audience",value:config.audience)]
         if fresh { q += [.init(name:"prompt",value:"login"),.init(name:"max_age",value:"0"),.init(name:"acr_values",value:config.acr)] }
+        if chooseUser && !fresh { q += [.init(name:"prompt",value:"login"),.init(name:"max_age",value:"0")] }
         components.queryItems=q
         guard let url=components.url else {throw WalletError.invalidInput}
         let callback=try await browserURL(url)

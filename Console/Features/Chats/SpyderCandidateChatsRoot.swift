@@ -40,7 +40,7 @@ import SwiftUI
             .background(WalletTheme.canvas)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { SpyderRootHeader(title: "Chats") }
+                ToolbarItem(placement: .topBarLeading) { SpyderRootHeader(title: "Чаты") }
                 if ready {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { routeOwner = chat.activePersonaID; directory = true } label: {
@@ -48,6 +48,7 @@ import SwiftUI
                         }.accessibilityLabel("Новый чат")
                     }
                 }
+                ToolbarItem(placement: .topBarTrailing) { SpyderRootMark() }
             }
             .navigationDestination(for: WalletContact.self) { contact in
                 if permits(contact.id) {

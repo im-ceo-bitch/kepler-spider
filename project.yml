@@ -35,10 +35,14 @@ targets:
     sources:
       - path: Console
         excludes:
+          - SpyderPay/Docs
+          - Resources/PaySounds
           - Features/Chats/SpyderOriginals.swift
           - Features/Chats/SpyderChatTerminalView.swift
           - Features/Chats/SpyderGlobalTerminalView.swift
           - Features/Chats/SpyderTerminalChatContainer.swift
+      - path: Console/Resources/PaySounds/spyder-pay-chime.caf
+        buildPhase: resources
       - path: Shared/SpyderID
     dependencies:
       - package: NativeComposerKit
@@ -74,6 +78,17 @@ targets:
         # Explicit plist preserves the existing Apple application record and allows rebranding.
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Config/Console-Info.plist
+        # Public Sandbox connection settings only. Empty defaults fail closed.
+        # Supply actual HTTPS/OIDC values from the trusted staging deployment.
+        SPYDERPAY_API_ORIGIN: ""
+        SPYDERPAY_OIDC_ISSUER: ""
+        SPYDERPAY_OIDC_AUTHORIZATION_ENDPOINT: ""
+        SPYDERPAY_OIDC_TOKEN_ENDPOINT: ""
+        SPYDERPAY_OIDC_CLIENT_ID: ""
+        SPYDERPAY_OIDC_MFA_ACR: ""
+        SPYDERPAY_OIDC_SCOPE: ""
+        SPYDERPAY_OIDC_AUDIENCE: ""
+        SPYDERPAY_CARD_AID: ""
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_ENTITLEMENTS: Config/Console.entitlements

@@ -59,11 +59,12 @@ struct SpyderDevnetChatsHomeView: View {
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 if archived { Button("Все чаты") { archived = false; archiveRevealed = false; search = "" } }
-                else { SpyderRootHeader(title: "Chats") }
+                else { SpyderRootHeader(title: "Чаты") }
             }
             ToolbarItem(placement: .topBarTrailing) {
                 if chat.hasIdentity && !archived {
                     Menu {
+                        Button(action: onTouch) { Label("Spyder Touch", systemImage: "iphone.radiowaves.left.and.right") }
                         Button { archived = true; search = "" } label: { Label("Архив", systemImage: "archivebox") }
                         Button { openFolders() } label: { Label("Папки чатов", systemImage: "folder") }
                         if chat.contactPreferences.values.contains(where: { $0.hidden }) {
@@ -73,11 +74,9 @@ struct SpyderDevnetChatsHomeView: View {
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
-                if chat.hasIdentity && !archived { Button(action: onTouch) { Image(systemName: "iphone.radiowaves.left.and.right") }.accessibilityLabel("Spyder Touch") }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
                 if chat.hasIdentity && !archived { Button(action: onAdd) { Image(systemName: "square.and.pencil") }.accessibilityLabel("Новый чат") }
             }
+            ToolbarItem(placement: .topBarTrailing) { if !archived { SpyderRootMark() } }
         }
         .onAppear { reloadFolders(); onRootAvailability?(!archived) }
         .onChange(of: archived) { _, archived in onRootAvailability?(!archived) }

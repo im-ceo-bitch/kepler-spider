@@ -31,22 +31,28 @@ struct SpyderRootMark: View {
     }
 }
 
-/// One horizontal heading for every root tab. Never combine a separate
-/// leading mark with the system large-title row (that produces two lines).
+/// Left title, independent right-hand brand/menu action.
 struct SpyderRootHeader: View {
     let title: String
-    var dockTarget = false
     var body: some View {
-        HStack(alignment: .center, spacing: 6) {
-            SpyderRootMark(dockTarget: dockTarget)
-            Text(verbatim: title)
-                .font(.largeTitle.bold())
-                .foregroundStyle(WalletTheme.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.72)
-                .accessibilityAddTraits(.isHeader)
+        Text(verbatim: title)
+            .font(.largeTitle.bold())
+            .foregroundStyle(WalletTheme.ink)
+            .lineLimit(1)
+            .minimumScaleFactor(0.72)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct SpyderRootInlineHeader: View {
+    let title: String
+    var body: some View {
+        HStack(spacing: 8) {
+            SpyderRootHeader(title: title)
+            Spacer(minLength: 8)
+            SpyderRootMark()
         }
-        .accessibilityElement(children: .contain)
+        .frame(maxWidth: .infinity)
     }
 }
 

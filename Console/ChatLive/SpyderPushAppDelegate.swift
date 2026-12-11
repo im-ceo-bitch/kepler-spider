@@ -33,7 +33,7 @@ final class SpyderPushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotifi
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         let payload = response.notification.request.content.userInfo
-        if payload["spyder_event"] as? String == "wallet_test" { completionHandler(); return }
+        if ["wallet_test", "pay_test", "pay"].contains(payload["spyder_event"] as? String ?? "") { completionHandler(); return }
         if payload["spyder_event"] as? String == "wallet" {
             if let event = payload["spyder_wallet_event"] as? String, UUID(uuidString: event) != nil {
                 UserDefaults.standard.set(event, forKey: "spyder.wallet.push.open.pending")

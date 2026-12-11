@@ -14,10 +14,10 @@ private enum SpyderNetworkPage: Hashable {
 
 @MainActor
 struct WalletRootView: View {
-    private enum MoneyMode: String { case fiat, crypto }
-    @State private var moneyMode: MoneyMode = .crypto
+    private enum Platform { case wallet, pay }
+    @State private var platform: Platform = .wallet
     @State private var requestedCards = false
-    @StateObject private var fiat = SpyderPayModel()
+    @StateObject private var payModel = SpyderPayModel()
     @StateObject private var passStore = SpyderIDStore()
     @Environment(\.scenePhase) private var scenePhase
     @EnvironmentObject private var chat: SpyderChatStore
@@ -33,8 +33,9 @@ struct WalletRootView: View {
     @State private var identityRootAvailable = false
     private var menuAvailable: Bool {
         guard scenePhase == .active, presented == nil, !showingLinkInvite else { return false }
+        if platform == .pay { return !payModel.busy }
         switch selectedTab {
-        case .wallet: return walletPath.isEmpty && !fiat.busy && (moneyMode == .crypto || fiat.page == .home)
+        case .wallet: return walletPath.isEmpty
         case .chats: return networkPath.isEmpty && chatsRootAvailable
         case .vault: return passRootAvailable
         case .identity: return identityRootAvailable
@@ -46,13 +47,28 @@ struct WalletRootView: View {
         return config
     }
     private func openMenu() { if menuAvailable { menuPresented = true } }
+    private func switchToWallet() {
+        guard platform == .pay, !payModel.busy else { return }
+        payModel.lock(); requestedCards = false; platform = .wallet; menuPresented = false
+    }
+    private func switchToPay(cards: Bool = false) {
+        guard !payModel.busy, presented == nil, !showingLinkInvite else { return }
+        menuPresented = false; passRequest = nil; passStore.lock()
+        requestedCards = cards; platform = .pay; openRequestedCards()
+    }
     private func selectMenuTab(_ tab: WalletTab) {
+        switchToWallet()
         menuPresented = false
         selectedTab = tab
     }
     private var sidebar: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
+                if platform == .pay {
+                    OverlaySidebarHeading("Spider Pay")
+                    OverlaySidebarRow("Spider Wallet", systemImage: "wallet.pass", style: .primary) { switchToWallet() }
+                } else {
+                OverlaySidebarRow("Spider Pay", systemImage: "creditcard", style: .primary) { switchToPay() }
                 OverlaySidebarRow("Кошелёк", systemImage: "wallet.pass", style: .primary) { selectMenuTab(.wallet) }
                 OverlaySidebarRow("Чаты", systemImage: "message", style: .primary) { selectMenuTab(.chats) }
                 OverlaySidebarRow("Spider Pass", systemImage: "lock.shield", style: .primary) { selectMenuTab(.vault) }
@@ -67,6 +83,7 @@ struct WalletRootView: View {
                 }
                 OverlaySidebarRow("Настройки", systemImage: "gear") {
                     selectMenuTab(.wallet); walletPath = [.settings]
+                }
                 }
             }.padding(.leading, 27).padding(.trailing, 10).padding(.top, 28).padding(.bottom, 24)
         }.scrollIndicators(.hidden)
@@ -99,19 +116,19 @@ struct WalletRootView: View {
                 }
                 else { Color.clear }
             }
-            .tabItem { Label("Pass", systemImage: "lock.shield") }
+            .tabItem { Label("Сейф", systemImage: "lock.shield") }
             .tag(WalletTab.vault)
             ZStack {
                 if selectedTab == .identity {
                     NavigationStack {
                         SpyderIdentityHubView(onOpenVault: { selectedTab = .vault }, onOpenCards: {
-                            selectedTab = .wallet; walletPath.removeAll(); moneyMode = .fiat; requestedCards = true
+                            switchToPay(cards: true)
                         }, onRootAvailability: { identityRootAvailable = $0 })
 
                     }
                 } else { Color.clear }
             }
-            .tabItem { Label("Spyder ID", systemImage: "person.crop.circle") }
+            .tabItem { Label("Spider ID", systemImage: "person.crop.circle") }
             .tag(WalletTab.identity)
         }
         .modifier(SpyderNativeTabPolicy(allowsMinimization:
@@ -135,7 +152,10 @@ struct WalletRootView: View {
     // the Xcode Release type-checker budget. No type erasure or identity resets.
     private var overlayRoot: some View {
         NavigationOverlay(isPresented: $menuPresented, configuration: menuConfiguration) {
-            tabs.environment(\.spyderOpenMenu, { openMenu() })
+            Group {
+                if platform == .pay { SpyderPayRootView(model: payModel, onMenu: openMenu) }
+                else { tabs }
+            }.environment(\.spyderOpenMenu, { openMenu() })
         } menu: { sidebar } closedControls: { EmptyView() } openControls: { EmptyView() }
         .onChange(of: menuAvailable) { _, available in if !available { menuPresented = false } }
         .onChange(of: selectedTab) { _, _ in menuPresented = false }
@@ -173,13 +193,14 @@ struct WalletRootView: View {
         .onChange(of: presented) { _, value in if value == nil { openPassShortcut() } }
         .onChange(of: showingLinkInvite) { _, value in if !value { openPassShortcut() } }
         .onChange(of: chat.pendingInviteCode) { _, code in
-            if !SpyderMessengerCutoverPolicy.candidate, code != nil {
+            if !SpyderMessengerCutoverPolicy.candidate, code != nil, !payModel.busy {
+                switchToWallet()
                 selectedTab = .chats
                 showingLinkInvite = chat.hasIdentity
             }
         }
         .onChange(of: chat.hasIdentity) { _, ready in
-            if !SpyderMessengerCutoverPolicy.candidate, ready && chat.pendingInviteCode != nil { showingLinkInvite = true }
+            if !SpyderMessengerCutoverPolicy.candidate, ready && chat.pendingInviteCode != nil, !payModel.busy { switchToWallet(); selectedTab = .chats; showingLinkInvite = true }
         }
     }
 
@@ -202,31 +223,40 @@ struct WalletRootView: View {
         }
     }
 
-    private var moneyRoot: some View {
+    private var platformRoot: some View {
         notificationRoot
-        .onChange(of: moneyMode) { _, mode in
-            if mode == .crypto { requestedCards = false; fiat.lock() }
-        }
         .onChange(of: selectedTab) { _, tab in if tab != .vault { passRequest = nil; passStore.lock() }; openRequestedCards() }
-        .onChange(of: fiat.connected) { _, _ in openRequestedCards() }
-        .onChange(of: fiat.busy) { _, _ in openRequestedCards() }
+        .onChange(of: payModel.connected) { _, _ in openRequestedCards() }
+        .onChange(of: payModel.busy) { _, busy in
+            openRequestedCards()
+            if !busy && !payModel.busy && scenePhase == .active {
+                openChatAfterNotificationIfNeeded(); openWalletNotificationIfNeeded(); openPassShortcut()
+                if !SpyderMessengerCutoverPolicy.candidate, chat.pendingInviteCode != nil, chat.hasIdentity, platform == .pay {
+                    switchToWallet(); selectedTab = .chats; showingLinkInvite = true
+                }
+            }
+        }
         .onChange(of: requestedCards) { _, _ in openRequestedCards() }
     }
 
     var body: some View {
-        moneyRoot
-        .onChange(of: selectedTab) { _, tab in if tab != .wallet { requestedCards = false; fiat.lock() } }
+        platformRoot
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { requestedCards = false; fiat.lock(); passStore.lock() }
+            if phase == .background { requestedCards = false; payModel.lock(); passStore.lock() }
             else if phase == .active { openRequestedCards() }
         }
-        .onDisappear { fiat.lock(); passStore.lock() }
+        .onOpenURL { url in
+            guard SpyderPaySandboxLink.invoiceID(url.absoluteString) != nil, !payModel.busy, !payModel.merchantMode, presented == nil, !showingLinkInvite else { return }
+            switchToPay(); if platform == .pay { payModel.acceptIncomingPayLink(url.absoluteString) }
+        }
+        .onDisappear { payModel.lock(); passStore.lock() }
         .background(WalletTheme.canvas.ignoresSafeArea())
     }
 
     private func openPassShortcut() {
         // Never dismiss an active transfer or other financial workflow to service a shortcut.
-        guard presented == nil, !showingLinkInvite, let request = passRouter.take() else { return }
+        guard presented == nil, !showingLinkInvite, !payModel.busy, let request = passRouter.take() else { return }
+        switchToWallet()
         menuPresented = false; passRequest = request; selectedTab = .vault
     }
 
@@ -247,48 +277,26 @@ struct WalletRootView: View {
     }
 
     private func openRequestedCards() {
-        guard requestedCards, selectedTab == .wallet, moneyMode == .fiat,
-              scenePhase == .active, fiat.connected, !fiat.busy else { return }
+        guard requestedCards, platform == .pay,
+              scenePhase == .active, payModel.connected, !payModel.busy else { return }
         requestedCards = false
-        fiat.open(.card)
+        payModel.open(.card)
     }
 
     private var walletNavigation: some View {
         NavigationStack(path: $walletPath) {
-            VStack(spacing: 0) {
-                Picker("Финансовый режим", selection: $moneyMode) {
-                    Text("Криптовалюта").tag(MoneyMode.crypto)
-                    Text("Фиат · UZS").tag(MoneyMode.fiat)
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, WalletTheme.pageInset)
-                .padding(.vertical, 8)
-                .background(WalletTheme.canvas)
-                .disabled(fiat.busy)
-                if moneyMode == .fiat {
-                    SpyderPayHomeView(model: fiat)
-                } else {
-                    WalletHomeView(onAction: { action in
-                        sendChain = nil
-                        presented = action
-                    }, onActivity: {
-                        walletPath.append(.activity)
-                    }, onAsset: { chain in
-                        walletPath.append(.asset(chain))
-                    }, onCards: {
-                        requestedCards = true
-                        moneyMode = .fiat
-                    }, isActive: selectedTab == .wallet && walletPath.isEmpty)
-                }
-            }
+            WalletHomeView(onAction: { action in
+                sendChain = nil; presented = action
+            }, onActivity: {
+                walletPath.append(.activity)
+            }, onAsset: { chain in
+                walletPath.append(.asset(chain))
+            }, onCards: { switchToPay(cards: true) }, isActive: selectedTab == .wallet && walletPath.isEmpty)
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { SpyderRootHeader(title: "Wallet", dockTarget: selectedTab == .wallet && walletPath.isEmpty) }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { selectedTab = .identity } label: { Image(systemName: "person.crop.circle") }
-                        .accessibilityLabel("Spyder ID")
-                }
+                ToolbarItem(placement: .topBarLeading) { SpyderRootHeader(title: "Кошелёк") }
+                ToolbarItem(placement: .topBarTrailing) { SpyderRootMark(dockTarget: selectedTab == .wallet && walletPath.isEmpty) }
             }
             .navigationDestination(for: SpyderWalletPage.self) { destination in
                 walletDestination(destination)
@@ -375,7 +383,6 @@ struct WalletRootView: View {
             }, onOpenActivity: {
                 // Explicitly switch to the financial history when requested by Terminal.
                 selectedTab = .wallet
-                moneyMode = .crypto
                 walletPath.append(.activity)
             })
         case .contact(let contact):
@@ -388,7 +395,8 @@ struct WalletRootView: View {
     }
 
     private func openWalletNotificationIfNeeded() {
-        guard let id = UserDefaults.standard.string(forKey: "spyder.wallet.push.open.pending"), UUID(uuidString: id) != nil else { return }
+        guard !payModel.busy, let id = UserDefaults.standard.string(forKey: "spyder.wallet.push.open.pending"), UUID(uuidString: id) != nil else { return }
+        switchToWallet()
         UserDefaults.standard.removeObject(forKey: "spyder.wallet.push.open.pending")
         selectedTab = .wallet
         presented = nil
@@ -397,7 +405,8 @@ struct WalletRootView: View {
     }
 
     private func openChatAfterNotificationIfNeeded() {
-        guard UserDefaults.standard.bool(forKey: "spyder.chat.push.open.pending") else { return }
+        guard !payModel.busy, UserDefaults.standard.bool(forKey: "spyder.chat.push.open.pending") else { return }
+        switchToWallet()
         UserDefaults.standard.set(false, forKey: "spyder.chat.push.open.pending")
         selectedTab = .chats
         // Keep the Network path if the person was already reading a conversation.

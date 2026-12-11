@@ -139,7 +139,7 @@ struct SpyderIDVisualPreview: View {
                 // navigation tree containing secret-bearing destinations or editors.
                 SIDPage {
                     if tabRoot {
-                        SpyderRootHeader(title: "Spider Pass")
+                        SpyderRootInlineHeader(title: "Сейф")
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     if !tabRoot { Button(sidText("Закрыть", "Close")) { reset(); dismiss() }.frame(minHeight: 44) }

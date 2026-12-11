@@ -8,19 +8,22 @@ import AVFoundation
 import VisionKit
 #endif
 
-// Only compact signed invoice tokens. Never treat QR contents as a URL,
-// authentication token, account identity or instruction to submit a payment.
+// Only compact signed invoice tokens or strict private Sandbox invoice links.
+// Never open a scanned URL, treat contents as credentials, or submit a payment.
 enum SpyderPayQRInput {
     static func token(_ raw:String) -> String? {
         let value=raw.trimmingCharacters(in:.whitespacesAndNewlines)
         guard value.utf8.count<=2048,value.range(of:"^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$",options:.regularExpression) != nil else {return nil}
         return value
     }
+    static func accepted(_ raw: String) -> String? {
+        if let id = SpyderPaySandboxLink.invoiceID(raw) { return "spiderpay://sandbox/invoice/" + id }; return token(raw)
+    }
     static func fromPhoto(_ data:Data) -> String? {
         guard data.count<=15_000_000,let source=CGImageSourceCreateWithData(data as CFData,nil),
               let image=CGImageSourceCreateThumbnailAtIndex(source,0,[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceThumbnailMaxPixelSize:2200,kCGImageSourceCreateThumbnailWithTransform:true] as CFDictionary),
               let detector=CIDetector(ofType:CIDetectorTypeQRCode,context:nil,options:[CIDetectorAccuracy:CIDetectorAccuracyHigh]) else {return nil}
-        let tokens=Set(detector.features(in:CIImage(cgImage:image)).compactMap { ($0 as? CIQRCodeFeature)?.messageString }.compactMap {token($0)})
+        let tokens=Set(detector.features(in:CIImage(cgImage:image)).compactMap { ($0 as? CIQRCodeFeature)?.messageString }.compactMap {accepted($0)})
         return tokens.count==1 ? tokens.first:nil
     }
 }
@@ -47,13 +50,13 @@ struct SpyderPayCameraScanner: UIViewControllerRepresentable {
         init(parent:SpyderPayCameraScanner){self.parent=parent}
         func fail(){guard !finished else {return};finished=true;parent.onFailure()}
         func dataScanner(_ dataScanner:DataScannerViewController,didTapOn item:RecognizedItem){
-            guard !finished,case .barcode(let barcode)=item,let raw=barcode.payloadStringValue,let token=SpyderPayQRInput.token(raw) else {return}
+            guard !finished,case .barcode(let barcode)=item,let raw=barcode.payloadStringValue,let token=SpyderPayQRInput.accepted(raw) else {return}
             finished=true;dataScanner.stopScanning();parent.onToken(token)
         }
         func dataScanner(_ dataScanner:DataScannerViewController,didAdd addedItems:[RecognizedItem],allItems:[RecognizedItem]){
             let values=Set(allItems.compactMap { item -> String? in
                 guard case .barcode(let barcode)=item,let raw=barcode.payloadStringValue else {return nil}
-                return SpyderPayQRInput.token(raw)
+                return SpyderPayQRInput.accepted(raw)
             })
             guard !finished,values.count==1,let token=values.first else {return}
             finished=true;dataScanner.stopScanning();parent.onToken(token)

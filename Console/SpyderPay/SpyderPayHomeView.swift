@@ -7,7 +7,9 @@ import SpyderPayKit
 @MainActor
 struct SpyderPayHomeView: View {
     @ObservedObject var model:SpyderPayModel
-    @AppStorage("spyder.wallet.privacyHidden") private var privacyHidden=false
+    @Environment(\.spyderPayAccent) private var accent
+    @Environment(\.spyderPayLanguage) private var language
+    @AppStorage("spyder.pay.privacyHidden") private var privacyHidden=false
     @State private var qr=""
     @State private var photo:PhotosPickerItem?
     @State private var inputNotice:String?
@@ -20,6 +22,7 @@ struct SpyderPayHomeView: View {
     @State private var transferTarget=""
     @State private var transferAmount=""
     @State private var copied=false
+    @State private var bankTransfers = true
     @ScaledMetric(relativeTo:.largeTitle) private var balanceSize:CGFloat=42
     private let corner=WalletTheme.cornerRadius
 
@@ -27,7 +30,8 @@ struct SpyderPayHomeView: View {
         ScrollView(showsIndicators:false) {
             VStack(alignment:.leading,spacing:20) {
                 header
-                if !model.configured {unconfigured}
+                if !model.connected && model.page != .home && model.page != .card { gatedPage }
+                else if !model.configured {unconfigured}
                 else if !model.connected {login}
                 else {
                     if let notice=model.notice {noticeView(notice)}
@@ -35,12 +39,19 @@ struct SpyderPayHomeView: View {
                     if model.pendingElsewhere {noticeView("Есть незавершённая оплата на другом счёте. Выберите его и проверьте результат.")}
                     if let pending=model.pending {pendingView(pending)}
                     if let pending=model.pendingTransfer {pendingTransferView(pending)}
+                    SpyderPayBankingView(model: model, section: .operation)
+                    SpyderPayServicesView(model: model, operationOnly: true)
                     switch model.page {
                     case .home: home
-                    case .payment: payment
-                    case .transfer: transferPage
-                    case .history: history
-                    case .card: card
+                    case .payment:
+                        SpyderPayServicesView(model: model, operationOnly: false)
+                        DisclosureGroup("QR и платёжные ссылки") { payment }
+                    case .transfer: transferModes
+                    case .history: SpyderPayFinancialView(model: model)
+                    case .card:
+                        SpyderPayBankingView(model: model, section: .cards)
+                        DisclosureGroup("Spider Card · NFC") { card }
+                    case .profile: EmptyView()
                     }
                 }
                 if model.busy {ProgressView("Выполняется защищённый запрос…").frame(maxWidth:.infinity).padding(.vertical,12)}
@@ -51,7 +62,7 @@ struct SpyderPayHomeView: View {
             .frame(maxWidth:.infinity)
         }
         .background(WalletTheme.canvas)
-        .refreshable {if model.connected {model.refresh()}}
+        .refreshable {if model.connected {if model.page == .payment {model.loadServices()} else if model.page == .history {model.loadFinancialHistory()} else {model.refresh()}}}
         .confirmationDialog(LocalizedStringKey(confirmation?.title ?? "Подтверждение"),isPresented:Binding(get:{confirmation != nil},set:{if !$0 {confirmation=nil}}),titleVisibility:.visible,presenting:confirmation) { item in
             switch item {
             case .pay: Button("Подтвердить и пройти MFA") {model.pay()}
@@ -94,8 +105,8 @@ struct SpyderPayHomeView: View {
     private var header:some View {
         HStack(alignment:.top) {
             VStack(alignment:.leading,spacing:5) {
-                Text("SpyderPay").font(.title2.weight(.semibold)).foregroundStyle(WalletTheme.ink)
-                Label("Тестовая среда · UZS",systemImage:"shield.lefthalf.filled").font(.subheadline).foregroundStyle(WalletTheme.secondary)
+                Text("Spider Pay").font(.headline).foregroundStyle(WalletTheme.ink)
+                Label(language.text("Тестовая среда · UZS", "Sinov muhiti · UZS", "Test environment · UZS"),systemImage:"shield.lefthalf.filled").font(.subheadline).foregroundStyle(WalletTheme.secondary)
             }
             Spacer()
             if model.connected {
@@ -108,39 +119,38 @@ struct SpyderPayHomeView: View {
     }
     private var virtualCards: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Виртуальные карты").font(.title3.bold())
-            Text("Концепты · выпуск недоступен").font(.footnote).foregroundStyle(WalletTheme.secondary)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    virtualCard("Visa", asset: "SpyderPayVisa", color: WalletTheme.accent)
-                    virtualCard("Mastercard", asset: "SpyderPayMastercard", color: Color(white: 0.10))
-                    virtualCard("HUMO", asset: "SpyderPayHumo", color: Color(white: 0.90), light: true)
-                }.scrollTargetLayout()
-            }.scrollTargetBehavior(.viewAligned)
+            Text("Мои банковские карты").font(.title3.bold())
+            if !model.connected {
+                Text("Войдите, чтобы загрузить карты Sandbox.").font(.subheadline).foregroundStyle(WalletTheme.secondary)
+            } else if let directory = model.bankDirectory {
+                if directory.cards.isEmpty {
+                    Text("Нет привязанных банковских карт").font(.subheadline).foregroundStyle(WalletTheme.secondary)
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 12) {
+                            ForEach(directory.cards) { card in
+                                VStack(alignment: .leading, spacing: 14) {
+                                    HStack { Text(card.brand).font(.title2.bold()); Spacer(); Image(systemName: "creditcard") }
+                                    Spacer(minLength: 0)
+                                    Text("•••• " + card.last4).font(.title2.monospacedDigit())
+                                    Text(model.accountsFresh ? model.bankBalances[card.id].map { money($0) } ?? "Баланс недоступен" : "Баланс не обновлён").font(.headline).monospacedDigit()
+                                    Text(card.primary ? "Основная · Sandbox" : "Sandbox · привязана").font(.footnote)
+                                }.padding(18).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                                    .modifier(SpyderFinancialAspect()).foregroundStyle(.white)
+                                    .background(card.primary ? accent.fill : Color(white: 0.12), in: RoundedRectangle(cornerRadius: WalletTheme.financialCardRadius))
+                                    .containerRelativeFrame(.horizontal) { length, _ in length * 0.88 }
+                                    .accessibilityElement(children: .combine)
+                            }
+                        }.scrollTargetLayout()
+                    }.scrollTargetBehavior(.viewAligned)
+                }
+                if !directory.available.isEmpty { Text("Доступны тестовые карты: " + directory.available.map(\.brand).joined(separator: ", ")).font(.footnote).foregroundStyle(WalletTheme.secondary) }
+                Button("Управление картами и привязка") { model.open(.card) }.buttonStyle(SpyderPayActionStyle(false)).disabled(model.busy)
+            } else {
+                Text(model.bankDirectoryUnavailable ? "Список карт недоступен. Обновите данные." : "Список карт ещё не загружен.").font(.subheadline).foregroundStyle(WalletTheme.secondary)
+                Button("Обновить карты") { model.refresh() }.buttonStyle(SpyderPayActionStyle(false)).disabled(model.busy)
+            }
         }
-    }
-    private func virtualCard(_ name: String, asset: String, color: Color, light: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Image("SpyderBrandText").resizable().renderingMode(.template).scaledToFit().frame(width: 87, height: 25)
-                Spacer()
-                Image(systemName: "wave.3.right").font(.title3)
-            }
-            Text("VIRTUAL DEBIT · CONCEPT").font(.caption2).tracking(1)
-            Spacer(minLength: 0)
-            Text("••••  ••••  ••••  ••••").font(.headline.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.65)
-            Spacer(minLength: 0)
-            HStack {
-                Text("Не выпущена").font(.caption)
-                Spacer()
-                Image(asset).resizable().scaledToFit().frame(width: name == "HUMO" ? 53 : 66, height: 28)
-            }
-        }.padding(18).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .modifier(SpyderFinancialAspect())
-            .foregroundStyle(light ? Color.black : Color.white)
-            .background(color, in: RoundedRectangle(cornerRadius: WalletTheme.financialCardRadius))
-            .containerRelativeFrame(.horizontal) { length, _ in length * 0.90 }
-            .accessibilityElement(children: .combine).accessibilityLabel(name + " · концепт, карта не выпущена")
     }
     private var disconnectedPreview: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -153,6 +163,17 @@ struct SpyderPayHomeView: View {
         }.padding(18).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .modifier(SpyderFinancialAspect())
             .foregroundStyle(.white).background(Color(white: 0.08), in: RoundedRectangle(cornerRadius: WalletTheme.financialCardRadius))
+    }
+    private var gatedPage: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Image(systemName: "lock.shield").font(.largeTitle)
+            Text(model.configured ? "Войдите в платёжный счёт" : "Сервер не настроен").font(.title2.bold())
+            Text("Операции и история доступны только после подключения к Sandbox. Реальные деньги запрещены.").foregroundStyle(WalletTheme.secondary)
+            if model.configured {
+                Button(language.text("Войти безопасно", "Xavfsiz kirish", "Sign in securely")) { model.login() }.buttonStyle(SpyderPayActionStyle()).disabled(model.busy)
+            }
+            if let notice = model.notice { noticeView(notice) }
+        }.padding(18).frame(maxWidth: .infinity, alignment: .leading).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: corner))
     }
     private var unconfigured:some View {
         VStack(alignment:.leading,spacing:16) {
@@ -171,6 +192,7 @@ struct SpyderPayHomeView: View {
             Image(systemName:"lock.shield").font(.system(size:33,weight:.medium)).foregroundStyle(WalletTheme.ink)
             Text("Платёжный контур не подключён").font(.title2.bold())
             Text("В этой сборке не настроены защищённый адрес API и провайдер идентификации SpyderPay. Балансы и операции не имитируются. Криптокошелёк продолжает работать независимо.").font(.body).foregroundStyle(WalletTheme.secondary)
+            Button(language.text("Открыть Sandbox Center", "Sandbox Center’ni ochish", "Open Sandbox Center")) { model.open(.profile) }.buttonStyle(SpyderPayActionStyle(false))
             Divider()
             DisclosureGroup("Возможности после подключения тестового контура") {
                 VStack(alignment:.leading,spacing:10) {
@@ -181,7 +203,7 @@ struct SpyderPayHomeView: View {
                     Label("Регистрация и отзыв тестовой Spider Card",systemImage:"creditcard")
                 }.font(.subheadline).padding(.top,8)
             }
-        }.padding(20).background(WalletTheme.surface,in:RoundedRectangle(cornerRadius:corner))
+        }
     }
     private var login:some View {
         VStack(alignment:.leading,spacing:16) {
@@ -190,8 +212,9 @@ struct SpyderPayHomeView: View {
             Text("Войти в платёжный счёт").font(.title2.bold())
             Text("Используется отдельная идентификация SpyderPay. Seed-фраза и приватные ключи не нужны. Все денежные операции в этой версии тестовые.").foregroundStyle(WalletTheme.secondary)
             if let notice=model.notice {noticeView(notice)}
-            Button {model.login()} label:{Label("Войти безопасно",systemImage:"lock.shield").frame(maxWidth:.infinity)}.buttonStyle(SpyderActionButtonStyle(.primary)).disabled(model.busy)
-        }.padding(20).background(WalletTheme.surface,in:RoundedRectangle(cornerRadius:corner))
+            Button(language.text("Настроить Sandbox", "Sandbox’ni sozlash", "Sandbox setup")) { model.open(.profile) }.buttonStyle(SpyderPayActionStyle(false)).disabled(model.busy)
+            Button {model.login()} label:{Label(language.text("Войти безопасно", "Xavfsiz kirish", "Sign in securely"),systemImage:"lock.shield").frame(maxWidth:.infinity)}.buttonStyle(SpyderPayActionStyle()).disabled(model.busy)
+        }
     }
     private func noticeView(_ text:String)->some View {
         Label(LocalizedStringKey(text),systemImage:"info.circle").font(.subheadline).foregroundStyle(WalletTheme.ink).padding(14).frame(maxWidth:.infinity,alignment:.leading).background(WalletTheme.surface,in:RoundedRectangle(cornerRadius:corner))
@@ -215,7 +238,7 @@ struct SpyderPayHomeView: View {
                 VStack(alignment:.leading,spacing:14) {
                     HStack { Image("SpyderBrandText").resizable().renderingMode(.template).scaledToFit().frame(width: 85, height: 24); Text("Pay").font(.title2.bold()); Spacer(); Button{privacyHidden.toggle()}label:{Image(systemName:privacyHidden ? "eye.slash":"eye").frame(width:44,height:44)}.accessibilityLabel(privacyHidden ? "Показать баланс":"Скрыть баланс") }
                     Spacer(minLength: 0)
-                    Text("Тестовый баланс · UZS").font(.caption).foregroundStyle(.white.opacity(0.78))
+                    Text("Выбранный счёт кошелька · UZS").font(.caption).foregroundStyle(.white.opacity(0.78))
                     Text(money(a.balance)).font(.system(size:balanceSize,weight:.semibold)).monospacedDigit().minimumScaleFactor(0.55).lineLimit(1)
                     Spacer(minLength: 0)
                     Text(LocalizedStringKey(status(a.status))).font(.footnote).foregroundStyle(.white.opacity(0.78))
@@ -228,13 +251,14 @@ struct SpyderPayHomeView: View {
                     action("Оплатить QR",symbol:"qrcode.viewfinder",page:.payment)
                     action("Перевести",symbol:"arrow.left.arrow.right",page:.transfer)
                     action("История",symbol:"clock",page:.history)
-                    action("Spider Card",symbol:"creditcard",page:.card)
+                    action("Карты",symbol:"creditcard",page:.card)
                 }
+                balanceSummary
                 virtualCards
                 VStack(alignment:.leading,spacing:8) {
                     Text("Получить тестовый перевод").font(.headline)
                     Text(a.id).font(.footnote.monospaced()).textSelection(.enabled)
-                    Button {UIPasteboard.general.string=a.id;copied=true} label:{Label(copied ? "Скопировано":"Скопировать ID счёта",systemImage:copied ? "checkmark":"doc.on.doc").frame(maxWidth:.infinity)}.buttonStyle(SpyderActionButtonStyle(.secondary))
+                    Button {UIPasteboard.general.string=a.id;copied=true} label:{Label(copied ? "Скопировано":"Скопировать ID счёта",systemImage:copied ? "checkmark":"doc.on.doc").frame(maxWidth:.infinity)}.buttonStyle(SpyderPayActionStyle(false))
                     Text("Внутренний идентификатор SpyderPay, не номер банковской карты.").font(.footnote).foregroundStyle(WalletTheme.secondary)
                 }.padding(16).background(WalletTheme.surface,in:RoundedRectangle(cornerRadius:corner))
                 VStack(alignment:.leading,spacing:10) {
@@ -242,16 +266,17 @@ struct SpyderPayHomeView: View {
                     if let activity=model.activity {
                         if activity.activity.isEmpty {Text("Проводок пока нет.").foregroundStyle(WalletTheme.secondary)}
                         ForEach(Array(activity.activity.prefix(4))) {item in activityRow(item)}
-                        if activity.activity.count>4 {Button("Все последние операции"){model.open(.history)}.buttonStyle(SpyderActionButtonStyle(.secondary))}
+                        if activity.activity.count>4 {Button("Все последние операции"){model.open(.history)}.buttonStyle(SpyderPayActionStyle(false))}
                     } else {Text("История ещё не загружена.").font(.subheadline).foregroundStyle(WalletTheme.secondary)}
                 }
             } else {
                 Text("Сумовый счёт ещё не создан").font(.title2.bold())
                 Text("В тестовой среде счета открывает уполномоченный оператор. Приложение не создаёт деньги и не подставляет тестовый баланс.").foregroundStyle(WalletTheme.secondary)
-                action("Spider Card",symbol:"creditcard",page:.card)
+                action("Карты",symbol:"creditcard",page:.card)
+                balanceSummary
                 virtualCards
             }
-            Text("Пополнение и внешние банковские переводы и коммерческий приём платежей недоступны до подключения разрешённой инфраструктуры. Криптоактивы не конвертируются в UZS автоматически.").font(.footnote).foregroundStyle(WalletTheme.secondary)
+            Text("Пополнение и вывод выполняются только в Sandbox с участием оператора. Внешние банковские переводы и реальные деньги недоступны. Криптоактивы не конвертируются в UZS автоматически.").font(.footnote).foregroundStyle(WalletTheme.secondary)
         }
     }
     private func action(_ title:String,symbol:String,page:SpyderPayModel.Page)->some View {
@@ -266,7 +291,7 @@ struct SpyderPayHomeView: View {
             Text(money(pending.amount)).font(.title2.bold())
             Text("Исходный счёт: "+accountLabel(pending.invoice)).font(.footnote).foregroundStyle(WalletTheme.secondary)
             Text("Не оплачивайте повторно, пока сервер не подтвердит итог.").font(.subheadline)
-            Button("Проверить результат"){model.recover()}.buttonStyle(SpyderActionButtonStyle(.primary)).disabled(model.busy)
+            Button("Проверить результат"){model.recover()}.buttonStyle(SpyderPayActionStyle()).disabled(model.busy)
         }.padding(16).background(WalletTheme.surface,in:RoundedRectangle(cornerRadius:corner))
     }
     private var payment:some View {
@@ -285,20 +310,20 @@ struct SpyderPayHomeView: View {
                         Text("Счёт списания").font(.subheadline.bold());accountPicker
                         Text("Подтверждение через MFA. Оплата только тестовыми UZS.").font(.subheadline).foregroundStyle(WalletTheme.secondary)
                         if !model.paymentReady && !model.busy {Text("Оплата недоступна: проверьте баланс, статус счёта и срок действия.").font(.footnote).foregroundStyle(.red)}
-                        Button("Подтвердить оплату"){confirmation = .pay}.buttonStyle(SpyderActionButtonStyle(.primary)).disabled(!model.paymentReady)
-                        Button("Отмена"){model.clearPreview();qr=""}.buttonStyle(SpyderActionButtonStyle(.secondary)).disabled(model.busy)
+                        Button("Подтвердить оплату"){confirmation = .pay}.buttonStyle(SpyderPayActionStyle()).disabled(!model.paymentReady)
+                        Button("Отмена"){model.clearPreview();qr=""}.buttonStyle(SpyderPayActionStyle(false)).disabled(model.busy)
                     }.padding(16).background(WalletTheme.surface,in:RoundedRectangle(cornerRadius:corner))
                 } else {
                     Text("Сканируйте QR продавца или загрузите фотографию. Сумма и получатель будут проверены платёжным сервером.").foregroundStyle(WalletTheme.secondary)
                     #if canImport(VisionKit) && os(iOS) && !targetEnvironment(macCatalyst)
                     if SpyderPayCameraScanner.supported {
-                        Button {openCamera()} label:{Label("Сканировать камерой",systemImage:"qrcode.viewfinder").frame(maxWidth:.infinity)}.buttonStyle(SpyderActionButtonStyle(.primary)).disabled(model.busy)
+                        Button {openCamera()} label:{Label("Сканировать камерой",systemImage:"qrcode.viewfinder").frame(maxWidth:.infinity)}.buttonStyle(SpyderPayActionStyle()).disabled(model.busy)
                     }
                     #endif
-                    PhotosPicker(selection:$photo,matching:.images) {Label("QR из фотографии",systemImage:"photo").frame(maxWidth:.infinity)}.buttonStyle(SpyderActionButtonStyle(.secondary)).disabled(model.busy)
-                    TextField("Код подписанного QR-счёта",text:$qr,axis:.vertical).lineLimit(2...4).font(.footnote.monospaced()).autocorrectionDisabled().textInputAutocapitalization(.never).padding(14).background(WalletTheme.surface,in:RoundedRectangle(cornerRadius:corner)).disabled(model.busy)
+                    PhotosPicker(selection:$photo,matching:.images) {Label("QR из фотографии",systemImage:"photo").frame(maxWidth:.infinity)}.buttonStyle(SpyderPayActionStyle(false)).disabled(model.busy)
+                    TextField("QR-код или ссылка Sandbox",text:$qr,axis:.vertical).lineLimit(2...4).font(.footnote.monospaced()).autocorrectionDisabled().textInputAutocapitalization(.never).padding(14).background(WalletTheme.surface,in:RoundedRectangle(cornerRadius:corner)).disabled(model.busy)
                     if let inputNotice {noticeView(inputNotice)}
-                    Button("Проверить счёт"){if let token=SpyderPayQRInput.token(qr){inputNotice=nil;model.previewQR(token)} else {inputNotice="Введите подписанный QR-код SpyderPay."}}.buttonStyle(SpyderActionButtonStyle(.primary)).disabled(model.busy || SpyderPayQRInput.token(qr)==nil || model.selected==nil)
+                    Button("Проверить счёт"){if SpyderPaySandboxLink.invoiceID(qr) != nil {inputNotice=nil;model.previewServiceLink(qr)} else if let token=SpyderPayQRInput.token(qr){inputNotice=nil;model.previewQR(token)} else {inputNotice="Введите подписанный QR-код или точную ссылку Sandbox."}}.buttonStyle(SpyderPayActionStyle()).disabled(model.busy || model.bankBlocked || SpyderPayQRInput.accepted(qr)==nil || (SpyderPaySandboxLink.invoiceID(qr)==nil && model.selected==nil))
                 }
             }
         }
@@ -312,7 +337,7 @@ struct SpyderPayHomeView: View {
             Text("Счёт: "+r.id).font(.footnote).textSelection(.enabled)
             Text("Проводка: "+r.payment_journal).font(.footnote).textSelection(.enabled)
             Text("Тестовый чек. Не подтверждает движение реальных средств.").font(.footnote).foregroundStyle(WalletTheme.secondary)
-            Button("Готово"){model.clearPreview();qr="";model.open(.home)}.buttonStyle(SpyderActionButtonStyle(.primary)).disabled(model.busy)
+            Button("Готово"){model.clearPreview();qr="";model.open(.home)}.buttonStyle(SpyderPayActionStyle()).disabled(model.busy)
         }.padding(16).background(WalletTheme.surface,in:RoundedRectangle(cornerRadius:corner))
     }
     private func pendingTransferView(_ intent:TransferIntent)->some View {
@@ -321,8 +346,8 @@ struct SpyderPayHomeView: View {
             Text(money(intent.amount)).font(.title2.bold())
             Text("Получатель: "+intent.target).font(.footnote.monospaced()).textSelection(.enabled)
             Text("Пока результат неизвестен, повторная отправка запрещена. Проверьте исходный запрос или отмените его на сервере.").font(.subheadline)
-            Button("Проверить перевод"){model.recoverTransfer()}.buttonStyle(SpyderActionButtonStyle(.primary)).disabled(model.busy)
-            Button("Отменить исходный запрос"){confirmation = .cancelTransfer}.buttonStyle(SpyderActionButtonStyle(.secondary)).disabled(model.busy)
+            Button("Проверить перевод"){model.recoverTransfer()}.buttonStyle(SpyderPayActionStyle()).disabled(model.busy)
+            Button("Отменить исходный запрос"){confirmation = .cancelTransfer}.buttonStyle(SpyderPayActionStyle(false)).disabled(model.busy)
         }.padding(16).background(WalletTheme.surface,in:RoundedRectangle(cornerRadius:corner))
     }
     private var transferCandidate:(String,Int64)? {
@@ -330,6 +355,38 @@ struct SpyderPayHomeView: View {
               let amount=Int64(transferAmount.trimmingCharacters(in:.whitespacesAndNewlines)),amount>0,amount<=100_000_000,amount<=account.balance,
               let target=UUID(uuidString:transferTarget.trimmingCharacters(in:.whitespacesAndNewlines)),target.uuidString.lowercased() != account.id.lowercased() else {return nil}
         return (target.uuidString.lowercased(),amount)
+    }
+    private var transferModes: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Picker("Вид перевода", selection: $bankTransfers) {
+                Text("Банковские карты").tag(true)
+                Text("Счета кошелька").tag(false)
+            }.pickerStyle(.segmented).disabled(model.busy)
+            if bankTransfers && model.pendingTransfer == nil && model.transferReceipt == nil {
+                SpyderPayBankingView(model: model, section: .transfer)
+            } else { transferPage }
+        }
+    }
+    private var balanceSummary: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Балансы по реестрам").font(.headline)
+            HStack {
+                Text("Счета кошелька"); Spacer()
+                Text(model.accountsFresh ? sumBalances(model.accounts.map(\.balance)).map { money($0) } ?? "—" : "—").monospacedDigit()
+            }
+            HStack {
+                Text("Привязанные карты"); Spacer()
+                if model.accountsFresh, let cards = model.bankDirectory?.cards, cards.allSatisfy({ model.bankBalances[$0.id] != nil }) {
+                    Text(sumBalances(cards.compactMap { model.bankBalances[$0.id] }).map { money($0) } ?? "—").monospacedDigit()
+                } else { Text("—") }
+            }
+            Text("Раздельные серверные реестры; не суммируем в единый доступный к списанию остаток.").font(.caption).foregroundStyle(WalletTheme.secondary)
+        }.padding(16).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: corner))
+    }
+    private func sumBalances(_ values: [Int64]) -> Int64? {
+        var total: Int64 = 0
+        for value in values { let (sum, overflow) = total.addingReportingOverflow(value); guard !overflow else { return nil }; total = sum }
+        return total
     }
     private var transferPage:some View {
         VStack(alignment:.leading,spacing:16) {
@@ -341,7 +398,7 @@ struct SpyderPayHomeView: View {
                     Text("Получатель: "+result.target).font(.footnote.monospaced()).textSelection(.enabled)
                     if let journal=result.journal_id {Text("Проводка: "+journal).font(.footnote).textSelection(.enabled)}
                     Text("Только тестовые средства.").font(.footnote).foregroundStyle(WalletTheme.secondary)
-                    Button("Готово"){model.clearTransferReceipt();transferTarget="";transferAmount="";model.open(.home)}.buttonStyle(SpyderActionButtonStyle(.primary))
+                    Button("Готово"){model.clearTransferReceipt();transferTarget="";transferAmount="";model.open(.home)}.buttonStyle(SpyderPayActionStyle())
                 }.padding(16).background(WalletTheme.surface,in:RoundedRectangle(cornerRadius:corner))
             } else if model.pendingOperation==nil && !model.pendingElsewhere && !model.storageBlocked {
                 Text("Перевод между тестовыми сумовыми счетами SpyderPay. Получатель должен находиться в том же платёжном контуре.").foregroundStyle(WalletTheme.secondary)
@@ -352,7 +409,7 @@ struct SpyderPayHomeView: View {
                 TextField("0",text:$transferAmount).font(.title2.monospacedDigit()).keyboardType(.numberPad).padding(14).background(WalletTheme.surface,in:RoundedRectangle(cornerRadius:corner)).disabled(model.busy)
                 if let a=model.selected {Text("Доступно: "+money(a.balance)).font(.footnote).foregroundStyle(WalletTheme.secondary)}
                 if transferCandidate==nil && !model.busy {Text("Укажите корректный ID другого счёта и целую сумму в пределах доступного баланса.").font(.footnote).foregroundStyle(WalletTheme.secondary)}
-                Button("Проверить и подтвердить"){if let c=transferCandidate {confirmation = .transfer(c.0,c.1)}}.buttonStyle(SpyderActionButtonStyle(.primary)).disabled(transferCandidate==nil)
+                Button("Проверить и подтвердить"){if let c=transferCandidate {confirmation = .transfer(c.0,c.1)}}.buttonStyle(SpyderPayActionStyle()).disabled(transferCandidate==nil)
             }
         }
     }
@@ -365,7 +422,7 @@ struct SpyderPayHomeView: View {
                 ForEach(page.activity){item in activityRow(item)}
                 if page.has_more {Text("Показаны последние 50 проводок. Более ранние записи пока доступны через операционную систему.").font(.footnote).foregroundStyle(WalletTheme.secondary)}
             } else {Text("История недоступна. Обновите данные.").foregroundStyle(WalletTheme.secondary)}
-            Button("Обновить историю"){model.refresh()}.buttonStyle(SpyderActionButtonStyle(.secondary)).disabled(model.busy)
+            Button("Обновить историю"){model.refresh()}.buttonStyle(SpyderPayActionStyle(false)).disabled(model.busy)
         }
     }
     private func activityName(_ kind:String)->String {
@@ -398,9 +455,9 @@ struct SpyderPayHomeView: View {
                     VStack(alignment:.leading,spacing:8){HStack{Image(systemName:"creditcard");Text(accountLabel(card.id)).font(.headline);Spacer();Text(card.revoked_at==nil ? "Зарегистрирована":"Отозвана").font(.caption).foregroundStyle(WalletTheme.secondary)};Text(formatDate(card.created_at)).font(.caption).foregroundStyle(WalletTheme.secondary);if card.revoked_at==nil {Button("Отозвать карту",role:.destructive){confirmation = .revoke(card.id)}.frame(minHeight:44).disabled(model.busy)}}.padding(14).background(WalletTheme.surface,in:RoundedRectangle(cornerRadius:corner))
                 }
             }
-            Button("Привязать тестовую NFC-карту"){model.enrollCard()}.buttonStyle(SpyderActionButtonStyle(.primary)).disabled(!model.cardAvailable || model.busy)
+            Button("Привязать тестовую NFC-карту"){model.enrollCard()}.buttonStyle(SpyderPayActionStyle()).disabled(!model.cardAvailable || model.busy)
             if !model.cardAvailable {Text("Для NFC необходимы совместимый Secure Element, зарегистрированный AID и разрешение Apple. В этой сборке аппаратный режим не активирован.").font(.footnote).foregroundStyle(WalletTheme.secondary)}
-            Button("Обновить список карт"){model.loadCards()}.buttonStyle(SpyderActionButtonStyle(.secondary)).disabled(model.busy)
+            Button("Обновить список карт"){model.loadCards()}.buttonStyle(SpyderPayActionStyle(false)).disabled(model.busy)
         }
     }
     private func formatDate(_ raw:String)->String {

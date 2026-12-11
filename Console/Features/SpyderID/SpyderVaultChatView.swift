@@ -59,13 +59,16 @@ import UIKit
             if store.passVerifiedModel != nil {
                 NativeComposerHost(focused: focused) {
                     VStack(spacing: 0) {
-                        if root { rootActions.padding(.horizontal, WalletTheme.pageInset) }
+                        if root {
+                            SpyderRootInlineHeader(title: "Сейф").padding(.horizontal, WalletTheme.pageInset)
+                            rootActions.padding(.horizontal, WalletTheme.pageInset)
+                        }
                         conversation
                     }.background(WalletTheme.canvas)
                 } composer: { composer } bottomBar: { EmptyView() }
             } else {
                 SIDPage {
-                    if root { SpyderRootHeader(title: "Spider Pass") }
+                    if root { SpyderRootInlineHeader(title: "Сейф") }
                     PassProviderCards(checking: store.passConnectionChecking, connect: { setupConnection = true; settings = true }, library: { localLibraryShown = true })
                 }
             }
@@ -146,8 +149,6 @@ import UIKit
     }
     private var rootActions: some View {
         HStack(spacing: 10) {
-            SpyderRootMark()
-            Spacer(minLength: 0)
             Button { settings = true } label: {
                 HStack(spacing: 6) {
                     Image("PassChatGPTMark").resizable().renderingMode(.template).scaledToFit().frame(width: 20, height: 20).accessibilityHidden(true)

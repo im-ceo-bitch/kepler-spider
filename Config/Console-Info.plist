@@ -42,6 +42,16 @@
 				<string>com.spyder.wallet.pay</string>
 			</array>
 		</dict>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>com.spyder.wallet.pay.sandbox</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>spiderpay</string>
+			</array>
+		</dict>
 	</array>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
@@ -78,7 +88,7 @@
 	<key>SpyderPayCardAID</key>
 	<string>$(SPYDERPAY_CARD_AID)</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Face ID защищает доступ к Spyder Wallet и секретной фразе восстановления.</string>
+	<string>Face ID защищает доступ к Spyder Wallet, секретной фразе восстановления и локальному входу в Spider Pay.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Spyder Touch находит устройства рядом, чтобы по вашему подтверждению обменяться приглашениями и открыть чат.</string>
 	<key>NSNearbyInteractionUsageDescription</key>

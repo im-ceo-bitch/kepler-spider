@@ -126,7 +126,12 @@ struct WalletSettingsView: View {
         .background(WalletTheme.canvas.ignoresSafeArea())
         .navigationTitle(onRootAvailability != nil ? "" : (centerSecurityOnly ? "Восстановление" : identitySections == nil ? "Настройки кошелька" : "Spider ID"))
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { if onRootAvailability != nil { ToolbarItem(placement: .topBarLeading) { SpyderRootHeader(title: "Spider ID") } } }
+        .toolbar {
+            if onRootAvailability != nil {
+                ToolbarItem(placement: .topBarLeading) { SpyderRootHeader(title: "Spider ID") }
+                ToolbarItem(placement: .topBarTrailing) { SpyderRootMark() }
+            }
+        }
         .onAppear { onRootAvailability?(true) }
         .onDisappear { onRootAvailability?(false) }
         .onChange(of: scenePhase) { _, phase in if phase == .background { clearRecovery() } }
