@@ -13,7 +13,7 @@ class ReleaseCompileRegressions(unittest.TestCase):
 
     def test_wallet_root_has_opaque_compiler_boundaries(self):
         root = (ROOT/'Console/WalletRootView.swift').read_text()
-        stages = ['overlayRoot', 'modalRoot', 'shortcutRoot', 'notificationRoot', 'moneyRoot', 'body']
+        stages = ['overlayRoot', 'modalRoot', 'shortcutRoot', 'notificationRoot', 'platformRoot', 'body']
         for previous, current in zip(stages, stages[1:]):
             self.assertIn(f'var {current}: some View {{\n        {previous}', root)
         self.assertIn('private var modalBinding: Binding<WalletModal?>', root)

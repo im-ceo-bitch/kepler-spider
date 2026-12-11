@@ -29,7 +29,7 @@ class SpyderOriginalsTests(unittest.TestCase):
         service = SERVICE.read_text()
         self.assertNotIn('SpyderOriginalsPicker(', chat)
         self.assertNotIn('SpyderOriginalView(', chat)
-        self.assertIn('await chat.sendMessage(to: contact.id, text: text)', chat)
+        self.assertIn('await chat.sendMessage(to: contact.id, text: text, clientID: id, requiredEpoch: epoch)', chat)
         self.assertIn('SpyderMessageCrypto.seal(clean', service)
         self.assertIn('SpyderPaymentEnvelope.preview(text)', service)
         project = (ROOT / 'project.yml').read_text()

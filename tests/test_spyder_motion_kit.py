@@ -32,7 +32,9 @@ class SpyderMotionKitTests(unittest.TestCase):
         self.assertIn('enabled && choice != .simple && (everyTime || !defaults.bool(forKey: seenKey))', app)
         self.assertIn('if play && choice == .signature { defaults.set(true, forKey: seenKey) }', app)
         self.assertIn('introSeen = true', app)
-        self.assertIn('else if !walletAccess.unlocked { WalletUnlockView() }', app)
+        self.assertIn('switch WalletSessionPolicy.route(hasWallet: walletAccess.hasWallet, unlocked: walletAccess.unlocked, finishingSetup: walletAccess.finishingSetup)', app)
+        self.assertIn('case .unlock: WalletUnlockView()', app)
+        self.assertIn('if walletAccess.financialServiceReady { WalletRootView() }', app)
         self.assertIn('onSkip: { showingBrand = false }', app)
 
     def test_eye_is_based_on_user_native_canvas(self):

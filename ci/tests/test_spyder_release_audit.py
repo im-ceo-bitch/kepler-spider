@@ -29,6 +29,8 @@ class SpyderReleaseAudit(unittest.TestCase):
             self.assertEqual(view.count('.tabItem {'), 4)
         self.assertIn('if #available(iOS 26.0, *)', motion)
         self.assertIn('.buttonStyle(.glass)', motion)
-        self.assertIn('.pickerStyle(.segmented)', root)
+        self.assertNotIn('Picker("Финансовый режим"', root)
+        self.assertIn('if platform == .pay { SpyderPayRootView(model: payModel, onMenu: openMenu) }', root)
+        self.assertIn('else { tabs }', root)
 
 if __name__ == '__main__': unittest.main()

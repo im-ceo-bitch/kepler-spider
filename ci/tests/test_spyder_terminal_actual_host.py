@@ -28,7 +28,7 @@ class ActualTerminalHostChecks(unittest.TestCase):
     def test_root_and_address_book_wiring(self):
         root = read('Console/WalletRootView.swift')
         app = read('Console/ConsoleApp.swift')
-        self.assertIn('Button { selectedTab = .identity }', root)
+        self.assertIn('OverlaySidebarRow("Spider ID", systemImage: "person.crop.circle", style: .primary) { selectMenuTab(.identity) }', root)
         # Financial access now lives on a real NavigationStack page, not a fullScreenCover.
         self.assertIn('SpyderWalletProfilePage(', root)
         self.assertIn('NavigationStack(path: $walletPath)', root)

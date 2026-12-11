@@ -23,9 +23,9 @@ class UIUX3Tests(unittest.TestCase):
         setup=read('Console/Features/SpyderID/SpyderPersonalSetup.swift')
         for token in ('SpyderIDRepository.authenticate(context: context)', 'SpyderPersonalBinding.candidates(accounts: accounts, saved: saved', 'PersonalIdentity.identityID(phrase)', 'guard certificate.identityID == id', 'bindOwner(binding.identityID, key: key)', 'binding.persist()'):
             self.assertIn(token,setup)
-    def test_cards_are_fiat_concepts(self):
-        s=read('Console/Features/Fiat/SpyderPayHomeView.swift')
-        for x in ('SpyderPayVisa','SpyderPayMastercard','SpyderPayHumo','Не выпущена','Концепты · выпуск недоступен','if !model.configured {unconfigured}'):
+    def test_cards_are_server_backed_sandbox_cards(self):
+        s=read('Console/SpyderPay/SpyderPayHomeView.swift')
+        for x in ('model.bankDirectory','ForEach(directory.cards)','model.bankBalances[card.id]','model.accountsFresh','Баланс недоступен','if !model.configured {unconfigured}','Sandbox · привязана'):
             self.assertIn(x,s)
         self.assertNotIn('cardsEntry(onCards)',read('Console/Features/Wallet/WalletHomeView.swift'))
     def test_avatar_gallery_reuses_real_renderer(self):

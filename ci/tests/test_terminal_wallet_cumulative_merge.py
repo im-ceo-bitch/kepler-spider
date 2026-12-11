@@ -6,7 +6,7 @@ def read(p): return (ROOT/p).read_text(encoding='utf-8')
 class TerminalWalletCumulativeMergeTests(unittest.TestCase):
     def test_control_center_and_terminal_routing_coexist(self):
         root=read('Console/WalletRootView.swift')
-        for token in ('SpyderWalletProfilePage(', 'Button { selectedTab = .identity }', 'case .security:',
+        for token in ('SpyderWalletProfilePage(', 'OverlaySidebarRow("Spider ID", systemImage: "person.crop.circle", style: .primary) { selectMenuTab(.identity) }', 'case .security:',
                       'WalletSecurityCenterView()', 'case .addressBook:',
                       'WalletAddressBookView()', 'onOpenActivity:',
                       'SpyderConversationSession(contact: contact', 'SpyderIdentityHubView()',

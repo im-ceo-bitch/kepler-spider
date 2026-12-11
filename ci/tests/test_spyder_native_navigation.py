@@ -27,12 +27,14 @@ class NativeNavigationTests(unittest.TestCase):
         self.assertIn('@StateObject private var passStore = SpyderIDStore()', root)
         self.assertIn('store: passStore)', root)
         self.assertIn('if tab != .vault { passRequest = nil; passStore.lock() }', root)
-        self.assertIn('if phase == .background { requestedCards = false; fiat.lock(); passStore.lock() }', root)
+        self.assertIn('if phase == .background { requestedCards = false; payModel.lock(); passStore.lock() }', root)
         store = read('Console/Features/SpyderID/SpyderIDStore.swift')
         lock = store.split('func lock() {', 1)[1].split('func authorizeSensitiveAccess()', 1)[0]
         for token in ('generation = UUID()', 'context?.invalidate()', 'key = nil', 'records = []', 'unlocked = false'):
             self.assertIn(token, lock)
-        self.assertIn('.pickerStyle(.segmented)', root)
+        self.assertNotIn('Picker("Финансовый режим"', root)
+        self.assertIn('if platform == .pay { SpyderPayRootView(model: payModel, onMenu: openMenu) }', root)
+        self.assertIn('else { tabs }', root)
         self.assertIn('.searchable(text: $search', read('Console/Features/Chats/ChatsHomeView.swift'))
         self.assertNotIn('.pickerStyle(.segmented)', read('Console/Features/Chats/ChatsHomeView.swift'))
         self.assertIn('Toggle(isOn:', read('Console/Features/Settings/WalletSettingsView.swift'))

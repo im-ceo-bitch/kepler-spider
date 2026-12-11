@@ -5,7 +5,7 @@ ROOT=Path(__file__).resolve().parents[2]
 def source(path): return (ROOT/path).read_text()
 class HotfixTests(unittest.TestCase):
     def test_root_titles_share_horizontal_header(self):
-        for path, fragment in [('Console/WalletRootView.swift','SpyderRootHeader(title: "Wallet"'),('Console/Features/Chats/ChatsHomeView.swift','SpyderRootHeader(title: "Chats"'),('Console/Features/Settings/WalletSettingsView.swift','SpyderRootHeader(title: "Spider ID"'),('Console/Features/SpyderID/SpyderIDVisualPreview.swift','SpyderRootHeader(title: "Spider Pass"')]:
+        for path, fragment in [('Console/WalletRootView.swift','SpyderRootHeader(title: "Кошелёк"'),('Console/Features/Chats/ChatsHomeView.swift','SpyderRootHeader(title: "Чаты"'),('Console/Features/Settings/WalletSettingsView.swift','SpyderRootHeader(title: "Spider ID"'),('Console/Features/SpyderID/SpyderIDVisualPreview.swift','SpyderRootInlineHeader(title: "Сейф"')]:
             s=source(path); self.assertIn(fragment,s); self.assertNotIn('SpyderRootTitle(',s)
     def test_identity_compact_buttons(self):
         s=source('Console/Features/Settings/SpyderIdentityHubView.swift')

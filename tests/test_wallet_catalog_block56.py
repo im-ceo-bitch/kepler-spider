@@ -19,9 +19,11 @@ class WalletCatalogBlock56Tests(unittest.TestCase):
         order = [body.index(t) for t in ('portfolioCard', 'quickActions', 'Picker("Каталог"', 'if selectedSection == WalletHomeSection.cryptocurrencies.rawValue')]
         self.assertEqual(order, sorted(order))
         self.assertNotIn("cardsEntry(onCards)", body)
-        fiat = (ROOT / "Console/Features/Fiat/SpyderPayHomeView.swift").read_text()
+        fiat = (ROOT / "Console/SpyderPay/SpyderPayHomeView.swift").read_text()
         self.assertIn("virtualCards", fiat)
-        self.assertIn("Концепты · выпуск недоступен", fiat)
+        self.assertIn('model.bankDirectory', fiat)
+        self.assertIn('model.bankBalances[card.id]', fiat)
+        self.assertIn('Баланс недоступен', fiat)
         self.assertIn('Text("Активы").tag(WalletHomeSection.assets.rawValue)', body)
         self.assertIn('Text("Криптовалюты").tag(WalletHomeSection.cryptocurrencies.rawValue)', body)
         self.assertIn('Котировки · не баланс кошелька', body)

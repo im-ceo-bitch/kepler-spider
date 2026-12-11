@@ -17,7 +17,7 @@ class SpyderIntegrationCompat(unittest.TestCase):
         home = source('Console/Features/Wallet/WalletHomeView.swift')
         root = source('Console/WalletRootView.swift')
         chat = source('Console/Features/Chats/ChatsHomeView.swift')
-        self.assertIn('Button { selectedTab = .identity }', root)
+        self.assertIn('OverlaySidebarRow("Spider ID", systemImage: "person.crop.circle", style: .primary) { selectMenuTab(.identity) }', root)
         self.assertIn('onAction(.accounts)', home)
         identity = source('Console/Features/Settings/SpyderIdentityHubView.swift')
         self.assertIn('SpyderProfileAvatarView', identity)

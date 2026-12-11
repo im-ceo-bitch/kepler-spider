@@ -24,7 +24,9 @@ class NativeExperienceBlock01(unittest.TestCase):
                       "NavigationStack(path: $networkPath)",
                       "selectedTab == .chats && networkPath.isEmpty && presented == nil && !showingLinkInvite",
                       "SpyderIDVisualPreview(tabRoot: true, quickRequest: passRequest, onRootAvailability:",
-                      "if tab != .wallet { requestedCards = false; fiat.lock() }",
+                      "if tab != .vault { passRequest = nil; passStore.lock() }",
+                      "payModel.lock(); requestedCards = false; platform = .wallet",
+                      "passRequest = nil; passStore.lock()",
                       "openChatAfterNotificationIfNeeded()", "openWalletNotificationIfNeeded()"):
             self.assertIn(token, root)
         self.assertNotIn(".toolbarBackground(", root)
@@ -64,10 +66,10 @@ class NativeExperienceBlock01(unittest.TestCase):
             self.assertIn(token, wallet)
 
     def test_preserved_native_navigation_and_search(self):
-        for path, token in (("Console/WalletRootView.swift", 'SpyderRootHeader(title: "Wallet"'),
+        for path, token in (("Console/WalletRootView.swift", 'SpyderRootHeader(title: "Кошелёк"'),
                             ("Console/Features/Chats/ChatsHomeView.swift", '.searchable(text: $search'),
                             ("Console/Features/Settings/WalletSettingsView.swift", '"Настройки кошелька" : "Spider ID"'),
-                            ("Console/Features/SpyderID/SpyderIDVisualPreview.swift", 'SpyderRootHeader(title: "Spider Pass"')):
+                            ("Console/Features/SpyderID/SpyderIDVisualPreview.swift", 'SpyderRootInlineHeader(title: "Сейф"')):
             self.assertIn(token, read(path))
         self.assertIn('deploymentTarget: "17.0"', read("project.yml"))
         self.assertIn('PRODUCT_BUNDLE_IDENTIFIER: com.spyder.wallet', read("project.yml"))

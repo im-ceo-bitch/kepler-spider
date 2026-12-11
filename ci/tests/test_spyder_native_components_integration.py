@@ -15,7 +15,7 @@ class NativeComponentsIntegration(unittest.TestCase):
     def test_single_overlay_with_root_gate(self):
         root = read('Console/WalletRootView.swift')
         self.assertEqual(root.count('NavigationOverlay(isPresented:'), 1)
-        for token in ('config.edgeSwipeEnabled = menuAvailable','walletPath.isEmpty','networkPath.isEmpty && chatsRootAvailable','case .vault: return passRootAvailable','case .identity: return identityRootAvailable','guard scenePhase == .active, presented == nil, !showingLinkInvite','fiat.page == .home','tabs.environment','if !available { menuPresented = false }'):
+        for token in ('config.edgeSwipeEnabled = menuAvailable','walletPath.isEmpty','networkPath.isEmpty && chatsRootAvailable','case .vault: return passRootAvailable','case .identity: return identityRootAvailable','guard scenePhase == .active, presented == nil, !showingLinkInvite','if platform == .pay { return !payModel.busy }','else { tabs }','}.environment(\\.spyderOpenMenu','if !available { menuPresented = false }'):
             self.assertIn(token, root)
         self.assertEqual(root.count('.tabItem { Label('),4)
         self.assertIn('else { Color.clear }', root)
@@ -28,18 +28,22 @@ class NativeComponentsIntegration(unittest.TestCase):
         self.assertIn('WalletTheme.accent',brand)
         self.assertIn('minWidth: 44, minHeight: 44',brand)
         header = brand.split('struct SpyderRootHeader: View {',1)[1].split('struct SpyderSpiderLogo:',1)[0]
-        self.assertIn('HStack(alignment: .center, spacing: 6)',header)
-        # Preserve current source design: brand mark precedes the title.
-        self.assertLess(header.index('SpyderRootMark('),header.index('Text(verbatim: title)'))
+        title, inline = header.split('struct SpyderRootInlineHeader',1)
+        self.assertNotIn('SpyderRootMark(', title)
+        self.assertIn('HStack(spacing: 8)', inline)
+        self.assertLess(inline.index('SpyderRootHeader(title: title)'), inline.index('SpyderRootMark()'))
+        self.assertIn('Spacer(minLength: 8)', inline)
         self.assertIn('.font(.largeTitle.bold())',header)
         self.assertIn('.lineLimit(1)',header)
         self.assertNotIn('VStack',header)
-        for path, title in [('Console/WalletRootView.swift','Wallet'),('Console/Features/Chats/ChatsHomeView.swift','Chats'),('Console/Features/SpyderID/SpyderIDVisualPreview.swift','Spider Pass'),('Console/Features/Settings/WalletSettingsView.swift','Spider ID')]:
+        for path, title in [('Console/WalletRootView.swift','Кошелёк'),('Console/Features/Chats/ChatsHomeView.swift','Чаты'),('Console/Features/Settings/WalletSettingsView.swift','Spider ID')]:
             source=read(path); self.assertIn(f'SpyderRootHeader(title: "{title}"',source)
             self.assertIn('navigationBarTitleDisplayMode(.inline)',source)
-            self.assertNotIn('SpyderRootMark()',source)
-        self.assertIn('SpyderRootHeader(title: "Spider Pass")',read('Console/Features/SpyderID/SpyderIDVisualPreview.swift'))
-        self.assertIn('SpyderRootHeader(title: "Spider Pass")',read('Console/Features/SpyderID/SpyderVaultChatView.swift'))
+            self.assertIn('ToolbarItem(placement: .topBarTrailing)',source)
+            self.assertIn('SpyderRootMark(',source)
+        self.assertIn('SpyderRootInlineHeader(title: "Сейф")',read('Console/Features/SpyderID/SpyderIDVisualPreview.swift'))
+        self.assertIn('SpyderRootInlineHeader(title: "Сейф")',read('Console/Features/SpyderID/SpyderVaultChatView.swift'))
+        self.assertNotIn('Button { selectedTab = .identity }',read('Console/WalletRootView.swift'))
     def test_private_input_uses_library_and_secure_fields_remain(self):
         field = read('Packages/NativeComposerKit/Sources/NativeComposerKit/PrivateField.swift')
         text = read('Packages/NativeComposerKit/Sources/NativeComposerKit/NativeText.swift')
