@@ -107,3 +107,11 @@ invoice payment/recovery remain unchanged except for cross-operation gating.
 The TestFlight job 131867405748 stopped in the Python regression suite before Xcode compilation: 302 tests, 12 assertion failures and 4 missing-file errors. The assertions now track the approved independent Pay platform, right-hand menu mark, server-backed virtual cards, and session boundaries. No tests were deleted or bypassed. Duplicate root tests were also synchronized with existing authentication and chat routing.
 
 Local checks (Linux, Swift 6.2.1): CI suite 299 passed, 3 Apple-SDK-only checks skipped; root suite 31 passed; SpyderPayKit 27 passed; 23 portable financial model tests passed; MessageChain 7 passed; Swift frontend parsing and repository integrity passed. Xcode compilation, signing, TestFlight and device/Sandbox acceptance remain unverified.
+
+## UI06 Xcode compiler hotfix 2
+
+TestFlight job 131873459351 passed all 302 pre-build regression tests on macOS, then failed at the iOS Release archive with exit 65. The compiler reported `SpyderPayServicesView.swift:196:171: the compiler is unable to type-check this expression in reasonable time` (recurring run history). The uploaded log ZIP has a truncated central directory, but the full main job log was recovered from its complete deflate stream. No other compiler error appears in that log.
+
+The recurring-run summary is now compiled in an independent Foundation-only helper using the SDK's actual `SandboxRecurringRun` type. The services screen uses explicit types and smaller result-builder subviews for categories, service accounts, offers, mandate forms/actions/history and history rows. Analogous nested expressions in financial analytics and Business checkout were simplified. Existing SDK, monetary execution, authentication, security gates, sound resource, signing configuration and prior regression tests are unchanged. Two new XCTest cases cover display of server values and hidden amounts.
+
+Verification on Linux is not an iOS archive: the real Apple SwiftUI type checker and Xcode Release linker are unavailable here. The next macOS build must validate them. No warnings in unrelated Wallet code were suppressed or treated as failures.

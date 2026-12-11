@@ -82,10 +82,14 @@ struct SpyderPayFinancialView: View {
             if let date = model.financialHistory.loadedAt {
                 Text(t("Получено: ", "Yangilandi: ", "Fetched: ") + date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(WalletTheme.secondary)
                 if !model.financialHistory.unavailable.isEmpty {
-                    Label(t("Недоступны или загружены частично: ", "Mavjud emas yoki qisman: ", "Unavailable or partial: ") + model.financialHistory.unavailable.map { name($0) }.sorted().joined(separator: ", "), systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(WalletTheme.secondary)
+                    let unavailable: String = model.financialHistory.unavailable.map { name($0) }.sorted().joined(separator: ", ")
+                    let warning: String = t("Недоступны или загружены частично: ", "Mavjud emas yoki qisman: ", "Unavailable or partial: ") + unavailable
+                    Label(warning, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(WalletTheme.secondary)
                 }
                 if !model.financialHistory.truncated.isEmpty {
-                    Text(t("Ограничена глубина: ", "Tarix cheklangan: ", "History limited: ") + model.financialHistory.truncated.map { name($0) }.sorted().joined(separator: ", ")).font(.footnote).foregroundStyle(WalletTheme.secondary)
+                    let truncated: String = model.financialHistory.truncated.map { name($0) }.sorted().joined(separator: ", ")
+                    let warning: String = t("Ограничена глубина: ", "Tarix cheklangan: ", "History limited: ") + truncated
+                    Text(verbatim: warning).font(.footnote).foregroundStyle(WalletTheme.secondary)
                 }
                 filters
                 analytics
@@ -133,21 +137,35 @@ struct SpyderPayFinancialView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(t("Расходы по выборке", "Tanlangan xarajatlar", "Expenses in selection")).font(.headline)
             Text(t("Кошелёк — валовые оплаты, без вычета возвратов. Карточные чеки — за вычетом подтверждённых возвратов. Автоплатежи — успешные списания. Переводы и резервы исключены. Итоги не суммируются между реестрами.", "Hamyon: yalpi to‘lovlar. Karta: tasdiqlangan qaytarishlar chegiriladi. Avtoto‘lov: muvaffaqiyatli yechimlar. O‘tkazma va zaxiralar kiritilmaydi. Reyestrlar qo‘shilmaydi.", "Wallet: gross payments before refunds. Card receipts: net of confirmed refunds. Autopay: successful debits. Transfers and reserves excluded. Ledgers are not combined.")).font(.caption).foregroundStyle(WalletTheme.secondary)
-            ForEach([Entry.Source.wallet, .checkout, .autopay], id: \.rawValue) { s in
-                let totals = Entry.totals(filtered.filter { $0.source == s })
-                let total = totals.values.reduce(Decimal.zero, +)
-                if !totals.isEmpty {
-                    Text(name(s)).font(.subheadline.weight(.semibold))
-                    Text(money(total)).font(.title2.bold()).monospacedDigit()
-                    ForEach(totals.keys.sorted(by: { $0.rawValue < $1.rawValue }), id: \.rawValue) { c in
-                        let value = totals[c] ?? 0
-                        HStack { Text(name(c)).font(.caption); Spacer(); Text(money(value)).font(.caption.monospacedDigit()) }
-                        if !hidden { ProgressView(value: NSDecimalNumber(decimal: value / total).doubleValue).tint(accent.tint) }
-                    }
-                }
+            ForEach([Entry.Source.wallet, .checkout, .autopay], id: \.rawValue) { (source: Entry.Source) in
+                analyticsSource(source)
             }
             if filtered.allSatisfy({ ($0.expense ?? 0) <= 0 }) { Text(t("Нет подтверждённых расходов в выборке", "Tasdiqlangan xarajat yo‘q", "No confirmed expenses in selection")).font(.caption).foregroundStyle(WalletTheme.secondary) }
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 28))
+    }
+    @ViewBuilder private func analyticsSource(_ source: Entry.Source) -> some View {
+        let records: [Entry] = filtered.filter { $0.source == source }
+        let totals: [Entry.Category: Decimal] = Entry.totals(records)
+        let total: Decimal = totals.values.reduce(Decimal.zero, +)
+        let categories: [Entry.Category] = totals.keys.sorted { $0.rawValue < $1.rawValue }
+        if !totals.isEmpty {
+            Text(name(source)).font(.subheadline.weight(.semibold))
+            Text(money(total)).font(.title2.bold()).monospacedDigit()
+            ForEach(categories, id: \.rawValue) { (category: Entry.Category) in
+                analyticsCategory(category, value: totals[category] ?? .zero, total: total)
+            }
+        }
+    }
+    private func analyticsCategory(_ category: Entry.Category, value: Decimal, total: Decimal) -> some View {
+        let ratio: Double = total > .zero ? NSDecimalNumber(decimal: value / total).doubleValue : 0
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(name(category)).font(.caption)
+                Spacer()
+                Text(money(value)).font(.caption.monospacedDigit())
+            }
+            if !hidden { ProgressView(value: ratio).tint(accent.tint) }
+        }
     }
     private func row(_ e: Entry) -> some View {
         HStack(spacing: 12) {

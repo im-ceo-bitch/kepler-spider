@@ -63,6 +63,12 @@ import SpyderPayKit
             }
         }
     }
+    private func canCreateOrder(desk: String) -> Bool {
+        guard model.businessCanMutate, amountValue != nil, let directory = model.businessDirectory else { return false }
+        return directory.stores.contains { store in
+            store.desks.contains { item in item.id == desk && item.active }
+        }
+    }
     @ViewBuilder private var deskPanel: some View {
         if let desk=model.businessDesk {
             Divider()
@@ -76,7 +82,7 @@ import SpyderPayKit
             Text(t("Новый счёт","Yangi hisob","New invoice")).font(.headline)
             TextField(t("Сумма UZS","Miqdor UZS","Amount UZS"),text:$amount).keyboardType(.numberPad).textFieldStyle(.roundedBorder)
             Stepper(t("Срок, мин: ","Muddat, daq: ","TTL, min: ")+String(ttl),value:$ttl,in:1...60)
-            Button(t("Создать счёт","Hisob yaratish","Create invoice")){confirm = .create}.buttonStyle(SpyderPayActionStyle()).disabled(!model.businessCanMutate || amountValue == nil || model.businessDirectory?.stores.contains(where:{$0.desks.contains(where:{$0.id==desk && $0.active})}) != true)
+            Button(t("Создать счёт","Hisob yaratish","Create invoice")){confirm = .create}.buttonStyle(SpyderPayActionStyle()).disabled(!canCreateOrder(desk: desk))
             TextField(t("ID заказа","Buyurtma ID","Order ID"),text:$orderRef).textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
             Button(t("Найти счёт","Hisobni topish","Find order")){model.inspectBusinessOrder(desk:desk,order:orderRef)}.buttonStyle(SpyderPayActionStyle(false)).disabled(model.busy || orderRef.isEmpty)
             Text(t("События кассы","Kassa hodisalari","Desk events")).font(.headline)
@@ -93,7 +99,9 @@ import SpyderPayKit
             Divider();Text(t("Счёт","Hisob","Invoice")).font(.headline)
             Text(money(order.amount)).font(.title.bold());Text(status(order.state)).font(.subheadline)
             Text(order.order_id).font(.caption).textSelection(.enabled)
-            Text(t("Действует до","Amal qilish muddati","Expires"))+Text(": ")+Text(Date(timeIntervalSince1970:TimeInterval(order.expires)),style:.time)
+            let expiration = Date(timeIntervalSince1970: TimeInterval(order.expires))
+            let expiryLabel: String = t("Действует до", "Amal qilish muddati", "Expires")
+            Text(verbatim: "\(expiryLabel): \(expiration.formatted(date: .omitted, time: .shortened))")
             if order.state == "pending", order.expires > Int64(Date().timeIntervalSince1970) {
                 if let qr=Self.qr(order.paymentLink) { Image(uiImage:qr).interpolation(.none).resizable().scaledToFit().frame(maxWidth:200,maxHeight:200).padding(12).background(Color.white).accessibilityLabel(t("QR счёта","Hisob QR","Invoice QR")) }
                 ShareLink(item:order.paymentLink){Label(t("Поделиться платёжной ссылкой","To‘lov havolasini ulashish","Share payment link"),systemImage:"square.and.arrow.up")}
