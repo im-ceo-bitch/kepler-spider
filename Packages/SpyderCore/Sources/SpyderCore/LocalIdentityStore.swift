@@ -158,16 +158,16 @@ extension PersonalIdentityStore {
     }
     /// Caller must independently verify the payload via Light Node and obtain
     /// user presence before revealing the root. Only the three setup mutations
-    /// are supported. No seed or private key crosses this API or the wire.
+    /// and explicit device revocation are supported. No seed or private key crosses the wire.
     public static func signNetworkSetup(phrase: String, payload: IdentityNetworkOperation,
                                         expectedGenesis: String, expectedIdentity: String, expectedDevice: String,
-                                        expectedName: String?, height: UInt64, context: LAContext) throws -> Data {
+                                        expectedName: String?, height: UInt64, context: LAContext, expectedRevocation: String? = nil) throws -> Data {
         let canonical = try PersonalIdentity.canonicalPhrase(phrase)
         let root = try PersonalIdentity.root(canonical)
         guard IdentityNetworkOperation.hex(root.publicKey.rawRepresentation) == expectedIdentity else { throw PersonalIdentityError.invalidCredential }
         let controller = try Curve25519.Signing.PrivateKey(rawRepresentation: PersonalIdentity.derive(canonical, purpose: "network-controller.names.v1").withUnsafeBytes { Data($0) })
         let bytes = try payload.signingBytes(expectedGenesis: expectedGenesis, expectedIdentity: expectedIdentity, expectedDevice: expectedDevice,
-            expectedController: IdentityNetworkOperation.hex(controller.publicKey.rawRepresentation), expectedName: expectedName, height: height)
+            expectedController: IdentityNetworkOperation.hex(controller.publicKey.rawRepresentation), expectedName: expectedName, height: height, expectedRevocation: expectedRevocation)
         var q = query(.wallet); q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne; q[kSecUseAuthenticationContext as String] = context
         var result: CFTypeRef?
         let status = SecItemCopyMatching(q as CFDictionary, &result)
@@ -181,7 +181,7 @@ extension PersonalIdentityStore {
         case "device_enroll":
             let device = try Curve25519.Signing.PrivateKey(rawRepresentation: credential.devicePrivateKey)
             proof = IdentityNetworkOperation.hex(try device.signature(for: IdentityNetworkOperation.proofBytes(bytes)))
-        case "name_claim": proof = nil
+        case "name_claim", "device_revoke": proof = nil
         default: throw PersonalIdentityError.invalidCredential
         }
         struct Envelope: Encodable { let payload: IdentityNetworkOperation; let signature: String; let key_proof: String? }

@@ -11,7 +11,9 @@ type R<T>=Result<T,String>;
 pub const CHUNK_SIZE:usize=32*1024;
 pub const MAX_BYTES:u64=256*1024*1024;
 /// Pilot ABI limit; keep history and bridge memory bounded.
-pub const PILOT_BYTES:usize=1024*1024;
+pub const PILOT_BYTES:usize=8*1024*1024;
+/// A single export response stays below the fixed 4 MiB native ABI.
+pub const EXPORT_PAGE_BYTES:usize=1024*1024;
 const NS:&str="media-chunk-v1";
 #[derive(Clone,Copy,Debug,Serialize,Deserialize,PartialEq,Eq)]
 #[serde(rename_all="snake_case")]
@@ -45,7 +47,7 @@ impl Manifest{
     let mut chunks=Vec::new();for(index,plain)in data.chunks(CHUNK_SIZE).enumerate(){chunks.push((self.address(index as u32),self.seal(index as u32,plain)?));}
     let manifest=Zeroizing::new(serde_json::to_vec(self).map_err(|_|"manifest encoding")?);
     let mut rows:Vec<(&str,&str,&[u8])>=chunks.iter().map(|(id,wire)|(NS,id.as_str(),wire.as_slice())).collect();
-    rows.push(("media-stage-v1",stage,manifest.as_slice()));store.put_batch(&rows)
+    rows.push(("media-stage-v1",stage,manifest.as_slice()));store.put_media_batch(&rows)
  }
  /// Only ciphertext is served; caller must not log the capability. Authenticated
  /// transport and request quotas are required at the network boundary.
@@ -58,6 +60,21 @@ impl Manifest{
 #[cfg(test)]
 mod pilot_tests {
     use super::*;
+    #[test] fn stage_eight_mib_atomically_and_verify(){
+        let data=vec![0xA5;PILOT_BYTES];
+        let mut store=Store::open(std::path::Path::new(":memory:"),Zeroizing::new([3;32])).unwrap();
+        let m=Manifest::from_reader(&mut std::io::Cursor::new(&data),MediaKind::Document,"large.bin".into(),"application/octet-stream".into()).unwrap();
+        assert_eq!(m.chunks(),256);
+        m.stage_pilot(&mut store,"large",&data).unwrap();
+        assert_eq!(m.missing(&store,0,256).unwrap(),(vec![],None));
+        let mut out=Vec::new();m.assemble(&store,&mut out).unwrap();assert_eq!(out,data);
+        let mut failed=Store::open(std::path::Path::new(":memory:"),Zeroizing::new([3;32])).unwrap();
+        assert!(m.stage_pilot(&mut failed,"",&data).is_err());
+        assert_eq!(m.missing(&failed,0,256).unwrap().0.len(),256);
+        let too_large=vec![0xA5;PILOT_BYTES+1];
+        let larger=Manifest::from_reader(&mut std::io::Cursor::new(&too_large),MediaKind::Document,"oversized.bin".into(),"application/octet-stream".into()).unwrap();
+        assert!(larger.stage_pilot(&mut failed,"oversized",&too_large).is_err());
+    }
     #[test] fn stage_is_complete_and_sealed(){
         let data=vec![7u8;CHUNK_SIZE+1];let mut store=Store::open(std::path::Path::new(":memory:"),Zeroizing::new([3;32])).unwrap();
         let m=Manifest::from_reader(&mut std::io::Cursor::new(&data),MediaKind::Voice,"voice.m4a".into(),"audio/mp4".into()).unwrap();

@@ -1,0 +1,75 @@
+{
+  "target": "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c",
+  "enroll": {
+    "payload": {
+      "version": 1,
+      "chain_id": "spider-names-devnet-1",
+      "genesis_hash": "abababababababababababababababababababababababababababababababab",
+      "identity_id": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "sequence": 3,
+      "valid_from": 11,
+      "valid_until": 43,
+      "author_key": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "operation": {
+        "kind": "device_enroll",
+        "device_key": "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c",
+        "role": "wallet"
+      }
+    },
+    "bytes": "5350494445522f4944454e544954592f4f502f56310001000000157370696465722d6e616d65732d6465766e65742d31abababababababababababababababababababababababababababababababab8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c0000000000000003000000000000000b000000000000002b8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c02ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c01",
+    "signed": {
+      "payload": {
+        "version": 1,
+        "chain_id": "spider-names-devnet-1",
+        "genesis_hash": "abababababababababababababababababababababababababababababababab",
+        "identity_id": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "sequence": 3,
+        "valid_from": 11,
+        "valid_until": 43,
+        "author_key": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "operation": {
+          "kind": "device_enroll",
+          "device_key": "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c",
+          "role": "wallet"
+        }
+      },
+      "signature": "e13510297e7651b486438b2b4d245d4c1b691b1a24425e8320c895a40fed98d886414223116648564808b8cb46becc0b765a2eba4251e06b628e1647c992c601",
+      "key_proof": "0892d9d84e0df58b8c581647758b31fa9c82be30e28db6fc2eea7fb5b7c3c58addbcee83397de4f7da430241bc2ac3e455c509952c5cf861bc8da06a3421e50a"
+    }
+  },
+  "revoke": {
+    "payload": {
+      "version": 1,
+      "chain_id": "spider-names-devnet-1",
+      "genesis_hash": "abababababababababababababababababababababababababababababababab",
+      "identity_id": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "sequence": 4,
+      "valid_from": 12,
+      "valid_until": 44,
+      "author_key": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "operation": {
+        "kind": "device_revoke",
+        "device_key": "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c"
+      }
+    },
+    "bytes": "5350494445522f4944454e544954592f4f502f56310001000000157370696465722d6e616d65732d6465766e65742d31abababababababababababababababababababababababababababababababab8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c0000000000000004000000000000000c000000000000002c8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c03ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c",
+    "signed": {
+      "payload": {
+        "version": 1,
+        "chain_id": "spider-names-devnet-1",
+        "genesis_hash": "abababababababababababababababababababababababababababababababab",
+        "identity_id": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "sequence": 4,
+        "valid_from": 12,
+        "valid_until": 44,
+        "author_key": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "operation": {
+          "kind": "device_revoke",
+          "device_key": "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c"
+        }
+      },
+      "signature": "3a67c5f48076aa20ab27431d2b0781cddefbe5b37173b9032382973abc3e64c102d257fd9b44f3c8dd1d2b295404aa6eb095b98ed5159e6d0c06cf9848eda804",
+      "key_proof": null
+    }
+  }
+}

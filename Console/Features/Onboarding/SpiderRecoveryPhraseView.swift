@@ -18,6 +18,7 @@ import UIKit
     @State private var job: Task<Void, Never>?
     @State private var generation = UUID()
     @State private var confirmed = false
+    @State private var revealedTicket: SpyderIdentitySessionTicket?
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
@@ -43,7 +44,7 @@ import UIKit
                         }
                     }
                     Button(sidText("Подтвердить сохранение", "Confirm backup")) {
-                        guard challenge.verifies(answers, words: words), let ticket = access.identityTicket, phase == .active else { return }
+                        guard challenge.verifies(answers, words: words), let ticket = revealedTicket, access.isCurrentIdentity(ticket, active: phase == .active) else { clear(); return }
                         UserDefaults.standard.set(true, forKey: SpiderGenesisPolicy.recoveryKey(account: ticket.rootAccountID)); confirmed = true; clear()
                         UINotificationFeedbackGenerator().notificationOccurred(.success)
                     }.buttonStyle(SpyderActionButtonStyle()).disabled(!challenge.verifies(answers, words: words))
@@ -80,9 +81,9 @@ import UIKit
                 guard generation == attempt, !Task.isCancelled, access.isCurrentIdentity(ticket, active: phase != .background), result.count == 24 else { return }
                 let decoys = try WalletVault.makeNewPhrase(wordCount: 24)
                 guard let check = RecoveryChallenge(words: result, decoys: RecoveryInputModel.tokens(decoys)) else { throw WalletVault.VaultError.invalidPhrase }
-                words = result; challenge = check
+                revealedTicket = ticket; words = result; challenge = check
             } catch { if generation == attempt { notice = sidText("Не удалось открыть фразу. Подтверди доступ и повтори.", "Could not reveal phrase. Authenticate and try again.") } }
         }
     }
-    private func clear() { generation = UUID(); job?.cancel(); job = nil; context?.invalidate(); context = nil; words = []; challenge = nil; answers = ["", "", ""]; verifying = false; busy = false }
+    private func clear() { generation = UUID(); job?.cancel(); job = nil; context?.invalidate(); context = nil; words = []; challenge = nil; revealedTicket = nil; answers = ["", "", ""]; verifying = false; busy = false }
 }

@@ -254,7 +254,12 @@ impl Messenger {
         let result=(||->R<_>{let c=Scope::verified(local,peer,now)?;let id:String=load(&self.store,NS,&c.key("media-object",&hex::encode(req.object)))?.ok_or("attachment unavailable")?;
             let manifest=self.attachment(local,peer,now,&id,true)?;Ok(crate::media_transport::serve(&self.store,&manifest,remote,peer,now,req))})();result.unwrap_or(Response::Unavailable)
     }
-    pub(crate) fn attachment_missing(&self,manifest:&crate::media::Manifest)->R<Vec<u32>>{Ok(manifest.missing(&self.store,0,32)?.0)}
+    pub(crate) fn attachment_missing(&self,manifest:&crate::media::Manifest)->R<Vec<u32>>{
+        if manifest.bytes>crate::media::PILOT_BYTES as u64{return Err("attachment exceeds pilot limit".into())}
+        let mut missing=Vec::new();let mut cursor=Some(0);
+        while let Some(start)=cursor{let (page,next)=manifest.missing(&self.store,start,256)?;missing.extend(page);cursor=next;}
+        Ok(missing)
+    }
     #[cfg(feature="transport")]
     pub(crate) fn accept_attachment(&mut self,downloads:&mut crate::media_transport::Downloads,manifest:&crate::media::Manifest,remote:libp2p::PeerId,id:libp2p::request_response::OutboundRequestId,response:crate::media_transport::Response)->R<u32>{downloads.response(&mut self.store,manifest,remote,id,response)}
     pub(crate) fn export_attachment(&self,manifest:&crate::media::Manifest)->R<Zeroizing<Vec<u8>>>{let mut bytes=Zeroizing::new(Vec::new());manifest.assemble(&self.store,&mut *bytes)?;Ok(bytes)}

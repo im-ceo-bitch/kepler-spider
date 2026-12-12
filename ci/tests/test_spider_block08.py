@@ -44,6 +44,12 @@ class SnapshotTests(unittest.TestCase):
     def test_no_release(self):
         self.manifest['production_ready'] = True
         self.assertEqual(self.verify(), ['invalid candidate manifest'])
+    def test_invalid_manifest_type(self):
+        self.assertEqual(snapshot.verify(self.root, [], ('Console',)), ['invalid candidate manifest'])
+    def test_symlink_root(self):
+        (self.root/'Console').rename(self.root/'other')
+        (self.root/'Console').symlink_to(self.root/'other', target_is_directory=True)
+        self.assertIn('Console: symlink forbidden', self.verify())
     def test_build_cache_ignored(self):
         (self.root/'Console/__pycache__').mkdir()
         (self.root/'Console/__pycache__/temporary.pyc').touch()

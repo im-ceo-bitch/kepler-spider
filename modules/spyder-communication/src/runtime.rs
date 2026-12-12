@@ -115,9 +115,15 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
     pub fn fetch_attachment(&mut self,peer:PeerId,id:&str,now:u64)->R<(usize,bool)>{
         let(a,b)=self.endpoints(&peer,now)?;let manifest=self.messenger.attachment(&a,&b,now,id,false)?;
         let missing=self.messenger.attachment_missing(&manifest)?;if missing.is_empty(){return Ok((0,false))}
-        if self.media_pending.values().any(|(p,m)|*p==peer&&m==id){return Ok((missing.len(),true))}
-        let request=self.media_downloads.request(&mut self.swarm,&b,now,&manifest,missing[0])?;
-        self.media_pending.insert(request,(peer,id.into()));Ok((missing.len(),true))
+        // Bounded parallel pull: four chunks per file and sixteen globally.
+        let active=self.media_pending.values().filter(|(p,m)|*p==peer&&m==id).count();
+        let slots=4usize.saturating_sub(active).min(16usize.saturating_sub(self.media_pending.len()));
+        let indices:Vec<_>=missing.iter().copied().filter(|i|!self.media_downloads.is_pending(peer,manifest.id,*i)).take(slots).collect();
+        for index in indices {
+            let request=self.media_downloads.request(&mut self.swarm,&b,now,&manifest,index)?;
+            self.media_pending.insert(request,(peer,id.into()));
+        }
+        Ok((missing.len(),true))
     }
     pub fn export_attachment(&self,peer:PeerId,id:&str,outgoing:bool,now:u64)->R<(crate::media::Manifest,zeroize::Zeroizing<Vec<u8>>)> {
         let(a,b)=self.endpoints(&peer,now)?;let manifest=self.messenger.attachment(&a,&b,now,id,outgoing)?;

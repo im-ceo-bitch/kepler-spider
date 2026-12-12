@@ -65,6 +65,7 @@ enum Command {
     SendAttachment { peer:String, client_id:String, kind:crate::media::MediaKind, filename:String, mime:String, data_hex:String, caption:Option<String> },
     FetchAttachment { peer:String, id:String },
     ExportAttachment { peer:String, id:String, outgoing:bool },
+    ExportAttachmentPage { peer:String, id:String, outgoing:bool, offset:usize },
     History { peer:String, before:Option<u64>, limit:usize },
     MarkRead { peer:String, id:String },
     Typing { peer:String, active:bool },
@@ -150,7 +151,19 @@ impl Host {
                 let _=self.engine.dispatch(p,now());self.changed();json!({"id":event.id,"committed":true})
             },
             Command::FetchAttachment{peer:p,id}=>{let(missing,pending)=self.engine.fetch_attachment(peer(&p)?,&id,t)?;json!({"missing":missing,"pending":pending})},
-            Command::ExportAttachment{peer:p,id,outgoing}=>{let(manifest,bytes)=self.engine.export_attachment(peer(&p)?,&id,outgoing,t)?;json!({"filename":manifest.filename,"mime":manifest.mime,"kind":manifest.kind,"data_hex":hex::encode(&bytes[..])})},
+            Command::ExportAttachment{peer:p,id,outgoing}=>{
+                let(manifest,bytes)=self.engine.export_attachment(peer(&p)?,&id,outgoing,t)?;
+                if bytes.len()>crate::media::EXPORT_PAGE_BYTES{return Err("use paged attachment export".into())}
+                json!({"filename":manifest.filename,"mime":manifest.mime,"kind":manifest.kind,"data_hex":hex::encode(&bytes[..])})
+            },
+            Command::ExportAttachmentPage{peer:p,id,outgoing,offset}=>{
+                // Each page rechecks the scoped message, current trust and complete file digest.
+                let(manifest,bytes)=self.engine.export_attachment(peer(&p)?,&id,outgoing,t)?;
+                let page=crate::media::EXPORT_PAGE_BYTES;
+                if offset%page!=0 || offset>=bytes.len(){return Err("invalid export offset".into())}
+                let end=offset.saturating_add(page).min(bytes.len());
+                json!({"filename":manifest.filename,"mime":manifest.mime,"kind":manifest.kind,"offset":offset,"total":bytes.len(),"next":if end<bytes.len(){Some(end)}else{None},"data_hex":hex::encode(&bytes[offset..end])})
+            },
             Command::History{peer:p,before,limit}=>{let (items,next)=self.engine.history(peer(&p)?,t,before,limit.min(32))?;history_json(items,next)},
             Command::MarkRead{peer:p,id}=>{let p=peer(&p)?;self.engine.mark_read(p,&id,t).await?;let _=self.engine.dispatch(p,now());self.changed();json!(null)},
             Command::Typing{peer:p,active}=>{self.engine.activity(peer(&p)?,Action::Typing{active},t).await?;json!(null)},

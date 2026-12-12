@@ -31,6 +31,8 @@ class GenesisTests(unittest.TestCase):
         self.assertIn('WalletVault.revealForSigning(id: ticket.rootAccountID', recovery)
         self.assertIn('challenge.verifies(answers, words: words)', recovery)
         self.assertNotIn('UIPasteboard', recovery)
+        self.assertIn('let ticket = revealedTicket, access.isCurrentIdentity(ticket, active: phase == .active)', recovery)
+        self.assertIn('revealedTicket = nil', recovery)
         self.assertIn('words = []; challenge = nil', recovery)
         self.assertIn('SpiderRecoveryPhraseView()', settings)
         self.assertIn('SpiderLegalView(document: .terms)', settings)

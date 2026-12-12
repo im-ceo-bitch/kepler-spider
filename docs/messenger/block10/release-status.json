@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "candidate": "spider-messenger-production-experience-01-08",
+  "candidate": "spider-messenger-final-acceptance-04",
   "production_ready": false,
   "gates": [
     {
@@ -21,7 +21,7 @@
     {
       "id": "identity",
       "state": "blocked",
-      "reason": "Genesis UI and network-operation sequence prepared; real registration/finality, signed distributed profiles, cross-device recovery and revocation not demonstrated."
+      "reason": "Verified registry device list and root-authorized revocation candidate added; Rust/Xcode, real finality, signed profiles and cross-device recovery still outstanding."
     },
     {
       "id": "runtime",
@@ -36,7 +36,7 @@
     {
       "id": "media",
       "state": "blocked",
-      "reason": "Native encrypted attachment pilot connected; 1 MiB cap, no distributed offline blob storage or large transfers; device tests outstanding."
+      "reason": "Native encrypted attachment candidate expanded to 8 MiB with paged export; Rust compilation, device tests, distributed offline blob storage and larger streaming transfers outstanding."
     },
     {
       "id": "calls",
@@ -46,7 +46,7 @@
     {
       "id": "apple",
       "state": "blocked",
-      "reason": "Source-level Swift/FFI fixture validation only. Actual Xcode SDK compile/link, signed IPA and TestFlight device acceptance not performed."
+      "reason": "Source-level Swift/FFI and build-plan validation only; actual Xcode SDK compile/link, signed IPA and TestFlight device acceptance not performed."
     },
     {
       "id": "migration",
@@ -56,7 +56,7 @@
     {
       "id": "security",
       "state": "blocked",
-      "reason": "Source integrity and push file isolation hardening; independent security review, fuzzing, rate/DoS/load tests and physical acceptance outstanding."
+      "reason": "Source integrity, pinned validator commitment preflight and local checks; independent security review, fuzzing, load/DoS and physical acceptance outstanding."
     },
     {
       "id": "os",
@@ -75,8 +75,8 @@
     },
     {
       "id": "groups",
-      "state": "blocked",
-      "reason": "MLS laboratory only; persistent group state, membership changes and group E2EE integration missing."
+      "state": "deferred",
+      "reason": "Excluded from current release scope by product owner; MLS laboratory remains disabled and is not accepted as production."
     },
     {
       "id": "nearby",
@@ -91,7 +91,10 @@
     {
       "id": "data",
       "state": "blocked",
-      "reason": "Messenger-only account deletion, trusted device lifecycle and encrypted conversation backup/restore not complete."
+      "reason": "Network device revocation source candidate added; actual enforcement, Messenger-only deletion and encrypted history backup/restore not accepted."
     }
-  ]
+  ],
+  "scope": {
+    "group_chats": "deferred from current release by product owner; not implemented"
+  }
 }

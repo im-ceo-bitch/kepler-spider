@@ -388,11 +388,22 @@ struct SpyderKnownPeer: Codable, Equatable, Sendable {
     enum AttachmentKind: String, Codable { case photo, video, document, voice }
     struct AttachmentProgress: Decodable { let missing: Int; let pending: Bool }
     private struct AttachmentExport: Decodable { let filename: String; let mime: String; let kind: AttachmentKind; let data_hex: String }
+    private struct AttachmentPage: Decodable {
+        let filename: String; let mime: String; let kind: AttachmentKind
+        let offset: Int; let total: Int; let next: Int?; let data_hex: String
+    }
+    private static let attachmentPageBytes = 1024 * 1024
+    private static func attachmentHex(_ data: Data) -> String {
+        let digits = Array("0123456789abcdef".utf8)
+        var result = [UInt8](); result.reserveCapacity(data.count * 2)
+        for byte in data { result.append(digits[Int(byte >> 4)]); result.append(digits[Int(byte & 15)]) }
+        return String(decoding: result, as: UTF8.self)
+    }
     func sendAttachment(peer: String, clientID: String, kind: AttachmentKind, filename: String, mime: String, data: Data, caption: String? = nil) async throws -> String {
         let c = try contact(peer)
         guard SpyderNativeAttachmentInfo(kind: kind.rawValue, filename: filename, mime: mime, bytes: data.count).valid, clientID.utf8.count == 32,
               clientID.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
-        var payload: [String: Any] = ["op":"send_attachment", "peer":c.transport, "client_id":clientID, "kind":kind.rawValue, "filename":filename, "mime":mime, "data_hex":data.map { String(format: "%02x", $0) }.joined()]
+        var payload: [String: Any] = ["op":"send_attachment", "peer":c.transport, "client_id":clientID, "kind":kind.rawValue, "filename":filename, "mime":mime, "data_hex":Self.attachmentHex(data)]
         if let caption { payload["caption"] = caption }
         let commit: Commit = try await call(payload)
         guard commit.committed, !commit.id.isEmpty else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
@@ -400,19 +411,41 @@ struct SpyderKnownPeer: Codable, Equatable, Sendable {
     }
     func fetchAttachment(peer: String, id: String) async throws -> AttachmentProgress {
         let progress: AttachmentProgress = try await call(["op":"fetch_attachment", "peer":try contact(peer).transport, "id":id])
-        guard (0...32).contains(progress.missing), progress.pending == (progress.missing > 0) else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+        guard (0...(SpyderNativeAttachmentInfo.maxBytes / 32_768)).contains(progress.missing), progress.pending == (progress.missing > 0) else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
         return progress
     }
     func exportAttachment(peer: String, id: String, outgoing: Bool) async throws -> (filename: String, mime: String, kind: AttachmentKind, data: Data) {
         let result: AttachmentExport = try await call(["op":"export_attachment", "peer":try contact(peer).transport, "id":id, "outgoing":outgoing])
-        let hex = Array(result.data_hex.utf8)
-        guard !hex.isEmpty, hex.count <= 2_097_152, hex.count.isMultiple(of: 2) else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+        return (result.filename, result.mime, result.kind, try Self.decodeAttachmentHex(result.data_hex))
+    }
+    private static func decodeAttachmentHex(_ text: String) throws -> Data {
+        guard text.utf8.count <= attachmentPageBytes * 2 else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+        let hex = Array(text.utf8)
+        guard !hex.isEmpty, hex.count.isMultiple(of: 2) else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
         func nibble(_ b: UInt8) throws -> UInt8 {
             if (48...57).contains(b) { return b-48 }; if (97...102).contains(b) { return b-87 }; throw SpyderMessengerCutoverPolicy.Failure.unavailable
         }
         var data = Data(capacity: hex.count/2)
         for i in stride(from: 0, to: hex.count, by: 2) { data.append(try (nibble(hex[i]) << 4) | nibble(hex[i+1])) }
-        return (result.filename, result.mime, result.kind, data)
+        return data
+    }
+    private func exportAttachmentPages(peer: String, id: String, outgoing: Bool, info: SpyderNativeAttachmentInfo,
+                                       checkScope: () throws -> Void) async throws -> Data {
+        let transport = try contact(peer).transport
+        var result = Data(); result.reserveCapacity(info.bytes)
+        while result.count < info.bytes {
+            try check(); try checkScope()
+            let offset = result.count
+            let page: AttachmentPage = try await call(["op":"export_attachment_page", "peer":transport, "id":id, "outgoing":outgoing, "offset":offset])
+            try checkScope()
+            let expected = min(Self.attachmentPageBytes, info.bytes - offset)
+            let end = offset + expected
+            guard page.offset == offset, page.total == info.bytes, page.filename == info.filename,
+                  page.mime == info.mime, page.kind.rawValue == info.kind, page.next == (end < info.bytes ? end : nil),
+                  page.data_hex.utf8.count == expected * 2 else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+            result.append(try Self.decodeAttachmentHex(page.data_hex))
+        }
+        return result
     }
     /// No plaintext is returned until Rust has authenticated every chunk and
     /// verified the complete file digest. Use a monotonic timeout for stalled peers.
@@ -423,7 +456,7 @@ struct SpyderKnownPeer: Codable, Equatable, Sendable {
         try progress(outgoing ? total : 0, total)
         if !outgoing {
             let clock = ContinuousClock()
-            let deadline = clock.now.advanced(by: .seconds(300))
+            let deadline = clock.now.advanced(by: .seconds(900))
             var stall = clock.now.advanced(by: .seconds(30)), previous = total
             while true {
                 try Task.checkCancellation(); try check()
@@ -437,10 +470,16 @@ struct SpyderKnownPeer: Codable, Equatable, Sendable {
             }
         }
         try Task.checkCancellation()
-        let file = try await exportAttachment(peer: peer, id: id, outgoing: outgoing)
-        guard file.filename == info.filename, file.mime == info.mime, file.kind.rawValue == info.kind, file.data.count == info.bytes else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+        let bytes: Data
+        if info.bytes > Self.attachmentPageBytes {
+            bytes = try await exportAttachmentPages(peer: peer, id: id, outgoing: outgoing, info: info) { try progress(total, total) }
+        } else {
+            let file = try await exportAttachment(peer: peer, id: id, outgoing: outgoing)
+            guard file.filename == info.filename, file.mime == info.mime, file.kind.rawValue == info.kind, file.data.count == info.bytes else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+            bytes = file.data
+        }
         try Task.checkCancellation(); try progress(total, total)
-        return file.data
+        return bytes
     }
     func markRead(peer: String, ids: Set<String>) async throws {
         let c = try contact(peer)

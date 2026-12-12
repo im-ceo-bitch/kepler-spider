@@ -44,7 +44,7 @@ enum Query {
     ResolveName { name: String },
     SearchNames { prefix: String, limit: usize },
     PrepareNameClaim { name: String, identity_id: String },
-    AccountSetup { identity_id: String, device_key: String, controller_key: Option<String>, name: Option<String> },
+    AccountSetup { identity_id: String, device_key: String, controller_key: Option<String>, name: Option<String>, revoke_device: Option<String> },
 }
 
 /// Read/prepare from an authenticated registry. A payload is never submitted here.
@@ -75,7 +75,23 @@ fn account_setup(registry: &IdentityRegistry, identity_id: String, device_key: S
         payload.signing_bytes().map_err(|e| format!("{e:?}"))?;
         Ok(payload)
     }).transpose()?;
-    Ok(json!({"kind":"account_setup", "identity_id":identity_id, "height":registry.height(), "stage":stage, "active_name":active_name, "name_available":availability, "payload":payload}))
+    let devices: Vec<Value> = identity.into_iter().flat_map(|record| record.devices.iter()).map(|(key, device)| json!({"key":key,"role":device.role,"enrolled_at":device.enrolled_at,"revoked_at":device.revoked_at})).collect();
+    Ok(json!({"kind":"account_setup", "identity_id":identity_id, "height":registry.height(), "stage":stage, "active_name":active_name, "name_available":availability, "payload":payload, "devices":devices}))
+}
+
+/// Revocation is restricted to a different active wallet device of the same
+/// identity. The caller must independently approve and sign the exact target.
+fn prepare_device_revoke(registry: &IdentityRegistry, identity_id: String, current: String, target: String) -> Result<Value, String> {
+    let mut result = account_setup(registry, identity_id.clone(), current.clone(), None, None)?;
+    if result["stage"] != "device_active" || current == target { return Err("active distinct device required".into()); }
+    let identity = registry.identity(&identity_id).ok_or("identity missing")?;
+    let device = identity.devices.get(&target).ok_or("target missing")?;
+    if !device.is_active() || device.role != DeviceRole::Wallet { return Err("target not active wallet device".into()); }
+    let next = registry.height().checked_add(1).ok_or("height overflow")?;
+    let payload = Payload { version: VERSION, chain_id: registry.chain_id().into(), genesis_hash: registry.genesis_hash().into(), identity_id: identity_id.clone(), sequence: identity.next_sequence, valid_from: next, valid_until: next.checked_add(32).ok_or("height overflow")?, author_key: identity_id, operation: Operation::DeviceRevoke { device_key: target } };
+    payload.signing_bytes().map_err(|e| format!("{e:?}"))?;
+    result["payload"] = serde_json::to_value(payload).map_err(|e| e.to_string())?;
+    Ok(result)
 }
 
 fn run(trusted: &[u8], untrusted: &[u8]) -> Result<Value, String> {
@@ -136,11 +152,15 @@ fn run(trusted: &[u8], untrusted: &[u8]) -> Result<Value, String> {
             // This is not an availability or finality guarantee; consensus decides.
             json!({"kind":"prepare_name_claim", "payload":payload, "signing_bytes_hex":signing_hex, "height":checkpoint.height, "requires_controller_signature":true})
         }
-        Some(Query::AccountSetup { identity_id, device_key, controller_key, name }) => {
+        Some(Query::AccountSetup { identity_id, device_key, controller_key, name, revoke_device }) => {
             let snapshot = proof.snapshot.ok_or("missing identity snapshot")?;
             node.require_recent(policy)?;
             let registry = node.verify_identity_snapshot(snapshot.as_bytes())?;
-            account_setup(&registry, identity_id, device_key, controller_key, name)?
+            match revoke_device {
+                Some(target) if controller_key.is_none() && name.is_none() => prepare_device_revoke(&registry, identity_id, device_key, target)?,
+                Some(_) => return Err("mixed account mutations".into()),
+                None => account_setup(&registry, identity_id, device_key, controller_key, name)?,
+            }
         }
     };
     Ok(json!({"ok": true, "checkpoint": checkpoint, "within_freshness_policy": recent,
@@ -311,5 +331,21 @@ mod account_wire_tests {
         assert_eq!(restored["active_name"], "asis.spyder");
         assert!(restored["payload"].is_null());
         assert!(restored["name_available"].is_null());
+        let f: Value = serde_json::from_str(include_str!("../../../../docs/messenger/final-completion/identity/device-revocation-vectors.json")).unwrap();
+        let target = f["target"].as_str().unwrap();
+        let enroll: SignedOperation = serde_json::from_value(f["enroll"]["signed"].clone()).unwrap();
+        registry.apply_height(11, &[enroll]).unwrap();
+        let prepared = prepare_device_revoke(&registry, id.into(), device.into(), target.into()).unwrap();
+        assert_eq!(prepared["payload"], f["revoke"]["payload"]);
+        assert_eq!(prepared["devices"].as_array().unwrap().len(), 2);
+        assert!(prepare_device_revoke(&registry, id.into(), device.into(), device.into()).is_err());
+        assert!(prepare_device_revoke(&registry, id.into(), ctl.into(), target.into()).is_err());
+        let revoke: SignedOperation = serde_json::from_value(f["revoke"]["signed"].clone()).unwrap();
+        assert_eq!(hex(revoke.payload.signing_bytes().unwrap()), f["revoke"]["bytes"].as_str().unwrap());
+        registry.apply_height(12, &[revoke]).unwrap();
+        assert!(registry.active_device(id, target).is_none());
+        assert!(registry.active_device(id, device).is_some());
+        assert!(prepare_device_revoke(&registry, id.into(), device.into(), target.into()).is_err());
+
     }
 }

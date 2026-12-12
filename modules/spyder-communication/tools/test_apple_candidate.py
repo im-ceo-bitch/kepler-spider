@@ -8,6 +8,7 @@ import plistlib
 import contextlib
 import io
 import subprocess
+import struct
 import tempfile
 import unittest
 import build_apple_candidate as build
@@ -85,9 +86,16 @@ void spyder_comm_host_close_v1(SpyderNativeHost *a){}
 
     def test_network_preflight(self):
         # Test-only values; no connectivity or validator ownership implied.
-        h, o = 'a'*64, 'b'*64
-        fixture = {'version':1,'anchor':{'chain_id':'spider-names-devnet-1','genesis_hash':h,'validator_set_hash':o},
-            'validators':{'chain_id':'spider-names-devnet-1','genesis_hash':h,'members':[{'public_key':h,'power':1}]},
+        vector = json.loads((build.ROOT/'modules/spyder-light-node/chain/test-vectors/messenger-light-v1.json').read_text())
+        # The identity proof vector uses a different chain ID. Recompute its
+        # commitment for the app's supported names devnet (synthetic only).
+        anchor, validators = vector['anchor'], vector['validators']
+        anchor['chain_id'] = validators['chain_id'] = 'spider-names-devnet-1'
+        def lp(s):
+            b = s.encode(); return struct.pack('>I',len(b)) + b
+        members = validators['members']
+        anchor['validator_set_hash'] = hashlib.sha256(b'SPIDER/BFT/VALIDATORS/V1\0' + lp(validators['chain_id']) + lp(validators['genesis_hash']) + struct.pack('>Q',len(members)) + b''.join(lp(m['public_key']) + struct.pack('>Q',m['power']) for m in members)).hexdigest()
+        fixture = {'version':1,'anchor':anchor, 'validators':validators,
             'proof_origins':['https://proof-a.example','https://proof-b.example'],
             'directory_origins':['https://directory-a.example','https://directory-b.example'],
             'identity_submit_origin':'https://proof-a.example','listen_addresses':['/ip4/0.0.0.0/tcp/0'],
@@ -98,6 +106,12 @@ void spyder_comm_host_close_v1(SpyderNativeHost *a){}
             cmd=[sys.executable,str(build.MODULE/'tools/build_apple_candidate.py'),'--network-preflight','--network-config',str(path)]
             path.write_text(json.dumps(fixture))
             self.assertEqual(subprocess.run(cmd,capture_output=True).returncode,0)
+            fixture['validators']['members'][0]['power'] += 1
+            path.write_text(json.dumps(fixture))
+            self.assertNotEqual(subprocess.run(cmd,capture_output=True).returncode,0)
+            fixture['validators']['members'][0]['power'] -= 1
+            alias = Path(tmp)/'alias.json'; alias.symlink_to(path)
+            self.assertNotEqual(subprocess.run([*cmd[:-1],str(alias)],capture_output=True).returncode,0)
             fixture.pop('identity_submit_origin'); path.write_text(json.dumps(fixture))
             self.assertNotEqual(subprocess.run(cmd,capture_output=True).returncode,0)
             path.write_bytes(b' '*131073)

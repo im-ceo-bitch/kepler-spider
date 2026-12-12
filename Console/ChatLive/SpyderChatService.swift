@@ -49,7 +49,16 @@ struct SpyderNativeAttachmentInfo: Codable, Hashable {
     let filename: String
     let mime: String
     let bytes: Int
-    static let maxBytes = 1_048_576
+    static let maxBytes = 8 * 1024 * 1024
+    static func validSelection(_ sizes: [Int], perFile: Int, maxCount: Int, maxTotal: Int) -> Bool {
+        guard perFile > 0, maxCount > 0, maxTotal > 0, !sizes.isEmpty, sizes.count <= maxCount else { return false }
+        var remaining = maxTotal
+        for size in sizes {
+            guard size > 0, size <= perFile, size <= remaining else { return false }
+            remaining -= size
+        }
+        return true
+    }
     var valid: Bool {
         ["photo", "video", "voice", "document"].contains(kind) && (1...Self.maxBytes).contains(bytes) &&
         !filename.isEmpty && filename.utf8.count <= 255 && filename != "." && filename != ".." &&

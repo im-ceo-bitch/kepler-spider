@@ -115,15 +115,23 @@ def validate_xcframework(path, selected):
 def network_preflight(path):
     # Bound the input before reading it. Compile the exact app-side policy,
     # rather than duplicating it in Python or accepting any JSON object.
-    if not path.is_file() or not 0 < path.stat().st_size <= 128 * 1024:
+    if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 128 * 1024:
+        raise RuntimeError('Network configuration missing, symlinked or too large')
+    # Validate a single immutable copy for both checks.
+    raw = path.read_bytes()
+    if not 0 < len(raw) <= 128 * 1024:
         raise RuntimeError('Network configuration missing or too large')
     with tempfile.TemporaryDirectory(prefix='spyder-network-preflight-') as tmp:
+        config = Path(tmp) / 'network.json'
+        config.write_bytes(raw)
         executable = Path(tmp) / 'preflight'
         run(['swiftc', '-warnings-as-errors', '-swift-version', '6',
              ROOT/'modules/spyder-light-node/apple/SpyderCheckpointPolicy.swift',
              MODULE/'apple/SpyderMessengerNetworkConfig.swift',
              MODULE/'tools/NetworkPreflight.swift', '-o', executable])
-        run([executable, path.resolve()])
+        run([executable, config])
+        verify_validator_commitment(config)
+        print("PASS pinned validator-set commitment; not proof of network availability or trust")
 
 
 def verify_validator_commitment(path):
@@ -169,7 +177,6 @@ def main():
             raise RuntimeError('Network configuration missing or too large')
         config_digest = sha(args.network_config)
         network_preflight(args.network_config)
-        if args.prepare_testflight: verify_validator_commitment(args.network_config)
         if sha(args.network_config) != config_digest: raise RuntimeError('Network configuration changed during preflight')
     if platform.system() != 'Darwin':
         raise SystemExit('BLOCKED: Apple candidate requires macOS/Xcode; no build was performed')

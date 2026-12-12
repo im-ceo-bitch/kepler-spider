@@ -4,6 +4,9 @@ private actor HostDouble {
     let own = String(repeating: "a", count: 64), remote = String(repeating: "b", count: 64)
     var commands: [String] = []; var closed = false; var committed = true; var wrongOwner = false; var blockHistory = false
     var mediaFetches = 0; var mediaHistory = false; var badMediaExport = false
+    var badPage = false
+    func corruptPage(_ value: Bool) { badPage = value }
+
     func enableMediaHistory() { mediaHistory = true }
     func corruptMediaExport() { badMediaExport = true }
     func resetMediaExport() { badMediaExport = false }
@@ -69,12 +72,22 @@ private actor HostDouble {
         case "peer_activity":
             precondition(p["peer"] as? String == "transport-remote"); value = ["typing":true,"online":true]
         case "send_attachment":
-            precondition(p["peer"] as? String == "transport-remote" && p["data_hex"] as? String == "0001ff" && p["kind"] as? String == "document")
+            precondition(p["peer"] as? String == "transport-remote" && p["kind"] as? String == "document")
+            if p["filename"] as? String == "large.bin" {
+                precondition((p["data_hex"] as? String)?.utf8.count == (1_048_576+3)*2)
+            } else { precondition(p["data_hex"] as? String == "0001ff") }
             value = ["id":"media-id", "committed":committed]
         case "fetch_attachment":
             precondition(p["peer"] as? String == "transport-remote" && p["id"] as? String == "media-id")
             mediaFetches += 1; value = ["missing":mediaFetches <= 2 ? 1 : 0,"pending":mediaFetches <= 2]
         case "export_attachment": value = ["filename":"test.bin","mime":"application/octet-stream","kind":"document","data_hex":badMediaExport ? "0001" : "0001ff"]
+        case "export_attachment_page":
+            let offset = p["offset"] as? Int ?? -1
+            let total = 1_048_576 + 3
+            precondition(p["peer"] as? String == "transport-remote" && p["id"] as? String == "media-id" && (offset == 0 || offset == 1_048_576))
+            value = ["filename":"large.bin", "mime":"application/octet-stream", "kind":"document", "offset":offset, "total":total,
+                     "next":offset == 0 ? (badPage ? 1 : 1_048_576) as Any : NSNull(),
+                     "data_hex":offset == 0 ? String(repeating:"a5",count:1_048_576) : "0001ff"]
         case "history_local":
             precondition(p["handle"] as? String == "verified-handle")
             if blockHistory { try await Task.sleep(for: .milliseconds(100)) }
@@ -165,8 +178,22 @@ private actor HostDouble {
         let progress = try await backend.fetchAttachment(peer:peer.id,id:mediaID); precondition(progress.missing == 1 && progress.pending)
         let exported = try await backend.exportAttachment(peer:peer.id,id:mediaID,outgoing:true); precondition(exported.data == payload && exported.kind == .document)
         do { _ = try await backend.sendAttachment(peer:peer.id,clientID:"bad",kind:.document,filename:"test.bin",mime:"application/octet-stream",data:payload); preconditionFailure() } catch {}
-        do { _ = try await backend.sendAttachment(peer:peer.id,clientID:String(repeating:"b",count:32),kind:.document,filename:"test.bin",mime:"application/octet-stream",data:Data(count:1_048_577)); preconditionFailure() } catch {}
+        do { _ = try await backend.sendAttachment(peer:peer.id,clientID:String(repeating:"b",count:32),kind:.document,filename:"test.bin",mime:"application/octet-stream",data:Data(count:SpyderNativeAttachmentInfo.maxBytes+1)); preconditionFailure() } catch {}
         print("PASS attachment bridge: commit, fetch state, export bytes, invalid ID and size (test transport only)")
+        let cap = SpyderNativeAttachmentInfo.maxBytes
+        func permits(_ sizes: [Int]) -> Bool { SpyderNativeAttachmentInfo.validSelection(sizes,perFile:cap,maxCount:4,maxTotal:cap*2) }
+        precondition(permits([cap,cap]) && permits([1,2,3,4]))
+        precondition(!permits([]) && !permits([0]) && !permits([-1]) && !permits([cap+1]) && !permits([cap,cap,1]) && !permits([1,1,1,1,1]) && !permits([Int.max]))
+        print("PASS attachment selection: per-file, total, count and overflow-safe bounds")
+        let largeInfo = SpyderNativeAttachmentInfo(kind:"document",filename:"large.bin",mime:"application/octet-stream",bytes:1_048_576+3)
+        var largePayload = Data(repeating:0xa5,count:1_048_576); largePayload.append(payload)
+        let largeID = try await backend.sendAttachment(peer:peer.id,clientID:String(repeating:"c",count:32),kind:.document,filename:"large.bin",mime:"application/octet-stream",data:largePayload)
+        let paged = try await backend.downloadAttachment(peer:peer.id,id:largeID,outgoing:true,info:largeInfo) { done,total in precondition(done == 33 && total == 33) }
+        precondition(paged == largePayload)
+        await host.corruptPage(true)
+        do { _ = try await backend.downloadAttachment(peer:peer.id,id:largeID,outgoing:true,info:largeInfo) { _,_ in }; preconditionFailure("invalid cursor accepted") } catch {}
+        await host.corruptPage(false)
+        print("PASS paged native attachment export above 1 MiB, strict cursor and size bounds (test transport)")
         let info = SpyderNativeAttachmentInfo(kind:"document",filename:"test.bin",mime:"application/octet-stream",bytes:3)
         precondition(info.valid)
         for name in ["../unsafe", "a\\b", "a:b", ".", "..", "a\u{202e}b", String(repeating:"é",count:128)] {

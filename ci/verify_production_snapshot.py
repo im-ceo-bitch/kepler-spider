@@ -25,7 +25,7 @@ def valid_path(name):
 
 def verify(root, manifest, strict_dirs=STRICT_DIRS):
     errors = []
-    if manifest.get('schema') != 1 or manifest.get('production_ready') is not False or not isinstance(manifest.get('sha256'), dict) or not manifest['sha256']:
+    if not isinstance(manifest, dict) or manifest.get('schema') != 1 or manifest.get('production_ready') is not False or not isinstance(manifest.get('sha256'), dict) or not manifest['sha256']:
         return ['invalid candidate manifest']
     expected = manifest['sha256']
     for name, digest in expected.items():
@@ -40,6 +40,8 @@ def verify(root, manifest, strict_dirs=STRICT_DIRS):
             errors.append(f'{name}: SHA-256 mismatch')
     for directory in strict_dirs:
         start = root / directory
+        if start.is_symlink():
+            errors.append(f'{directory}: symlink forbidden'); continue
         if not start.exists(): continue
         for folder, dirs, files in os.walk(start, followlinks=False):
             dirs[:] = [d for d in dirs if d not in GENERATED_DIRS]

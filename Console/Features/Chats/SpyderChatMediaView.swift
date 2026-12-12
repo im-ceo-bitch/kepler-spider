@@ -7,31 +7,32 @@ import PhotosUI
 import CoreTransferable
 import ImageIO
 
-private func readAttachment(_ url: URL) throws -> Data {
+private func readAttachment(_ url: URL, limit: Int = SpyderNativeAttachmentInfo.maxBytes) throws -> Data {
+    guard limit > 0, limit <= SpyderNativeAttachmentInfo.maxBytes else { throw SpyderChatAttachment.Error.invalid }
     let handle = try FileHandle(forReadingFrom: url); defer { try? handle.close() }
     var data = Data()
-    while data.count <= SpyderChatAttachment.maxBytes {
-        let remaining = SpyderChatAttachment.maxBytes + 1 - data.count
+    while data.count <= limit {
+        let remaining = limit + 1 - data.count
         guard let piece = try handle.read(upToCount: min(64 * 1024, remaining)), !piece.isEmpty else { break }
         data.append(piece)
     }
-    guard !data.isEmpty, data.count <= SpyderChatAttachment.maxBytes else { throw SpyderChatAttachment.Error.invalid }
+    guard !data.isEmpty, data.count <= limit else { throw SpyderChatAttachment.Error.invalid }
     return data
 }
 /// Keep the native ABI bounded while allowing ordinary camera photos. Large
 /// videos/documents are never truncated or silently converted.
 private func pickedPhoto(_ url: URL) throws -> (Data, String) {
     let limit = SpyderNativeAttachmentInfo.maxBytes
-    if let original = try? readAttachment(url), original.count <= limit {
-        let ext = url.pathExtension.lowercased()
-        return (original, "photo." + (ext.isEmpty ? "jpg" : ext))
-    }
     let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
     guard (1...32 * 1024 * 1024).contains(size),
           let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
           let width = properties[kCGImagePropertyPixelWidth] as? Double, let height = properties[kCGImagePropertyPixelHeight] as? Double,
           width > 0, height > 0, width * height <= 64_000_000 else { throw SpyderChatAttachment.Error.invalid }
+    if width * height <= 24_000_000, let original = try? readAttachment(url), original.count <= limit {
+        let ext = url.pathExtension.lowercased()
+        return (original, "photo." + (ext.isEmpty ? "jpg" : ext))
+    }
     for pixels in [2048, 1600, 1280, 960] {
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceThumbnailMaxPixelSize: pixels, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary) else { continue }
@@ -81,8 +82,10 @@ struct SpyderChatMediaComposer: View {
     let peer: String
     @State private var owner: String?
     @State private var server = ""
-    @State private var picked: PhotosPickerItem?
-    @State private var pending: SpyderPickedMedia?
+    @State private var picked: [PhotosPickerItem] = []
+    @State private var pending: [SpyderPickedMedia] = []
+    @State private var queuedCount = 0
+    @State private var sendTotal = 0
     @State private var selecting = false
     @State private var transportReady = false
     @State private var checkingTransport = true
@@ -95,65 +98,94 @@ struct SpyderChatMediaComposer: View {
     @State private var started: Date?
     @State private var previewPlayer: AVAudioPlayer?
     private var validScope: Bool { phase == .active && owner != nil && owner == chat.activePersonaID && server == chat.serverAddress }
+    private var selectionLimit: Int { chat.usesCandidateEvents ? 4 : 1 }
+    private var batchByteLimit: Int { chat.usesCandidateEvents ? 16 * 1024 * 1024 : chat.attachmentLimit }
+    private func validBatch(_ items: [SpyderPickedMedia]) -> Bool {
+        SpyderNativeAttachmentInfo.validSelection(items.map { $0.bytes.count }, perFile: chat.attachmentLimit, maxCount: selectionLimit, maxTotal: batchByteLimit)
+    }
     var body: some View {
         NavigationStack {
             List {
                 if checkingTransport { ProgressView("Проверяем доступность вложений…") }
                 else if !transportReady { Text("Вложения сейчас недоступны. Проверьте подключение.").font(.footnote) }
                 Section {
-                    PhotosPicker(selection: $picked, matching: .any(of: [.images, .videos])) { Label("Фото или видео", systemImage: "photo.on.rectangle") }.disabled(!transportReady || busy || recorder != nil || pending != nil)
-                    Button { selecting = true } label: { Label("Выбрать файл", systemImage: "doc") }.disabled(!transportReady || busy || recorder != nil || pending != nil)
+                    PhotosPicker(selection: $picked, maxSelectionCount: selectionLimit, matching: .any(of: [.images, .videos])) { Label("Фото или видео", systemImage: "photo.on.rectangle") }.disabled(!transportReady || busy || recorder != nil || !pending.isEmpty)
+                    Button { selecting = true } label: { Label("Выбрать файл", systemImage: "doc") }.disabled(!transportReady || busy || recorder != nil || !pending.isEmpty)
                     if recorder != nil {
                         Button(role: .destructive) { finishRecording() } label: { Label("Остановить запись", systemImage: "stop.circle") }
                         TimelineView(.periodic(from: Date(), by: 1)) { context in
                             Text("Запись · \(Int(context.date.timeIntervalSince(started ?? context.date))) с").monospacedDigit()
                         }
                     } else {
-                        Button { startRecording() } label: { Label("Записать голосовое", systemImage: "mic") }.disabled(!transportReady || busy || pending != nil)
+                        Button { startRecording() } label: { Label("Записать голосовое", systemImage: "mic") }.disabled(!transportReady || busy || !pending.isEmpty)
                     }
-                } footer: { Text(LocalizedStringKey(chat.usesCandidateEvents ? "До 1 МиБ на файл. Получение данных требует доступности устройства отправителя. Крупные вложения пока не поддерживаются." : "Devnet: до 2 МиБ на файл, не более 8 вложений за 7 дней.")) }
-                if let pending {
+                } footer: { Text(LocalizedStringKey(chat.usesCandidateEvents ? "До 8 МиБ на файл. Получение данных требует доступности устройства отправителя. Оба устройства должны использовать актуальную версию. До 4 файлов и 16 МиБ за один выбор." : "Devnet: до 2 МиБ на файл, не более 8 вложений за 7 дней.")) }
+                if !pending.isEmpty {
                     Section("Готово к отправке") {
-                        Label(pending.name, systemImage: pending.kind.icon).lineLimit(2)
-                        Text(ByteCountFormatter.string(fromByteCount: Int64(pending.bytes.count), countStyle: .file)).foregroundStyle(.secondary)
-                        if pending.kind == .photo, let image = safeImage(pending.bytes) {
-                            Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 180)
+                        ForEach(pending, id: \.clientID) { media in
+                            VStack(alignment: .leading, spacing: 8) {
+                                Label(media.name, systemImage: media.kind.icon).lineLimit(2)
+                                Text(ByteCountFormatter.string(fromByteCount: Int64(media.bytes.count), countStyle: .file)).foregroundStyle(.secondary)
+                                if media.kind == .photo, let image = safeImage(media.bytes) {
+                                    Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 180)
+                                }
+                                if media.kind == .audio {
+                                    Button(LocalizedStringKey(previewPlayer?.isPlaying == true ? "Остановить" : "Прослушать")) { previewVoice(media.bytes) }.disabled(busy)
+                                }
+                                Button("Убрать файл", role: .destructive) { stopPreview(); pending.removeAll { $0.clientID == media.clientID }; if sendTotal > 0 { sendTotal = queuedCount + pending.count } }.disabled(busy)
+                            }
                         }
-                        if pending.kind == .audio {
-                            Button(LocalizedStringKey(previewPlayer?.isPlaying == true ? "Остановить" : "Прослушать")) { previewVoice(pending.bytes) }.disabled(busy)
-                        }
-                        Button("Отправить") { send(pending) }.disabled(!transportReady || busy || !validScope || pending.bytes.count > chat.attachmentLimit)
-                        if pending.bytes.count > chat.attachmentLimit { Text("Файл превышает допустимый размер.").foregroundStyle(.secondary) }
-                        Button("Отменить выбор", role: .cancel) { stopPreview(); self.pending = nil }.disabled(busy)
+                        Button("Отправить") { sendBatch() }.disabled(!transportReady || busy || !validScope || !validBatch(pending))
+                        if !validBatch(pending) { Text("Превышен допустимый размер вложений.").foregroundStyle(.secondary) }
+                        Button("Отменить выбор", role: .cancel) { stopPreview(); pending = []; sendTotal = queuedCount }.disabled(busy)
                     }
                 }
+                if chat.usesCandidateEvents, sendTotal > 0 {
+                    Text("В защищённой очереди: \(queuedCount) из \(sendTotal)").font(.footnote).foregroundStyle(.secondary)
+                }
                 if busy { ProgressView("Обработка…") }
-                if chat.usesCandidateEvents, pending != nil { Text("Фотографии могут быть сжаты. Отправка означает сохранение в защищённой очереди, а не доставку собеседнику.").font(.footnote).foregroundStyle(.secondary) }
+                if chat.usesCandidateEvents, !pending.isEmpty { Text("Фотографии могут быть сжаты. Отправка означает сохранение в защищённой очереди, а не доставку собеседнику.").font(.footnote).foregroundStyle(.secondary) }
                 if let error { Text(error).font(.footnote).foregroundStyle(.secondary) }
             }.navigationTitle("Вложения").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }
-            .fileImporter(isPresented: $selecting, allowedContentTypes: [.data]) { result in
-                guard validScope, !busy, recorder == nil else { return }
-                do { let url = try result.get(); let granted = url.startAccessingSecurityScopedResource(); defer { if granted { url.stopAccessingSecurityScopedResource() } }
-                    let type = UTType(filenameExtension: url.pathExtension)
-                    let kind: SpyderChatAttachment.Kind = type?.conforms(to: .image) == true ? .photo : type?.conforms(to: .movie) == true ? .video : type?.conforms(to: .audio) == true ? .audio : .document
-                    if kind == .photo, chat.usesCandidateEvents {
-                        let (data, name) = try pickedPhoto(url)
-                        pending = .init(bytes: data, name: name, kind: .photo)
-                    } else {
-                        pending = .init(bytes: try readAttachment(url), name: String(url.lastPathComponent.prefix(100)), kind: kind)
+            .fileImporter(isPresented: $selecting, allowedContentTypes: [.data], allowsMultipleSelection: chat.usesCandidateEvents) { result in
+                guard validScope, !busy, recorder == nil, pending.isEmpty else { return }
+                do {
+                    let urls = try result.get()
+                    guard !urls.isEmpty, urls.count <= selectionLimit else { throw SpyderChatAttachment.Error.invalid }
+                    var items: [SpyderPickedMedia] = []
+                    for url in urls {
+                        let granted = url.startAccessingSecurityScopedResource(); defer { if granted { url.stopAccessingSecurityScopedResource() } }
+                        let type = UTType(filenameExtension: url.pathExtension)
+                        let kind: SpyderChatAttachment.Kind = type?.conforms(to: .image) == true ? .photo : type?.conforms(to: .movie) == true ? .video : type?.conforms(to: .audio) == true ? .audio : .document
+                        if kind == .photo, chat.usesCandidateEvents {
+                            let (data, name) = try pickedPhoto(url)
+                            items.append(.init(bytes: data, name: name, kind: .photo))
+                        } else {
+                            items.append(.init(bytes: try readAttachment(url, limit: chat.attachmentLimit), name: String(url.lastPathComponent.prefix(100)), kind: kind))
+                        }
+                        guard validBatch(items) else { throw SpyderChatAttachment.Error.invalid }
                     }
-                    error = nil
+                    pending = items; queuedCount = 0; sendTotal = 0; error = nil
                 } catch { self.error = error.localizedDescription }
             }
-            .onChange(of: picked) { _, item in
-                guard let item, validScope else { return }; let token = generation; busy = true; error = nil
+            .onChange(of: picked) { _, selection in
+                guard !selection.isEmpty, validScope, pending.isEmpty, !busy else { return }
+                let token = generation; busy = true; error = nil
                 job = Task {
-                    defer { if token == generation { busy = false; picked = nil } }
-                    do { let media = try await item.loadTransferable(type: SpyderPickedMedia.self)
-                    guard validScope, token == generation, !Task.isCancelled else { return }
-                    guard let media else { throw SpyderChatAttachment.Error.invalid }; pending = media
-                } catch { if token == generation { self.error = error.localizedDescription } }
+                    defer { if token == generation { busy = false; picked = [] } }
+                    do {
+                        guard selection.count <= selectionLimit else { throw SpyderChatAttachment.Error.invalid }
+                        var items: [SpyderPickedMedia] = []
+                        for item in selection {
+                            let media = try await item.loadTransferable(type: SpyderPickedMedia.self)
+                            guard validScope, token == generation, !Task.isCancelled else { return }
+                            guard let media else { throw SpyderChatAttachment.Error.invalid }
+                            items.append(media)
+                            guard validBatch(items) else { throw SpyderChatAttachment.Error.invalid }
+                        }
+                        pending = items; queuedCount = 0; sendTotal = 0
+                    } catch { if token == generation { self.error = error.localizedDescription } }
                 }
             }
             .onAppear { owner = chat.activePersonaID; server = chat.serverAddress }
@@ -165,13 +197,23 @@ struct SpyderChatMediaComposer: View {
             .onChange(of: phase) { _, value in if value == .background { reset(); dismiss() } }
         }
     }
-    private func send(_ media: SpyderPickedMedia) {
-        guard validScope, !busy, media.bytes.count <= chat.attachmentLimit else { return }; let token = generation; busy = true; error = nil
+    private func sendBatch() {
+        guard validScope, !busy, validBatch(pending) else { return }
+        let token = generation; busy = true; error = nil
+        if sendTotal == 0 { sendTotal = pending.count; queuedCount = 0 }
         stopPreview()
         job = Task {
-            do { try await chat.sendAttachment(to: peer, data: media.bytes, kind: media.kind, name: media.name, clientID: media.clientID)
-                guard token == generation, validScope else { return }; pending = nil; busy = false; dismiss()
-            } catch { if token == generation { self.error = error.localizedDescription; busy = false } }
+            defer { if token == generation { busy = false } }
+            do {
+                // Preserve stable client IDs for retries; remove only successfully committed items.
+                while let media = pending.first {
+                    guard token == generation, validScope, !Task.isCancelled else { return }
+                    try await chat.sendAttachment(to: peer, data: media.bytes, kind: media.kind, name: media.name, clientID: media.clientID)
+                    guard token == generation, validScope, !Task.isCancelled else { return }
+                    pending.removeAll { $0.clientID == media.clientID }; queuedCount += 1
+                }
+                dismiss()
+            } catch { if token == generation { self.error = error.localizedDescription } }
         }
     }
     private func startRecording() {
@@ -195,7 +237,7 @@ struct SpyderChatMediaComposer: View {
         guard let recorder, validScope else { stopRecording(); return }
         recorder.stop()
         defer { stopRecording() }
-        do { pending = .init(bytes: try readAttachment(recorder.url), name: "voice.m4a", kind: .audio) }
+        do { pending = [.init(bytes: try readAttachment(recorder.url), name: "voice.m4a", kind: .audio)]; queuedCount = 0; sendTotal = 0 }
         catch { self.error = error.localizedDescription }
     }
     private func stopRecording() {
@@ -221,7 +263,7 @@ struct SpyderChatMediaComposer: View {
         previewPlayer.stop(); self.previewPlayer = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
-    private func reset() { stopPreview(); generation = UUID(); job?.cancel(); job = nil; pending = nil; picked = nil; busy = false; stopRecording() }
+    private func reset() { stopPreview(); generation = UUID(); job?.cancel(); job = nil; pending = []; picked = []; queuedCount = 0; sendTotal = 0; busy = false; stopRecording() }
 }
 
 /// Never automatically downloads, plays, opens links, or writes received bytes.

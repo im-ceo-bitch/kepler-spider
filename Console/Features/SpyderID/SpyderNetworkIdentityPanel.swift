@@ -18,6 +18,8 @@ struct SpyderNetworkIdentityPanel: View {
     @State private var generation = UUID()
     @State private var submissionEnabled = false
     @State private var pending = false
+    @State private var revokeTarget: String?
+    @State private var confirmRevoke = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -33,6 +35,21 @@ struct SpyderNetworkIdentityPanel: View {
                         .textInputAutocapitalization(.never).autocorrectionDisabled().disabled(busy || pending)
                     Text(sidText("3–32 латинских буквы, цифры или внутренний дефис. Имя публично.", "3–32 Latin letters, digits or interior hyphens. Your name is public.")).font(.footnote).foregroundStyle(WalletTheme.secondary)
                 }
+                if let devices = status.devices {
+                    Divider()
+                    Label(sidText("Доверенные устройства", "Trusted devices"), systemImage: "iphone.and.arrow.forward").font(.headline)
+                    Text(sidText("Состояние на проверенной высоте. Отзыв необратим; для повторного входа потребуется новый ключ устройства. Отзыв не стирает данные на потерянном устройстве.", "State at the verified height. Revocation is permanent; enrollment requires a new device key. Revocation does not erase data on a lost device.")).font(.footnote).foregroundStyle(WalletTheme.secondary)
+                    ForEach(devices) { item in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(item.key == device ? sidText("Это устройство", "This device") : sidText("Устройство", "Device")).font(.subheadline.weight(.medium))
+                            Text(item.key).font(.caption.monospaced()).textSelection(.enabled)
+                            Text(item.revoked_at != nil ? sidText("Отозвано", "Revoked") : sidText("Активно · \(item.role)", "Active · \(item.role)")).font(.footnote).foregroundStyle(WalletTheme.secondary)
+                            if item.key != device, item.revoked_at == nil, item.role == "wallet", status.stage == "device_active", submissionEnabled {
+                                Button(role: .destructive) { revokeTarget = item.key; confirmRevoke = true } label: { Label(sidText("Отозвать устройство", "Revoke device"), systemImage: "minus.circle") }.frame(minHeight: 44).disabled(busy || pending)
+                            }
+                        }
+                    }
+                }
                 if submissionEnabled, !pending, status.stage == "unregistered" || status.stage == "device_missing" || (status.stage == "device_active" && status.active_name == nil) {
                     Button(action: { start(write: true) }) {
                         Text(status.stage == "device_active" ? sidText("Зарегистрировать имя", "Register name") : sidText("Продолжить регистрацию", "Continue registration"))
@@ -43,6 +60,12 @@ struct SpyderNetworkIdentityPanel: View {
                 .buttonStyle(SpyderActionButtonStyle(.secondary)).disabled(busy)
             if busy { ProgressView().accessibilityLabel(sidText("Проверка сети", "Checking network")) }
             if let notice { Text(notice).font(.footnote).foregroundStyle(WalletTheme.secondary) }
+        }
+        .confirmationDialog(sidText("Отозвать доступ устройства?", "Revoke device access?"), isPresented: $confirmRevoke, titleVisibility: .visible) {
+            Button(sidText("Отозвать", "Revoke"), role: .destructive) { if let target = revokeTarget { start(write: true, target: target) }; revokeTarget = nil }
+            Button(sidText("Отмена", "Cancel"), role: .cancel) { revokeTarget = nil }
+        } message: {
+            Text(sidText("Это необратимая операция для выбранного ключа. \(revokeTarget ?? "")", "This is permanent for the selected key. \(revokeTarget ?? "")"))
         }
         .onAppear { start(write: false) }
         .onDisappear { reset() }
@@ -60,13 +83,17 @@ struct SpyderNetworkIdentityPanel: View {
         }
     }
     private func reset() {
-        generation = UUID(); task?.cancel(); task = nil; busy = false; status = nil; notice = nil; pending = false; submissionEnabled = false
+        generation = UUID(); task?.cancel(); task = nil; busy = false; status = nil; notice = nil; pending = false; submissionEnabled = false; revokeTarget = nil; confirmRevoke = false
     }
     private struct Pending: Codable {
-        let stage: String; let until: UInt64
-        func waiting(_ state: SpyderAccountNetwork.Status) -> Bool { stage == state.stage && state.height <= until && !(stage == "device_active" && state.active_name != nil) }
+        let stage: String; let until: UInt64; let target: String?
+        func waiting(_ state: SpyderAccountNetwork.Status) -> Bool {
+            guard state.height <= until else { return false }
+            if let target { return state.devices?.first(where: { $0.key == target })?.revoked_at == nil }
+            return stage == state.stage && !(stage == "device_active" && state.active_name != nil)
+        }
     }
-    private func start(write: Bool) {
+    private func start(write: Bool, target: String? = nil) {
         guard !busy, let ticket = wallet.identityTicket, ticket.identityID == identity else { return }
         let token = UUID(); generation = token; busy = true; notice = nil; status = nil
         let nameInput = requestedName
@@ -88,8 +115,11 @@ struct SpyderNetworkIdentityPanel: View {
                     if !network.canSubmit { notice = sidText("Отправка операций в этой сборке не настроена.", "Operation submission is not configured in this build.") }
                     return
                 }
-                guard network.canSubmit, state.stage != "device_blocked", !(state.stage == "device_active" && state.active_name != nil) else { return }
-                let label = state.stage == "device_active" ? try IdentityNetworkOperation.label(nameInput) : nil
+                guard network.canSubmit, state.stage != "device_blocked" else { return }
+                if let target {
+                    guard state.stage == "device_active", target != device, state.devices?.contains(where: { $0.key == target && $0.role == "wallet" && $0.revoked_at == nil }) == true else { return }
+                } else if state.stage == "device_active" && state.active_name != nil { return }
+                let label = target == nil && state.stage == "device_active" ? try IdentityNetworkOperation.label(nameInput) : nil
                 // WalletVault invalidates the context passed to revealForSigning.
                 // Never reuse that context for device-credential authentication.
                 let controller: String? = try {
@@ -100,23 +130,23 @@ struct SpyderNetworkIdentityPanel: View {
                     return try PersonalIdentityStore.networkController(phrase: words.joined(separator: " "))
                 }()
                 let initialStage = state.stage
-                state = try await network.status(identity: identity, device: device, controller: controller, name: label, stillCurrent: current)
+                state = try await network.status(identity: identity, device: device, controller: controller, name: label, revokeDevice: target, stillCurrent: current)
                 guard current() else { return }
                 status = state
                 guard state.stage == initialStage else { notice = sidText("Состояние изменилось. Проверьте новый этап.", "State changed. Review the next step."); return }
                 guard let payload = state.payload else { notice = sidText("Имя недоступно или операция не разрешена на проверенной высоте.", "Name unavailable or operation not allowed at the verified height."); return }
                 let context = LAContext(); defer { context.invalidate() }
-                guard try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: sidText("Подтвердите бесплатную регистрацию Spyder ID", "Approve free Spyder ID registration")), current() else { return }
+                guard try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: target == nil ? sidText("Подтвердите бесплатную регистрацию Spyder ID", "Approve free Spyder ID registration") : sidText("Подтвердите отзыв устройства", "Approve device revocation")), current() else { return }
                 let signed: Data = try {
                     let rootContext = LAContext(); defer { rootContext.invalidate() }
                     let words = try WalletVault.revealForSigning(id: ticket.rootAccountID, reason: "Spyder ID", context: rootContext)
                     guard current() else { throw CancellationError() }
-                    return try PersonalIdentityStore.signNetworkSetup(phrase: words.joined(separator: " "), payload: payload, expectedGenesis: network.genesis, expectedIdentity: identity, expectedDevice: device, expectedName: label, height: state.height, context: context)
+                    return try PersonalIdentityStore.signNetworkSetup(phrase: words.joined(separator: " "), payload: payload, expectedGenesis: network.genesis, expectedIdentity: identity, expectedDevice: device, expectedName: label, height: state.height, context: context, expectedRevocation: target)
                 }()
                 guard current() else { return }
                 // Record only public operation metadata BEFORE POST. An ambiguous
                 // network failure is never automatically retried.
-                UserDefaults.standard.set(try JSONEncoder().encode(Pending(stage: state.stage, until: payload.valid_until)), forKey: key)
+                UserDefaults.standard.set(try JSONEncoder().encode(Pending(stage: state.stage, until: payload.valid_until, target: target)), forKey: key)
                 pending = true
                 try await network.submit(signed, stillCurrent: current)
                 guard current() else { return }

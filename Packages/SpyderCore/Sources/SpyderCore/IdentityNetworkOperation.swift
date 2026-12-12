@@ -36,7 +36,7 @@ public struct IdentityNetworkOperation: Codable, Sendable, Equatable {
         guard (3...32).contains(label.utf8.count), label.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }), !label.hasPrefix("-"), !label.hasSuffix("-"), !label.hasPrefix("xn--"), !reserved.contains(label) else { throw Failure.invalid }
         return label
     }
-    public func signingBytes(expectedGenesis: String, expectedIdentity: String, expectedDevice: String, expectedController: String, expectedName: String?, height: UInt64) throws -> Data {
+    public func signingBytes(expectedGenesis: String, expectedIdentity: String, expectedDevice: String, expectedController: String, expectedName: String?, height: UInt64, expectedRevocation: String? = nil) throws -> Data {
         guard version == 1, chain_id == "spider-names-devnet-1", genesis_hash == expectedGenesis, identity_id == expectedIdentity, author_key == expectedIdentity,
               height < UInt64.max - 33, valid_from == height + 1, valid_until == valid_from + 32, sequence < UInt64.max,
               expectedIdentity != expectedDevice, expectedController != expectedIdentity, expectedController != expectedDevice else { throw Failure.invalid }
@@ -45,6 +45,7 @@ public struct IdentityNetworkOperation: Codable, Sendable, Equatable {
         for value in [genesis_hash, identity_id] { m.append(try Self.key(value)) }
         for value in [sequence, valid_from, valid_until] { m.append(withUnsafeBytes(of: value.bigEndian) { Data($0) }) }
         m.append(try Self.key(author_key))
+        guard (expectedRevocation != nil) == (operation.kind == "device_revoke") else { throw Failure.invalid }
         switch operation.kind {
         case "identity_register":
             guard sequence == 0, operation.controller_key == expectedController, operation.device_key == nil, operation.role == nil, operation.name == nil else { throw Failure.invalid }
@@ -52,6 +53,9 @@ public struct IdentityNetworkOperation: Codable, Sendable, Equatable {
         case "device_enroll":
             guard sequence > 0, operation.device_key == expectedDevice, operation.role == "wallet", operation.controller_key == nil, operation.name == nil else { throw Failure.invalid }
             m.append(2); m.append(try Self.key(expectedDevice)); m.append(1)
+        case "device_revoke":
+            guard sequence > 0, expectedName == nil, let target = expectedRevocation, target != expectedDevice, target != expectedIdentity, target != expectedController, operation.device_key == target, operation.role == nil, operation.controller_key == nil, operation.name == nil else { throw Failure.invalid }
+            m.append(3); m.append(try Self.key(target))
         case "name_claim":
             guard sequence > 0, let expectedName, let name = operation.name, name == expectedName, try Self.label(name) == name, operation.controller_key == nil, operation.device_key == nil, operation.role == nil else { throw Failure.invalid }
             m.append(6); m.append(Self.field(Data(name.utf8)))

@@ -7,6 +7,10 @@ import SpyderCommunicationFFI
 /// are required. Every read/prepare uses an authenticated recent snapshot.
 @MainActor final class SpyderAccountNetwork {
     enum Failure: Error { case invalid, unavailable, pending, changed }
+    struct Device: Decodable, Sendable, Identifiable {
+        let key: String; let role: String; let enrolled_at: UInt64; let revoked_at: UInt64?
+        var id: String { key }
+    }
     struct Status: Decodable, Sendable {
         let kind: String
         let identity_id: String
@@ -15,10 +19,11 @@ import SpyderCommunicationFFI
         let active_name: String?
         let name_available: Bool?
         let payload: IdentityNetworkOperation?
+        let devices: [Device]?
     }
     private struct Query: Encodable, Sendable {
         let kind = "account_setup"
-        let identity_id: String; let device_key: String; let controller_key: String?; let name: String?
+        let identity_id: String; let device_key: String; let controller_key: String?; let name: String?; let revoke_device: String?
     }
     private struct Trusted: Encodable {
         let anchor: SpyderCheckpointAnchor; let validators: SpyderMessengerNetworkConfig.Validators
@@ -60,8 +65,8 @@ import SpyderCommunicationFFI
         try checkpoints.persistVerified(next, floor: max(config.minimum_height, checkpoint?.height ?? 0), requireExisting: checkpoint != nil)
         return reply
     }
-    func status(identity: String, device: String, controller: String?, name: String?, stillCurrent: () -> Bool) async throws -> Status {
-        let query = Query(identity_id: identity, device_key: device, controller_key: controller, name: name)
+    func status(identity: String, device: String, controller: String?, name: String?, revokeDevice: String? = nil, stillCurrent: () -> Bool) async throws -> Status {
+        let query = Query(identity_id: identity, device_key: device, controller_key: controller, name: name, revoke_device: revokeDevice)
         var remaining = 512
         for source in sources {
             do {

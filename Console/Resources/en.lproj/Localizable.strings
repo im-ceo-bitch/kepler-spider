@@ -683,3 +683,9 @@
 "Вернуть контакт" = "Restore contact";
 "Скрыть контакт" = "Hide contact";
 "Нет скрытых контактов" = "No hidden contacts";
+
+
+"До 8 МиБ на файл. Получение данных требует доступности устройства отправителя. Оба устройства должны использовать актуальную версию. До 4 файлов и 16 МиБ за один выбор." = "Up to 8 MiB per file. The sender must be reachable. Both devices need the current version. Select up to 4 files and 16 MiB in total.";
+"Убрать файл" = "Remove file";
+"Превышен допустимый размер вложений." = "Attachment selection exceeds the size limit.";
+"В защищённой очереди: %lld из %lld" = "In secure queue: %lld of %lld";

@@ -23,6 +23,17 @@ impl Store {
     /// Atomic multi-record commit. Future ratchet state and outbox records must share a transaction.
     pub fn put_batch(&mut self, records: &[(&str,&str,&[u8])]) -> Result<(), String> {
         if records.is_empty() || records.len() > 64 { return Err("invalid batch size".into()); }
+        self.commit_records(records)
+    }
+    /// Media-only transaction: at most 256 sealed chunks and one retry manifest.
+    /// Other journal/ratchet transactions retain their original 64-record bound.
+    pub(crate) fn put_media_batch(&mut self, records: &[(&str,&str,&[u8])]) -> Result<(), String> {
+        if !(2..=257).contains(&records.len()) || records.last().map(|r|r.0)!=Some("media-stage-v1") ||
+            records[..records.len()-1].iter().any(|r|r.0!="media-chunk-v1" || r.2.len()>32*1024+40) ||
+            records.last().is_some_and(|r|r.2.len()>16*1024) { return Err("invalid media batch".into()); }
+        self.commit_records(records)
+    }
+    fn commit_records(&mut self, records: &[(&str,&str,&[u8])]) -> Result<(), String> {
         let tx = self.conn.transaction().map_err(err)?;
         for (ns,id,value) in records { write(&tx,&self.key,ns,id,value)?; }
         tx.commit().map_err(err)
