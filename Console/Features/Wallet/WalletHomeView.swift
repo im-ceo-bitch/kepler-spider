@@ -32,6 +32,9 @@ struct WalletHomeView: View {
     @State private var spdSheet: SPDWalletSheet?
     @State private var spdDetailAction: SPDWalletSheet?
     @State private var chooseSendAsset = false
+    @State private var chooseReceiveAsset = false
+    @State private var tronSheet: WalletTronView.Mode?
+    @State private var nativeSheet: WalletNativeKind?
     @State private var pendingNetworkWallet: String?
     @State private var networkPreviewFirst = false
     private enum SPDWalletSheet: String, Identifiable {
@@ -91,8 +94,24 @@ struct WalletHomeView: View {
         }
         .confirmationDialog("Выбрать актив для перевода", isPresented: $chooseSendAsset, titleVisibility: .visible) {
             Button("SPD · тестовая сеть") { spdSheet = spider.hasConfiguration ? .send : .settings }
-            Button("Другие активы · проверка реквизитов") { onAction(.send) }
+            Button("TRX / USDT · TRON") { tronSheet = .send }
+            Button("Bitcoin · BTC") { nativeSheet = .btc }
+            Button("Solana · SOL / SPL") { nativeSheet = .sol }
+            Button("Ethereum · ETH / ERC-20") { onAction(.send) }
+            Button("BNB / Polygon / Arbitrum / Optimism / Base") { openNetworks() }
             Button("Отмена", role: .cancel) {}
+        }
+        .confirmationDialog("Выбрать сеть получения", isPresented: $chooseReceiveAsset, titleVisibility: .visible) {
+            Button("TRX / USDT · TRON") { tronSheet = .receive }
+            Button("Bitcoin / Ethereum / Solana") { onAction(.receive) }
+            Button("Другие EVM-сети") { openNetworks() }
+            Button("Отмена", role: .cancel) {}
+        }
+        .sheet(item: $nativeSheet) { kind in
+            WalletNativeTransferView(kind: kind).environmentObject(access).spyderNativeSheetChrome()
+        }
+        .sheet(item: $tronSheet) { mode in
+            WalletTronView(mode: mode).environmentObject(access).spyderNativeSheetChrome()
         }
         .sheet(item: $spdSheet) { route in
             Group {
@@ -109,6 +128,7 @@ struct WalletHomeView: View {
                chains.verifiedWalletID == access.activeWalletID {
                 WalletNetworkPortfolioView(address: address, privacyHidden: privacyHidden, walletID: access.activeWalletID, solanaAddress: chains.address(for: .solana), bitcoinAddress: chains.address(for: .bitcoin), initialRoutePreview: networkPreviewFirst)
                     .id(access.activeWalletID)
+                    .environmentObject(access)
                     .spyderNativeSheetChrome()
             }
         }
@@ -136,6 +156,7 @@ struct WalletHomeView: View {
         }
         .onChange(of: access.activeWalletID) { _, _ in
             history.clear()
+            nativeSheet = nil; tronSheet = nil
             spdSheet = nil
             spdDetailAction = nil
             selectedToken = nil
@@ -143,7 +164,7 @@ struct WalletHomeView: View {
             pendingNetworkWallet = nil
         }
         .onChange(of: access.unlocked) { _, unlocked in
-            if !unlocked { showNetworkPortfolio = false; spdSheet = nil; spdDetailAction = nil; selectedToken = nil; pendingNetworkWallet = nil }
+            if !unlocked { nativeSheet = nil; tronSheet = nil; showNetworkPortfolio = false; spdSheet = nil; spdDetailAction = nil; selectedToken = nil; pendingNetworkWallet = nil }
         }
         .onChange(of: chains.verifiedForReceiving) { _, verified in
             if !verified { showNetworkPortfolio = false }
@@ -160,7 +181,7 @@ struct WalletHomeView: View {
             if !loading && !chains.verifiedForReceiving { pendingNetworkWallet = nil }
         }
         .onChange(of: isActive) { _, active in
-            if !active { pendingNetworkWallet = nil; showNetworkPortfolio = false }
+            if !active { nativeSheet = nil; tronSheet = nil; pendingNetworkWallet = nil; showNetworkPortfolio = false }
         }
         .onDisappear { pendingNetworkWallet = nil }
         .task(id: chains.addresses) {
@@ -299,7 +320,7 @@ struct WalletHomeView: View {
         return SpyderNativeControlGroup(spacing: 8) {
             LazyVGrid(columns: columns, spacing: 14) {
                 actionButton("Отправить", symbol: "arrow.up.right", primary: true) { chooseSendAsset = true }
-                actionButton("Получить", symbol: "arrow.down.left", primary: false) { onAction(.receive) }
+                actionButton("Получить", symbol: "arrow.down.left", primary: false) { chooseReceiveAsset = true }
                 actionButton("Обмен · расчёт", symbol: "arrow.left.arrow.right", primary: false) { openNetworks(preview: true) }
                     .disabled(chains.isLoading)
                     .accessibilityHint("Только расчёт маршрута, без отправки средств")
@@ -348,6 +369,18 @@ struct WalletHomeView: View {
                 }.buttonStyle(.plain).disabled(chains.isLoading)
             }
             spdAssetEntry
+            assetDivider
+            Button { tronSheet = .portfolio } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "circle.hexagongrid").font(.title2).frame(width: 44, height: 44)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("TRON").font(.headline)
+                        Text("TRX · USDT TRC-20 · отдельные балансы").font(.caption).foregroundStyle(WalletTheme.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(WalletTheme.secondary)
+                }.foregroundStyle(WalletTheme.ink).frame(minHeight: 56)
+            }.buttonStyle(.plain)
             assetDivider
             if chains.addresses.isEmpty {
                 WalletCard {
@@ -669,6 +702,8 @@ struct WalletHomeView: View {
 struct WalletActivityView: View {
     @AppStorage("spyder.wallet.privacyHidden") private var privacyHidden = false
     @EnvironmentObject private var history: WalletActivityStore
+    @EnvironmentObject private var transfers: WalletUSDTTransferStore
+    @EnvironmentObject private var access: WalletAccess
     @EnvironmentObject private var chains: WalletChainStore
     @EnvironmentObject private var spider: SpiderDevnetStore
     @State private var chainFilter = "all"
@@ -718,6 +753,23 @@ struct WalletActivityView: View {
                 .pickerStyle(.menu)
                 .font(.subheadline)
                 .frame(minHeight: 44)
+                if (chainFilter == "all" || chainFilter == SpyderChain.ethereum.rawValue), access.unlocked {
+                    let local = transfers.records.filter { record in
+                        guard record.isStandalone, record.walletID == access.activeWalletID, record.stage != .prepared else { return false }
+                        if statusFilter == "all" { return true }
+                        if statusFilter == WalletChainActivity.State.confirmed.rawValue { return record.stage == .confirmed && record.final }
+                        if statusFilter == WalletChainActivity.State.failed.rawValue { return record.permitsRetry }
+                        return !record.final
+                    }.sorted { $0.submittedAt > $1.submittedAt }
+                    if !local.isEmpty {
+                        Text("Локальный журнал отправки · Ethereum").font(.headline)
+                        Text("Записи могут также отображаться в истории провайдера.").font(.caption).foregroundStyle(WalletTheme.secondary)
+                        ForEach(local) { record in
+                            WalletDirectTransferStatusView(record: record, privacyHidden: privacyHidden)
+                            Divider()
+                        }
+                    }
+                }
                 ForEach(selectedChains) { chain in
                     VStack(alignment: .leading, spacing: 12) {
                             HStack {

@@ -1,7 +1,7 @@
 import Foundation
 
 // Block 7 stage 2: local EIP-1559 signing foundation. No RPC broadcasting.
-// Intentionally NOT invoked from WalletSendFlowView. A full Xcode build,
+// Used by the reviewed send flow. A full Xcode build,
 // signer-vector tests, secure-memory review and transaction audit are release gates.
 enum WalletEVMSigningError: LocalizedError {
     case outdatedQuote, wrongWallet, invalidIntent, malformedHex, signingFailed

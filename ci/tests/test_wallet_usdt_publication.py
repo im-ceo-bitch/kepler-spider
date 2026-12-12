@@ -10,7 +10,7 @@ class USDTProductionBoundaryTests(unittest.TestCase):
     def compile_run(self, language):
         swift=shutil.which('swiftc')
         if not swift:self.skipTest('Swift compiler unavailable')
-        files=['WalletEVMPreflight.swift','WalletEVMUnsignedIntent.swift','WalletEVMKeccak256.swift',
+        files=['WalletJournalDurability.swift','WalletEVMPreflight.swift','WalletEVMUnsignedIntent.swift','WalletEVMKeccak256.swift',
                'WalletUSDTChatBinding.swift','WalletUSDTTransferJournal.swift','WalletEthereumRPC.swift','WalletUSDTPublication.swift']
         with tempfile.TemporaryDirectory() as directory:
             exe=str(Path(directory)/'usdt-tests')

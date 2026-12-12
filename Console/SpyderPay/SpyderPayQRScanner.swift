@@ -32,6 +32,7 @@ enum SpyderPayQRInput {
 struct SpyderPayCameraScanner: UIViewControllerRepresentable {
     let onToken:(String)->Void
     let onFailure:()->Void
+    var accept: (String) -> String? = SpyderPayQRInput.accepted
     static var supported:Bool {DataScannerViewController.isSupported}
     func makeCoordinator()->Coordinator {Coordinator(parent:self)}
     func makeUIViewController(context:Context)->DataScannerViewController {
@@ -50,13 +51,13 @@ struct SpyderPayCameraScanner: UIViewControllerRepresentable {
         init(parent:SpyderPayCameraScanner){self.parent=parent}
         func fail(){guard !finished else {return};finished=true;parent.onFailure()}
         func dataScanner(_ dataScanner:DataScannerViewController,didTapOn item:RecognizedItem){
-            guard !finished,case .barcode(let barcode)=item,let raw=barcode.payloadStringValue,let token=SpyderPayQRInput.accepted(raw) else {return}
+            guard !finished,case .barcode(let barcode)=item,let raw=barcode.payloadStringValue,let token=parent.accept(raw) else {return}
             finished=true;dataScanner.stopScanning();parent.onToken(token)
         }
         func dataScanner(_ dataScanner:DataScannerViewController,didAdd addedItems:[RecognizedItem],allItems:[RecognizedItem]){
             let values=Set(allItems.compactMap { item -> String? in
                 guard case .barcode(let barcode)=item,let raw=barcode.payloadStringValue else {return nil}
-                return SpyderPayQRInput.accepted(raw)
+                return parent.accept(raw)
             })
             guard !finished,values.count==1,let token=values.first else {return}
             finished=true;dataScanner.stopScanning();parent.onToken(token)

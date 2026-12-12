@@ -37,8 +37,7 @@ class WalletBlock12Integrity(unittest.TestCase):
 
     def test_no_unverified_mainnet_broadcast(self):
         source = self.source("Console/Features/Wallet/WalletSendFlowView.swift")
-        # Only verified, explicitly authorized USDT chat transfers are supported.
-        # Manual-address sends and other assets remain review-only.
+        # Chat proof is still required; direct Ethereum sends use the same signer and journal.
         self.assertIn("guard let context = chatRecipient, context.payment.asset == .usdtEthereum", source)
         self.assertIn("selected == .ethereum, evmAsset == .usdt", source)
         self.assertIn("WalletEthereumSignature.verifyOwnership", source)

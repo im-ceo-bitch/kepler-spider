@@ -112,7 +112,9 @@ struct ConsoleApp: App {
             .task(id: "transfers-\(scenePhase == .active)-\(walletAccess.financialServiceReady)-\(walletAccess.unlocked)-\(walletAccess.activeWalletID)") {
                 guard scenePhase == .active, walletAccess.financialServiceReady, walletAccess.unlocked else { return }
                 while !Task.isCancelled {
-                    await transfers.refresh(walletID: walletAccess.activeWalletID)
+                    let verifiedSender = walletChains.verifiedForReceiving && walletChains.verifiedWalletID == walletAccess.activeWalletID
+                        ? walletChains.address(for: .ethereum) : nil
+                    await transfers.refresh(walletID: walletAccess.activeWalletID, verifiedSender: verifiedSender)
                     guard !Task.isCancelled, scenePhase == .active, walletAccess.financialServiceReady, walletAccess.unlocked else { return }
                     if !SpyderMessengerCutoverPolicy.candidate { await transfers.announce(chat: spyderChat) }
                     do { try await Task.sleep(for: .seconds(15)) } catch { return }

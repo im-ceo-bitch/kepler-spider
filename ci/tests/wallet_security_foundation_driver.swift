@@ -22,6 +22,12 @@ struct WalletSecurityFoundationDriver {
         check(WalletAddressValidator.sameAddress("bc1abc", "BC1ABC", for: .bitcoin), "BTC comparison")
         check(WalletAddressValidator.check("11111111111111111111111111111111", for: .solana) == .valid, "SOL public key")
         check(WalletAddressValidator.check("bc1qpsp72plnsqe6e2dvtsetxtww2cz36ztmfxghpd", for: .bitcoin) == .valid, "BTC checksum")
+        let qr = valid[0]
+        check(WalletEthereumRecipientQR.address(qr) == qr, "plain ETH QR")
+        check(WalletEthereumRecipientQR.address("ethereum:" + qr + "@1") == qr, "mainnet URI")
+        for bad in ["ethereum:" + qr + "@137", "ethereum:" + qr, "ethereum:" + qr + "@1?value=100", "ethereum:" + qr + "@1/transfer", "https://example.com/" + qr, typo, "ethereum: " + qr + "@1"] {
+            check(WalletEthereumRecipientQR.address(bad) == nil, "unsafe QR " + bad)
+        }
         var gate = WalletUnlockGate()
         let first = gate.begin()!
         check(gate.begin() == nil, "one prompt at a time")

@@ -12,8 +12,9 @@ actor WalletUSDTPublication {
                  authorize: @escaping @MainActor () -> Bool) async throws -> WalletUSDTTransferRecord.Stage {
         guard !busy else { throw WalletUSDTTransferError.duplicate }
         busy = true; defer { busy = false }
-        guard record.valid, let binding = record.binding, binding.valid,
-              record.authorizationSignature != nil, payload.binding == binding,
+        guard record.valid,
+              record.isStandalone || (record.binding?.valid == true && record.authorizationSignature != nil),
+              payload.binding == record.binding,
               payload.authorizationSignature == record.authorizationSignature, payload.intent == record.intent, payload.hash == record.txHash,
               payload.raw.first == 2, payload.raw.count <= 2048,
               WalletEVMKeccak256.hex(payload.raw) == record.txHash,

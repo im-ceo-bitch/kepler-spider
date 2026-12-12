@@ -41,7 +41,11 @@ enum WalletEthereumSignature {
     }
     static func verifiedTransfer(raw: Data, intent: WalletEVMUnsignedIntent,
                                  binding: WalletUSDTChatBinding? = nil, authorizationSignature: String? = nil) throws -> WalletUSDTVerifiedPayload {
-        guard intent.asset == .usdt else { throw WalletUSDTTransferError.invalid }
+        // Chat authorization is USDT-only. A direct transfer carries no chat signature.
+        guard (binding == nil && authorizationSignature == nil) ||
+              (intent.asset == .usdt && binding != nil && authorizationSignature != nil) else {
+            throw WalletUSDTTransferError.invalid
+        }
         let fingerprints = try verify(raw: raw, intent: intent)
         if let binding {
             guard verifyAnnouncement(hash: fingerprints.transactionHash, binding: binding,

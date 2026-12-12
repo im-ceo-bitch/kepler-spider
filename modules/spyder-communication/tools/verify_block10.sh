@@ -21,6 +21,12 @@ for index,block in enumerate(blocks,2):
     for name,row in block.items():
         if name in expected and expected[name]!=row['before']: errors.append(f'{name} wrong Block {index:02} baseline')
         expected[name]=row['after']
+# Preserve the previous recovery ledger; verify the wallet-specific supersession.
+wallet = json.loads(Path('docs/messenger/wallet-integration/source-delta.json').read_text())
+for name in set(wallet) & set(expected):
+    row = wallet[name]
+    if row['before'] != expected[name]: errors.append(name+' wrong wallet integration baseline')
+    expected[name] = row['after']
 for name,digest in expected.items():
     path=Path(name)
     actual=hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() and not path.is_symlink() else None

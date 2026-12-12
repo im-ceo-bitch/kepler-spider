@@ -196,6 +196,47 @@ actor SpyderMockRPC {
         catch WalletUSDTTransferError.cancelled { }
         let lateAttempts = await lateMock.attempts; precondition(lateAttempts == 0)
         let lateRecords = try await late.all(); precondition(lateRecords.first?.stage == .resultUnknown)
+        for asset in WalletEVMAsset.allCases {
+            let q = WalletEVMQuote(asset: asset, sender: quote.sender, recipient: quote.recipient,
+                amount: "1.000001", nonce: quote.nonce, gasLimit: quote.gasLimit,
+                maxFeePerGas: quote.maxFeePerGas, priorityFeePerGas: quote.priorityFeePerGas,
+                maxFeeETH: quote.maxFeeETH, provider: quote.provider, checkedAt: Date())
+            let directIntent = try WalletEVMUnsignedIntent(quote: q, expectedSender: q.sender)
+            let direct = WalletUSDTTransferRecord(id: UUID(), walletID: value.walletID, ownerID: "", peerID: "",
+                requestID: UUID(), server: "", intent: directIntent, txHash: hash, submittedAt: value.submittedAt,
+                stage: .reserved, standalone: true)
+            precondition(direct.valid && direct.isStandalone && !direct.canAnnounce)
+            let file = folder.appendingPathComponent("direct-" + asset.rawValue + "/journal.json")
+            let j = WalletUSDTTransferJournal(file: file)
+            let m = SpyderMockRPC(journal: j, acknowledged: asset != .usdc, hash: hash)
+            let pub = WalletUSDTPublication(journal: j, rpc: WalletEthereumRPC(transport: { u,meth,p in try await m.call(u,meth,p) }))
+            let payload = WalletUSDTVerifiedPayload(raw: raw, intent: directIntent, hash: hash)
+            let result = try await pub.publish(record: direct, payload: payload, endpoint: WalletEthereumRPC.endpoints[0], authorize: { true })
+            precondition(result == (asset == .usdc ? .resultUnknown : .acknowledged))
+            let restored = WalletUSDTTransferJournal(file: file)
+            let entries = try await restored.all()
+            precondition(entries.count == 1 && entries[0].isStandalone && !entries[0].canAnnounce)
+            do { try await restored.reserve(record("0x" + String(repeating: "d", count: 64))); fatalError("chat bypassed standalone nonce lock") }
+            catch WalletUSDTTransferError.duplicate { }
+            do { try await restored.update(direct.id, announced: true); fatalError("direct transfer leaked to chat") }
+            catch WalletUSDTTransferError.invalid { }
+            do { try await journal.reserve(direct); fatalError("standalone bypassed chat nonce lock") }
+            catch WalletUSDTTransferError.duplicate { }
+            var invalid = direct; invalid.binding = binding; precondition(!invalid.valid)
+            let count = await m.attempts; precondition(count == 1)
+        }
+        // A legacy confirmed receipt must be reconciled before permitting another nonce.
+        var legacyConfirmed = value; legacyConfirmed.stage = .confirmed
+        let legacyFile = folder.appendingPathComponent("legacy-confirmed.json")
+        try JSONEncoder().encode([legacyConfirmed]).write(to: legacyFile)
+        let legacyJournal = WalletUSDTTransferJournal(file: legacyFile)
+        let before = try await legacyJournal.all(); precondition(!before[0].final)
+        try await legacyJournal.update(value.id, stage: .reverted, finalized: true)
+        let after = try await legacyJournal.all(); precondition(after[0].permitsRetry)
+        try FileManager.default.removeItem(at: legacyFile)
+        do { _ = try await WalletUSDTTransferJournal(file: legacyFile).all(); fatalError("lost journal accepted after restart") }
+        catch WalletUSDTTransferError.unavailable { }
+        print("Direct ETH/USDT/USDC publication, shared nonce lock and no chat announcement passed")
         print("USDT production publication tests passed: reservation order, timeout, duplicate, restart, cancellation, corruption, hash binding")
     }
 }

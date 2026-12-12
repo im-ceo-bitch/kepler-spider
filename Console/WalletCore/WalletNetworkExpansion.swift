@@ -105,7 +105,7 @@ enum WalletExactAmount {
     }
 }
 
-struct WalletNetworkAsset: Hashable, Identifiable, Sendable {
+struct WalletNetworkAsset: Hashable, Identifiable, Codable, Sendable {
     let network: WalletEVMNetwork
     let contract: String
     let ticker: String

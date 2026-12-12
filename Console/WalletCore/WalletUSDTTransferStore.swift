@@ -10,7 +10,7 @@ final class WalletUSDTTransferStore: ObservableObject {
     private let journal: WalletUSDTTransferJournal
     private var context: LAContext?
     private var generation = UUID()
-    private var refreshing = false
+    @Published private(set) var refreshing = false
     private var refreshCursor: [String: Int] = [:]
     private lazy var publication = WalletUSDTPublication(journal: journal)
     private var announcing = false
@@ -27,18 +27,29 @@ final class WalletUSDTTransferStore: ObservableObject {
     func cancelAuthorization() { generation = UUID(); context?.invalidate(); context = nil }
 
     func send(intent: WalletEVMUnsignedIntent, quote: WalletEVMQuote, walletID: String,
-              recipient: SpyderChatRecipient, server: String, authorize: @escaping () -> Bool) async -> WalletUSDTTransferRecord? {
-        guard !busy, !refreshing else { return nil }
+              recipient: SpyderChatRecipient?, server: String, authorize: @escaping () -> Bool) async -> WalletUSDTTransferRecord? {
+        guard !busy else { return nil }
+        guard !refreshing else {
+            error = "Проверяется история транзакций. Новый перевод не был отправлен. Обновите расчёт позже."
+            return nil
+        }
         busy = true; error = nil
         let action = UUID(); generation = action
         defer { busy = false; context = nil }
+        var possibleRecord: WalletUSDTTransferRecord?
         do {
-            guard authorize(), intent.asset == .usdt, recipient.payment.asset == .usdtEthereum,
-                  recipient.payment.address?.caseInsensitiveCompare(intent.recipient) == .orderedSame,
-                  WalletEthereumSignature.verifyOwnership(recipient.payment, requester: recipient.ownerID,
-                    receiver: recipient.peerID, server: server),
+            guard authorize(), !walletID.isEmpty,
+                  (try? WalletEVMUnsignedIntent(quote: quote, expectedSender: intent.sender)) == intent,
                   let endpoint = WalletEthereumRPC.endpoints.first(where: { $0.host == quote.provider }) else {
-                throw WalletUSDTTransferError.unprovenAddress
+                throw WalletUSDTTransferError.invalid
+            }
+            if let recipient {
+                guard intent.asset == .usdt, recipient.payment.asset == .usdtEthereum,
+                      recipient.payment.address?.caseInsensitiveCompare(intent.recipient) == .orderedSame,
+                      WalletEthereumSignature.verifyOwnership(recipient.payment, requester: recipient.ownerID,
+                        receiver: recipient.peerID, server: server) else { throw WalletUSDTTransferError.unprovenAddress }
+            } else {
+                guard server.isEmpty else { throw WalletUSDTTransferError.invalid }
             }
             try intent.ensureFresh()
             try await journal.reopenAfterUnlock()
@@ -47,18 +58,20 @@ final class WalletUSDTTransferStore: ObservableObject {
             guard !existing.contains(where: { !$0.final && $0.intent.sender.caseInsensitiveCompare(intent.sender) == .orderedSame }) else {
                 throw WalletUSDTTransferError.duplicate
             }
-            guard !existing.contains(where: { $0.ownerID == recipient.ownerID && $0.peerID == recipient.peerID &&
-                $0.server == server && $0.requestID == recipient.payment.requestID && !$0.permitsRetry }) else {
-                throw WalletUSDTTransferError.requestAlreadyPaid
+            if let recipient {
+                guard !existing.contains(where: { !$0.isStandalone && $0.ownerID == recipient.ownerID && $0.peerID == recipient.peerID &&
+                    $0.server == server && $0.requestID == recipient.payment.requestID && !$0.permitsRetry }) else {
+                    throw WalletUSDTTransferError.requestAlreadyPaid
+                }
             }
             // Revalidate balances and the nonce immediately before requesting user presence.
             let latest = try await WalletEVMPreflightClient(endpoints: [endpoint]).quote(sender: intent.sender,
-                recipient: intent.recipient, amount: intent.amount, asset: .usdt)
+                recipient: intent.recipient, amount: intent.amount, asset: intent.asset)
             guard latest.nonce == intent.nonce, latest.gasLimit <= intent.gasLimit,
                   latest.maxFeePerGas <= intent.maxFeePerGas, latest.priorityFeePerGas <= intent.priorityFeePerGas,
                   generation == action, authorize() else { throw WalletUSDTTransferError.stale }
-            let binding = WalletUSDTChatBinding(requestID: recipient.payment.requestID, ownerID: recipient.ownerID,
-                peerID: recipient.peerID, server: server, addressIssuedAt: recipient.payment.issuedAt)
+            let binding = recipient.map { WalletUSDTChatBinding(requestID: $0.payment.requestID, ownerID: $0.ownerID,
+                peerID: $0.peerID, server: server, addressIssuedAt: $0.payment.issuedAt) }
             let auth = LAContext(); context = auth
             // No biometric reuse window; this vault read requests user presence for this exact review.
             auth.touchIDAuthenticationAllowableReuseDuration = 0
@@ -71,7 +84,7 @@ final class WalletUSDTTransferStore: ObservableObject {
                 guard generation == action else { throw WalletUSDTTransferError.cancelled }
                 try await Task.sleep(for: .milliseconds(50))
             }
-            guard generation == action, authorize(), recipient.payment.isValid() else { throw WalletUSDTTransferError.cancelled }
+            guard generation == action, authorize(), recipient?.payment.isValid() ?? true else { throw WalletUSDTTransferError.cancelled }
             try intent.ensureFresh()
             let rpc = WalletEthereumRPC()
             guard try await rpc.chainAndNonce(endpoint: endpoint, sender: intent.sender) == intent.nonce,
@@ -79,31 +92,48 @@ final class WalletUSDTTransferStore: ObservableObject {
             let verified = try WalletEthereumSignature.verifiedTransfer(raw: signature.encoded, intent: intent,
                 binding: binding, authorizationSignature: signature.authorizationSignature)
             try intent.ensureFresh()
-            let record = WalletUSDTTransferRecord(id: UUID(), walletID: walletID, ownerID: recipient.ownerID,
-                peerID: recipient.peerID, requestID: recipient.payment.requestID, server: server,
+            let record = WalletUSDTTransferRecord(id: UUID(), walletID: walletID, ownerID: recipient?.ownerID ?? "",
+                peerID: recipient?.peerID ?? "", requestID: recipient?.payment.requestID ?? UUID(), server: server,
                 intent: intent, txHash: verified.hash, submittedAt: Int(Date().timeIntervalSince1970),
-                binding: binding, authorizationSignature: signature.authorizationSignature, stage: .reserved)
-            guard SpyderTransferEnvelope(requestID: record.requestID, txHash: record.txHash,
-                intent: intent, submittedAt: record.submittedAt, binding: record.binding, authorizationSignature: record.authorizationSignature).payload != nil else { throw WalletUSDTTransferError.invalid }
-            // Preserve the known hash in memory even if a post-publication disk update fails.
-            records.append(record)
-            _ = try await publication.publish(record: record, payload: verified, endpoint: endpoint,
+                binding: binding, authorizationSignature: signature.authorizationSignature, stage: .reserved,
+                standalone: recipient == nil ? true : nil)
+            if !record.isStandalone {
+                guard SpyderTransferEnvelope(requestID: record.requestID, txHash: record.txHash,
+                    intent: intent, submittedAt: record.submittedAt, binding: record.binding, authorizationSignature: record.authorizationSignature).payload != nil else { throw WalletUSDTTransferError.invalid }
+            }
+            // Retain the local hash if a disk failure occurs after a possible RPC attempt.
+            var uncertain = record; uncertain.stage = .resultUnknown
+            possibleRecord = uncertain
+            let stage = try await publication.publish(record: record, payload: verified, endpoint: endpoint,
                 authorize: { self.generation == action && authorize() })
+            var published = record
+            published.stage = stage
+            records.append(published)
             await reload()
-            return records.first(where: { $0.id == record.id })
+            return records.first(where: { $0.id == record.id }) ?? published
         } catch {
             self.error = error.localizedDescription
-            await reload() // Also discovers a reservation if an ambiguous post-send persistence failed.
-            return nil
+            // Prefer the durable journal. If reading fails after the publication boundary,
+            // conservatively retain the known hash without claiming successful broadcast.
+            do {
+                records = try await journal.all()
+                return possibleRecord.flatMap { candidate in records.first(where: { $0.id == candidate.id && $0.stage != .prepared }) }
+            } catch {
+                if let possibleRecord, !records.contains(where: { $0.id == possibleRecord.id }) { records.append(possibleRecord) }
+                return possibleRecord
+            }
         }
     }
-    func refresh(walletID: String) async {
+    func refresh(walletID: String, verifiedSender: String? = nil) async {
         guard !refreshing, !busy else { return }
         refreshing = true; defer { refreshing = false }
         do { try await journal.reopenAfterUnlock(); try await journal.recoverInterruptedPreparation() }
         catch { self.error = error.localizedDescription; return }
         await reload()
-        let pending = records.filter { $0.walletID == walletID && !$0.final && $0.stage != .prepared }
+        let pending = records.filter { record in
+            let belongs = verifiedSender.map { record.intent.sender.caseInsensitiveCompare($0) == .orderedSame } ?? (record.walletID == walletID)
+            return belongs && !record.final && record.stage != .prepared
+        }
             .sorted { ($0.submittedAt, $0.id.uuidString) < ($1.submittedAt, $1.id.uuidString) }
         guard !pending.isEmpty else { refreshCursor.removeValue(forKey: walletID); return }
         let start = (refreshCursor[walletID] ?? 0) % pending.count
@@ -119,13 +149,21 @@ final class WalletUSDTTransferStore: ObservableObject {
                 case .confirmed: try await journal.update(record.id, stage: .confirmed, finalized: true)
                 case .reverted: try await journal.update(record.id, stage: .reverted, finalized: true)
                 case .pending, .observed:
-                    if record.stage != .acknowledged && record.stage != .reverted { try await journal.update(record.id, stage: .acknowledged) }
+                    if record.stage != .acknowledged && record.stage != .reverted && record.stage != .confirmed { try await journal.update(record.id, stage: .acknowledged) }
                 case .notSeen: break // Never permission to repeat a financial transfer.
                 }
             } catch is CancellationError { break }
             catch { /* Preserve the uncertain attempt, including when a provider is unavailable. */ }
         }
         await reload()
+    }
+    /// Only call with an address re-derived from the authenticated vault. Does not publish.
+    func recoveryRecords(verifiedSender: String) async throws -> [WalletUSDTTransferRecord] {
+        guard !busy, !refreshing else { throw WalletUSDTTransferError.unavailable }
+        try await journal.reopenAfterUnlock()
+        return try await journal.all().filter {
+            $0.intent.sender.caseInsensitiveCompare(verifiedSender) == .orderedSame && $0.stage != .prepared
+        }
     }
     func announce(chat: SpyderChatStore) async {
         guard !announcing, !Task.isCancelled else { return }

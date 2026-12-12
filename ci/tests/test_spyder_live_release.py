@@ -1,8 +1,7 @@
 """Release regressions for wallet routes and supported transfer boundaries.
 
-Mainnet generic/manual transfers remain preview-only. A reviewed USDT ERC-20
-transfer can only be sent to verified chat-recipient credentials after an
-explicit confirmation and authorization. The tests guard that distinction.
+Supported manual transfers have a separate review and authorization.
+Chat USDT transfers additionally require verified recipient credentials.
 """
 from pathlib import Path
 import re
@@ -39,16 +38,16 @@ class LiveReleaseChecks(unittest.TestCase):
     def test_mainnet_ui_has_no_direct_broadcaster_and_requires_review(self):
         root = source('Console/WalletRootView.swift')
         flow = source('Console/Features/Wallet/WalletSendFlowView.swift')
-        self.assertRegex(root, r'case\s+\.send:\s*WalletSendFlowView\(preselected:\s*sendChain\)')
-        # Manual-address and other coins are preview-only. The ONLY active
-        # transfer needs verified in-chat USDT credentials and a separate confirm.
+        self.assertRegex(root, r'case\s+\.send:\s*if let sendChain, sendChain != \.ethereum\s*\{\s*WalletNativeTransferView\(kind: sendChain == \.bitcoin \? \.btc : \.sol\)\s*\} else \{\s*WalletSendFlowView\(preselected: sendChain\)')
+        # Chat retains ownership proof; direct transfers have separate review.
         self.assertIn('guard let context = chatRecipient, context.payment.asset == .usdtEthereum,', flow)
         self.assertIn('WalletEthereumSignature.verifyOwnership(', flow)
         self.assertIn('else if canSendUSDT { confirmUSDT = true }', flow)
         self.assertIn('Button("Подтвердить через Face ID / код") { sendUSDT() }', flow)
         self.assertIn('guard canSendUSDT, !transfers.busy', flow)
         self.assertIn('Это предпросмотр. Отправка выбранного актива здесь недоступна.', flow)
-        self.assertIn('Подтвердить и отправить USDT', flow)
+        self.assertIn('else if canSendManual { confirmManual = true }', flow)
+        self.assertIn('Button("Подтвердить через Face ID / код") { sendManual() }', flow)
         # Do not mistake a visible send form for a complete signing engine.
         for api in ('eth_sendRawTransaction', 'sendRawTransaction', 'sendTransaction',
                     'sendAndConfirmTransaction', 'broadcastTransaction', 'URLSession.shared.data(for:'):

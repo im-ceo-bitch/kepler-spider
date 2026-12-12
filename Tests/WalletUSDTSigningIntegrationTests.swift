@@ -37,6 +37,27 @@ final class WalletUSDTSigningIntegrationTests: XCTestCase {
         var tampered = output.encoded; tampered[tampered.count - 1] ^= 1
         XCTAssertThrowsError(try WalletEthereumSignature.verifiedTransfer(raw: tampered, intent: transfer))
     }
+    func testDirectETHAndStablecoinSigningWithPublicFixture() throws {
+        for asset in WalletEVMAsset.allCases {
+            let quote = WalletEVMQuote(asset: asset, sender: fixtureAddress,
+                recipient: "0x2222222222222222222222222222222222222222", amount: "1.000001", nonce: 7,
+                gasLimit: 70_000, maxFeePerGas: 3_000_000_000, priorityFeePerGas: 1_000_000_000,
+                maxFeeETH: "0.00021", provider: "fixture", checkedAt: Date())
+            let transfer = try WalletEVMUnsignedIntent(quote: quote, expectedSender: fixtureAddress)
+            var input = try WalletEVMOfflineSigner.makeInput(intent: transfer)
+            input.privateKey = try key().data
+            let output: EthereumSigningOutput = AnySigner.sign(input: input, coin: .ethereum)
+            input.privateKey = Data()
+            XCTAssertEqual(output.error, .ok)
+            let verified = try WalletEthereumSignature.verifiedTransfer(raw: output.encoded, intent: transfer)
+            XCTAssertEqual(verified.hash, WalletEVMKeccak256.hex(output.encoded))
+            XCTAssertEqual(verified.intent.asset, asset)
+            XCTAssertNil(verified.binding)
+            XCTAssertNil(verified.authorizationSignature)
+            XCTAssertThrowsError(try WalletEthereumSignature.verifiedTransfer(raw: output.encoded, intent: transfer,
+                authorizationSignature: "0x" + String(repeating: "1", count: 130)))
+        }
+    }
     func testReceivingProofBoundToServerBothIdentitiesAndRequest() throws {
         let requester = String(repeating: "a", count: 32), receiver = String(repeating: "b", count: 32)
         let request = SpyderPaymentEnvelope.request(asset: .usdtEthereum)

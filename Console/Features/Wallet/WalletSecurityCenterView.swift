@@ -56,6 +56,10 @@ struct WalletSecurityCenterView: View {
                 }
                 .buttonStyle(.plain)
                 }
+                NavigationLink { WalletRecoveryAuditView() } label: {
+                    Label("Диагностика восстановления и переводов", systemImage: "checklist.checked")
+                        .padding(18).modifier(SpyderCardSurface())
+                }.buttonStyle(.plain).disabled(!access.unlocked || !access.financialServiceReady)
                 NavigationLink { WalletQRSendView() } label: {
                     Label("Перенос кошелька по QR", systemImage: "qrcode")
                         .padding(18).modifier(SpyderCardSurface())

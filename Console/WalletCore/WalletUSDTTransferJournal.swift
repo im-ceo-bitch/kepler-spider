@@ -29,24 +29,24 @@ struct WalletUSDTTransferRecord: Codable, Equatable, Identifiable, Sendable {
     var binding: WalletUSDTChatBinding? = nil
     var authorizationSignature: String? = nil
     var stage: Stage
+    // nil preserves the original chat-only v1 journal format.
+    var standalone: Bool? = nil
+    var isStandalone: Bool { standalone == true }
     var announced = false
     // Optional for v1 JSON compatibility. Old reverted records used confirmation count only.
     var finalityVerified: Bool? = nil
     var permitsRetry: Bool { stage == .reverted && finalityVerified == true }
-    var final: Bool { stage == .confirmed || permitsRetry }
+    var final: Bool { (stage == .confirmed && finalityVerified == true) || permitsRetry }
     // A legacy reserved record may already have reached RPC; never clear it automatically.
-    var canAnnounce: Bool { stage == .acknowledged || stage == .confirmed || permitsRetry }
+    var canAnnounce: Bool { !isStandalone && (stage == .acknowledged || final) }
 
     func samePaymentRequest(as other: WalletUSDTTransferRecord) -> Bool {
-        ownerID == other.ownerID && peerID == other.peerID && server == other.server && requestID == other.requestID
+        !isStandalone && !other.isStandalone && ownerID == other.ownerID && peerID == other.peerID && server == other.server && requestID == other.requestID
     }
 
     var valid: Bool {
         guard (finalityVerified == nil || (finalityVerified == true && (stage == .confirmed || stage == .reverted))),
-              !(announced && (stage == .reserved || stage == .prepared)), !walletID.isEmpty, walletID.count <= 128, intent.asset == .usdt,
-              ownerID.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil,
-              peerID.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil,
-              server.hasPrefix("https://"), URL(string: server)?.host != nil,
+              !(announced && (stage == .reserved || stage == .prepared)), !walletID.isEmpty, walletID.count <= 128,
               txHash.range(of: "^0x[0-9a-f]{64}$", options: .regularExpression) != nil,
               submittedAt > 0, submittedAt <= Int(Date().timeIntervalSince1970) + 300 else { return false }
         let quote = WalletEVMQuote(asset: intent.asset, sender: intent.sender, recipient: intent.recipient,
@@ -54,6 +54,15 @@ struct WalletUSDTTransferRecord: Codable, Equatable, Identifiable, Sendable {
             priorityFeePerGas: intent.priorityFeePerGas, maxFeeETH: "", provider: "journal", checkedAt: intent.checkedAt)
         guard let rebuilt = try? WalletEVMUnsignedIntent(quote: quote, expectedSender: intent.sender, now: intent.checkedAt),
               rebuilt == intent else { return false }
+        if isStandalone {
+            let terminal = stage == .confirmed || stage == .reverted
+            return (!terminal || finalityVerified == true) && ownerID.isEmpty && peerID.isEmpty && server.isEmpty &&
+                binding == nil && authorizationSignature == nil && !announced
+        }
+        guard intent.asset == .usdt,
+              ownerID.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil,
+              peerID.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil,
+              server.hasPrefix("https://"), URL(string: server)?.host != nil else { return false }
         if binding != nil || authorizationSignature != nil {
             guard let binding, binding.valid, binding.requestID == requestID, binding.ownerID == ownerID,
                   binding.peerID == peerID, binding.server == server, binding.addressIssuedAt <= submittedAt + 300,
@@ -67,19 +76,15 @@ struct WalletUSDTTransferRecord: Codable, Equatable, Identifiable, Sendable {
 actor WalletUSDTTransferJournal {
     private let file: URL
     private var poisoned = false
-    private var loaded = false
     private var hadJournal = false
     private var records: [WalletUSDTTransferRecord] = []
     init(file: URL) { self.file = file }
     private func load() throws {
         guard !poisoned else { throw WalletUSDTTransferError.unavailable }
-        if loaded { return }
         do {
-            let data: Data
-            do { data = try Data(contentsOf: file) }
-            catch let failure as CocoaError where failure.code == .fileReadNoSuchFile {
+            guard let data = try WalletJournalDurability.read(file) else {
                 guard !hadJournal else { throw WalletUSDTTransferError.unavailable }
-                records = []; loaded = true; return
+                records = []; return
             }
             guard data.count <= 32 * 1024 * 1024 else { throw WalletUSDTTransferError.invalid }
             let decoded = try JSONDecoder().decode([WalletUSDTTransferRecord].self, from: data)
@@ -89,25 +94,14 @@ actor WalletUSDTTransferJournal {
                   Set(decoded.map { "\($0.intent.sender.lowercased()):\($0.intent.nonce)" }).count == decoded.count else {
                 throw WalletUSDTTransferError.invalid
             }
-            records = decoded; hadJournal = true; loaded = true
+            try WalletJournalDurability.adoptValidated(file)
+            records = decoded; hadJournal = true
         } catch { poisoned = true; throw WalletUSDTTransferError.unavailable }
     }
     private func commit(_ next: [WalletUSDTTransferRecord]) throws {
         do {
-            let directory = file.deletingLastPathComponent()
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            var values = URLResourceValues(); values.isExcludedFromBackup = true
-            var folder = directory; try folder.setResourceValues(values)
-            let data = try JSONEncoder().encode(next)
-            #if os(iOS)
-            try data.write(to: file, options: [.atomic, .completeFileProtection])
-            #else
-            try data.write(to: file, options: .atomic)
-            #endif
+            try WalletJournalDurability.write(JSONEncoder().encode(next), to: file)
             hadJournal = true
-            let handle = try FileHandle(forWritingTo: file)
-            defer { try? handle.close() }
-            try handle.synchronize()
             records = next
         } catch {
             // A write may have reached disk before an error. Never keep accepting reservations in memory.
@@ -121,7 +115,7 @@ actor WalletUSDTTransferJournal {
         guard FileManager.default.fileExists(atPath: file.path) || (!hadJournal && records.isEmpty) else {
             throw WalletUSDTTransferError.unavailable
         }
-        poisoned = false; loaded = false
+        poisoned = false
         try load()
     }
     func cancelBeforePublication(_ id: UUID) throws {
@@ -177,7 +171,8 @@ actor WalletUSDTTransferJournal {
             switch (current, stage) {
             case let (a, b) where a == b: break
             // Legacy reverted may have been reorganized; only a freshly finalized outcome may correct it.
-            case (.reverted, .confirmed) where next[index].finalityVerified != true:
+            case (.reverted, .confirmed) where next[index].finalityVerified != true,
+                 (.confirmed, .reverted) where next[index].finalityVerified != true:
                 next[index].stage = stage
             case (.prepared, .resultUnknown), (.reserved, .resultUnknown), (.reserved, .acknowledged),
                  (.reserved, .confirmed), (.reserved, .reverted),

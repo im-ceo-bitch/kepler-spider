@@ -35,6 +35,7 @@ struct WalletNetworkPortfolioView: View {
             List {
                 if !initialRoutePreview {
                 Section {
+                    NavigationLink("Multichain · отправка и получение") { WalletMultichainView(address: address, walletID: walletID) }
                     NavigationLink("Sepolia testnet") { WalletSepoliaTransferView(address: address, walletID: walletID) }
                     NavigationLink("Asset inventory") { WalletPublicInventoryView(address: address, walletID: walletID, solana: solanaAddress, bitcoin: bitcoinAddress) }
                 } footer: { Text("Isolated testnet transfers. No mainnet execution.") }

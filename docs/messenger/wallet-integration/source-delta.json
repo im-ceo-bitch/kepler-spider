@@ -1,0 +1,114 @@
+{
+  "Console/ConsoleApp.swift": {
+    "after": "870ac38d11c931fedd9e192710992f11dbffdaf00dd15b8ad4a9b3513552659f",
+    "before": "79f9fac9e337372ad5d312182d79e48721a86106bcd792c442c04c2fc493fb8d"
+  },
+  "Console/Features/Wallet/WalletHomeView.swift": {
+    "after": "2109dc5ea7530479ab65d7e2149c3c2af8f0089e577bb4bfa8bd0fc1fa94044f",
+    "before": "57104aa84ce2f6035f9d3b85874b25375760466ad16a5501f7c11e5010a40ef2"
+  },
+  "Console/Features/Wallet/WalletNetworkPortfolioView.swift": {
+    "after": "b299c51501f491ab21b930129f23fe2e1b1c4fda758c91c96ce144f8daefb02e",
+    "before": "8beb2d14bcf2a9417609f92387548f7264a50e821487737acb0b44dbfa4f3981"
+  },
+  "Console/Features/Wallet/WalletSecurityCenterView.swift": {
+    "after": "7a859e9ae1cce80e408e6bafa297012c7991fa6d69faa0af1e4fe0ec2083bc1d",
+    "before": "902a5cf91be3bb0eb6eb8d087781a6414ac364bfb9b69424e1d774f0d4e21c2f"
+  },
+  "Console/Features/Wallet/WalletSendFlowView.swift": {
+    "after": "380c5435dfd7ca5fd098160c9d89db1cab234d6317e3167846db50343ef0f308",
+    "before": "b62d7e993df1091ce9a648f9781f053d0715c6a77d0dc1fd585af2ebe9604b0f"
+  },
+  "Console/Resources/en.lproj/Localizable.strings": {
+    "after": "508ab8658e2fbfd15844cd88894f9330146f2b804e9a481e21e5ceaf8aef08aa",
+    "before": "731ba577eda5679b19d424ebbae7651bf02ef68b41168d9c5c07ebd32fce489b"
+  },
+  "Console/Resources/ru.lproj/Localizable.strings": {
+    "after": "103ce1921761bf6144679127027c55a5cd43d4ddcdce35d80630256e8ce512fd",
+    "before": "c3b4c19b9a304b9ff2d9e9ac7c23ebfa7d1afe7da0051b946db0a4e0e665fc99"
+  },
+  "Console/WalletCore/WalletAddressValidator.swift": {
+    "after": "a290397e8ac64bb4e8811fcc36c69fbe0e2ea2bb3afeda8687929aced180b53f",
+    "before": "76fa72c4509ee5f7b0ea4bd51cd147aca23990b0cf79f87044eab523199b9c63"
+  },
+  "Console/WalletCore/WalletEVMUnsignedIntent.swift": {
+    "after": "5b1a6ce96d44e6a897057306a8b81469b838fbe320b18c42761c7c6529b72f1b",
+    "before": "e3920ed100e19aaf4ca77cd10d93beb5276506787e705bf991ced60ed34081bb"
+  },
+  "Console/WalletCore/WalletEthereumSignature.swift": {
+    "after": "bc80fb81c0bb399631e1a5733070049d01557e8be7aabb029783b32efd4d50f5",
+    "before": "7603ebc49e456aff226867d9b744c79294eaa4d9a7c7d4204bdc764ba160446c"
+  },
+  "Console/WalletCore/WalletNetworkExpansion.swift": {
+    "after": "7a2eef349d79c7542f01c62e388d41cda1b00cd645b8768b75659bf020df7ff7",
+    "before": "cb6ebf7764012fe0230e886b0a23f223851cfd1a2dcbe0f68d4827b76d3726a4"
+  },
+  "Console/WalletCore/WalletUSDTPublication.swift": {
+    "after": "7bc48b34006b892603cad82fd44f9b930be71879600c8bf172309d04b8a5fd9b",
+    "before": "6a07b59a881437be98dbefb8edb0f1547cb892efac1a4b7742e03660aa90a402"
+  },
+  "Console/WalletCore/WalletUSDTTransferJournal.swift": {
+    "after": "7c0fd0000aa5b00260d798c4a5861ed01bc4b8c25dfeccc57d9057e1193019a6",
+    "before": "29e7f8d61e2ab8a4399cf6aa12528235110e2508aa65bf4c303037f57caa803c"
+  },
+  "Console/WalletCore/WalletUSDTTransferStore.swift": {
+    "after": "ee112c8447fa94e3bcb7bf0a459a8abb7bfd2bf365c6d95ccbb7030166cfa224",
+    "before": "d1742ef8b28ee71f01b710fa1bee77b028ecf65b03804b72636761dbf0f66911"
+  },
+  "Console/WalletRootView.swift": {
+    "after": "ea5e8096fa65886a4cc527f38d577f5994cabaddaa46d406df84b4117aeadef3",
+    "before": "bb4eb139c84a577f72c734d07a3d79445b6adfa47181031a07db471d9170ff78"
+  },
+  "Tests/WalletUSDTSigningIntegrationTests.swift": {
+    "after": "1f0f5f4e6a407403b99ea94091f15b60d7a76f55af9ea3b85d0e316c976cb8fe",
+    "before": "49cdd142bb9b2b7ebd4c2136f39d9cf9f53791e54dcfa62e6517b925b2c1675c"
+  },
+  "ci/check_usdt_signing.sh": {
+    "after": "b988ca58030d86fdfc50204301ddf8cef4af12fdec478b30880a2a6c528bc7a8",
+    "before": "7af172be5d3cebfa107229489549aade820787f079a9607fcd339a86657e7fb1"
+  },
+  "ci/tests/test_spyder_live_release.py": {
+    "after": "75df7a1c174ea27601f07b750a8b0a87505c9cee701467f19a7c27ad307cafe8",
+    "before": "543fda6e5e3cf36512572d7a2953c37ae2133dec651e5126d505fdf5fc74fcb9"
+  },
+  "ci/tests/test_spyder_p3_transaction_ux.py": {
+    "after": "d732dd2cd2d7e9995a25a9da6047bf8adcfce22eb2b9150837e0ce71b3b0f041",
+    "before": "7e2a37818721210ebe581d43da7b0f4c9da08018fdf78c472d2626a61941794f"
+  },
+  "ci/tests/test_wallet_address_book_next.py": {
+    "after": "96c83ee6ad422b992ca0800358c652cedd64743762248ca94e6438e98400eb4b",
+    "before": "dd0301731dd0155d0c98116977ea59e8bbac87fb703d8b2ca230e3d6b4bd4862"
+  },
+  "ci/tests/test_wallet_presentation_v2.py": {
+    "after": "41806d477457aa73e59a0bc694b9ecc53135e59c3e28872f41be35236b03747f",
+    "before": "5b48af701704b7b4c6a266acc1e14e7c0ed272fd53565292b59b679ec084cd36"
+  },
+  "ci/tests/test_wallet_usdt_publication.py": {
+    "after": "a3180c3eea28b87ee276cdf13f407e2cbea955f62b7c89a88618578211a0a4e1",
+    "before": "bcfae279b6bc04116afa375a664d284a23a048b00c7fc4b95aaf39c495bf4289"
+  },
+  "ci/tests/wallet_security_foundation_driver.swift": {
+    "after": "5b3cc7bbe1d90e559a2021ccf969ce74ad5e75824de37aeeaddf8483e4025479",
+    "before": "e10511c4bffbcf7412356eb0908cd707daa0364b37fafe2614ca945fecc94e65"
+  },
+  "ci/tests/wallet_usdt_publication_driver.swift": {
+    "after": "64a8031ef5aa300b1c01f164a750c5ec6611266e7e918baa8dd658dd05a500ab",
+    "before": "92aa010a2d52e392efa0e2aec18d8ee5ec6a7ad2825ed3bb99aa3003c456bbed"
+  },
+  "ci/verify_messenger_block09.py": {
+    "after": "d53da24e08a4e60611641501470f4a7d72c1325d4d990dff2058bb66b799b639",
+    "before": "2982f54d8d54f427656c68f8954d54297a260bbd522dad7f0fe4023e59da9b4b"
+  },
+  "modules/spyder-communication/tools/verify_block10.sh": {
+    "after": "35f1f14fd3cd85fe952dd08fb647063e3d11721e7b4e2c364712e5be9dd21898",
+    "before": "1664399ad2e83d8ae2311972b69f9d2415106da4802e5d80d99ff51c8b9fa2ed"
+  },
+  "tests/test_wallet_block12_integrity.py": {
+    "after": "0fbe66c9754fc54420463c5dff023d0c253e9c626d76e28b98c864daee11391d",
+    "before": "0877356add4aff168317e5cd0ff2456a2299a1967478b37bcd8f267f96d3edc3"
+  },
+  "tests/test_wallet_block34_integrity.py": {
+    "after": "1924634b5dfa49dd651426de5a4fd63d3d0e5553af8040f534e4cb9e40bf40ca",
+    "before": "81d61ea84b906dffdd6949bbd435c7116faa2ba338828a8d1dc1b2f72631ae00"
+  }
+}

@@ -416,7 +416,11 @@ struct WalletRootView: View {
     private func modalView(_ modal: WalletModal) -> some View {
         switch modal {
         case .send:
-            WalletSendFlowView(preselected: sendChain)
+            if let sendChain, sendChain != .ethereum {
+                WalletNativeTransferView(kind: sendChain == .bitcoin ? .btc : .sol)
+            } else {
+                WalletSendFlowView(preselected: sendChain)
+            }
         case .request:
             WalletTransferView(isRequest: true, contact: selectedContact)
         case .devnetTransfer:

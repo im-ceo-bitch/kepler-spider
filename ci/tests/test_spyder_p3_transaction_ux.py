@@ -40,7 +40,9 @@ class P3TransactionUXChecks(unittest.TestCase):
 
     def test_transaction_status_remains_interactive_after_submission(self):
         flow = swift('Console/Features/Wallet/WalletSendFlowView.swift')
-        self.assertIn('if let submitted {\n                        WalletCard {\n                            SpyderTransferStatusView', flow)
+        self.assertIn('if submitted.isStandalone {', flow)
+        self.assertIn('WalletDirectTransferStatusView(record:', flow)
+        self.assertIn('SpyderTransferStatusView(transfer:', flow)
         self.assertNotIn('.disabled(transfers.busy || submitted != nil)', flow)
         self.assertIn('chatRecipient == nil ? "Готово" : "Вернуться в чат"', flow)
 

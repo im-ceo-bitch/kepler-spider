@@ -18,7 +18,10 @@ class Block34Integrity(unittest.TestCase):
         # is now a router. Verify the real enforcement module, not a stale path.
         router = source('server/src/index.mjs')
         s = source('server/src/chat.mjs')
-        self.assertIn('chatWorker.fetch', router)
+        self.assertNotIn('chatWorker.fetch', router)
+        self.assertIn('legacy_messenger_retired', router)
+        self.assertIn('class ChatHub extends RetiredMessengerObject', router)
+        self.assertIn('walletPushFetch(request, env)', router)
         self.assertIn('plaintext_protocol_retired', s)
         self.assertIn("if(path==='/v1/messages')", s)
         self.assertIn('!Object.hasOwn(value,\'text\')', s)

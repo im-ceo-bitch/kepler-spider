@@ -82,7 +82,7 @@ enum WalletAddressValidator {
         }
     }
 
-    private static func decodeBase58(_ value: String) -> [UInt8]? {
+    static func decodeBase58(_ value: String) -> [UInt8]? {
         let alphabet = Array("123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz")
         guard !value.isEmpty && value.count <= 60 else { return nil }
         var result: [UInt8] = [] // big-endian magnitude, excluding leading zeros
@@ -142,7 +142,7 @@ enum WalletAddressValidator {
         return chk
     }
 
-    private static func convertFiveToEight(_ data: [Int]) -> [UInt8]? {
+    static func convertFiveToEight(_ data: [Int]) -> [UInt8]? {
         var accumulator = 0
         var bits = 0
         var result: [UInt8] = []
@@ -162,4 +162,21 @@ enum WalletAddressValidator {
 
 private extension String {
     var isASCII: Bool { unicodeScalars.allSatisfy { $0.value < 128 } }
+}
+
+/// Accept only a plain Ethereum address or an explicit chain-1 address URI.
+/// No amounts, contract calls, ENS, payment parameters or external URL opening.
+enum WalletEthereumRecipientQR {
+    static func address(_ raw: String) -> String? {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.utf8.count <= 80 else { return nil }
+        let candidate: String
+        if value.hasPrefix("ethereum:") {
+            let body = String(value.dropFirst("ethereum:".count))
+            guard body.hasSuffix("@1") else { return nil }
+            candidate = String(body.dropLast(2))
+        } else { candidate = value }
+        guard candidate.utf8.count == 42, WalletAddressValidator.check(candidate, for: .ethereum) == .valid else { return nil }
+        return candidate
+    }
 }

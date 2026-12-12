@@ -20,6 +20,40 @@ block02=json.loads((root/'docs/messenger/direct-network/source-delta.json').read
 block03=json.loads((root/'docs/messenger/mailbox-network/source-delta.json').read_text())
 block04=json.loads((root/'docs/messenger/push-media/source-delta.json').read_text())
 block05=json.loads((root/'docs/messenger/production-security/source-delta.json').read_text())
+# Wallet 01–05 integration: exact per-file superseding hashes, not a bypass.
+wallet=json.loads((root/'docs/messenger/wallet-integration/source-delta.json').read_text())
+approved_wallet_paths={
+    'Console/ConsoleApp.swift',
+    'Console/Features/Wallet/WalletHomeView.swift',
+    'Console/Features/Wallet/WalletNetworkPortfolioView.swift',
+    'Console/Features/Wallet/WalletSecurityCenterView.swift',
+    'Console/Features/Wallet/WalletSendFlowView.swift',
+    'Console/Resources/en.lproj/Localizable.strings',
+    'Console/Resources/ru.lproj/Localizable.strings',
+    'Console/WalletCore/WalletAddressValidator.swift',
+    'Console/WalletCore/WalletEVMUnsignedIntent.swift',
+    'Console/WalletCore/WalletEthereumSignature.swift',
+    'Console/WalletCore/WalletNetworkExpansion.swift',
+    'Console/WalletCore/WalletUSDTPublication.swift',
+    'Console/WalletCore/WalletUSDTTransferJournal.swift',
+    'Console/WalletCore/WalletUSDTTransferStore.swift',
+    'Console/WalletRootView.swift',
+    'Tests/WalletUSDTSigningIntegrationTests.swift',
+    'ci/check_usdt_signing.sh',
+    'ci/tests/test_spyder_live_release.py',
+    'ci/tests/test_spyder_p3_transaction_ux.py',
+    'ci/tests/test_wallet_address_book_next.py',
+    'ci/tests/test_wallet_usdt_publication.py',
+    'ci/tests/wallet_security_foundation_driver.swift',
+    'ci/tests/wallet_usdt_publication_driver.swift',
+    'tests/test_wallet_block12_integrity.py',
+    'tests/test_wallet_block34_integrity.py',
+    'ci/tests/test_wallet_presentation_v2.py',
+}
+# The recovery ledger also pins these two verifier files.
+recovery_only_paths={'ci/verify_messenger_block09.py', 'modules/spyder-communication/tools/verify_block10.sh'}
+assert set(wallet)==approved_wallet_paths|recovery_only_paths
+assert approved_wallet_paths<=set(base) and not recovery_only_paths&set(base)
 errors=[]
 for name, digest in base.items():
     p=root/name
@@ -49,10 +83,15 @@ for name, digest in base.items():
         row=block05[name]
         if row['before']!=expected: errors.append(name+' wrong Block 05 baseline')
         expected=row['after']
+    if name in wallet:
+        row=wallet[name]
+        if row['before']!=expected: errors.append(name+' wrong wallet integration baseline')
+        expected=row['after']
     if expected is None:
         if p.exists() or p.is_symlink(): errors.append(name+' absent in supplied snapshot')
     elif not p.is_file() or not p.resolve().is_relative_to(root.resolve()) or hashlib.sha256(p.read_bytes()).hexdigest()!=expected:errors.append(name)
 changed=set(delta)|set(from_snapshot)|set(cutover)|(set(block02)&set(base))|(set(block03)&set(base))|(set(block04)&set(base))|(set(block05)&set(base))
+changed |= approved_wallet_paths
 print(f'Baseline: {len(base)-len(changed)} original hashes; {len(changed)} explicit replacements; {len(errors)} unexpected')
 for e in errors:print(e)
 sys.exit(bool(errors))

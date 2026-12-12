@@ -7,6 +7,11 @@ xcodebuild test -project Console.xcodeproj -scheme Console \
   -destination "platform=iOS Simulator,id=$simulator_id" \
   -only-testing:ConsoleTests/WalletEVMSigningTests \
   -only-testing:ConsoleTests/WalletUSDTSigningIntegrationTests \
+  -only-testing:ConsoleTests/WalletProductionRecoveryTests \
+  -only-testing:ConsoleTests/WalletTronSigningIntegrationTests \
+  -only-testing:ConsoleTests/WalletNativeTransferSigningTests \
+  -only-testing:ConsoleTests/WalletMultichainSigningTests \
+  -only-testing:ConsoleTests/WalletEVMSepoliaSigningTests \
   -only-testing:ConsoleTests/SpyderChatPaymentTests \
   -only-testing:ConsoleTests/WalletRecoveryParityTests \
   -only-testing:ConsoleTests/SpyderTouchHandshakeTests \

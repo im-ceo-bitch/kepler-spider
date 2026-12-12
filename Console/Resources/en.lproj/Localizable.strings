@@ -921,3 +921,63 @@
 "Не удалось активировать кошелёк" = "Could not activate Wallet";
 "Новый мессенджер ещё не готов к использованию в режиме без кошелька. Старый сервер чатов не подключается в этом режиме." = "The new messenger is not yet ready in wallet-free mode. The legacy chat server is not used in this mode.";
 "Сначала подтвердите локальный Spyder ID. При несовпадении данных восстановите исходную личность; существующие ключи не удалены." = "First confirm your local Spyder ID. If the data does not match, recover the original identity; existing keys have not been deleted.";
+
+/* Ethereum Transaction Engine 01 */
+"Подтвердить и отправить ETH" = "Confirm and send ETH";
+"Подтвердить и отправить USDC" = "Confirm and send USDC";
+"Проверяется история…" = "Checking transaction history…";
+"ETH, USDT и USDC в Ethereum Mainnet: проверьте адрес, сумму и максимальную комиссию. Другие сети пока доступны только для предпросмотра." = "ETH, USDT and USDC on Ethereum Mainnet: check the address, amount and maximum fee. Other networks are preview-only for now.";
+"Сканировать QR" = "Scan QR";
+"После системной авторизации подписанная транзакция будет передана в Ethereum. Отменить её нельзя; комиссия оплачивается в ETH." = "After system authentication, the signed transaction will be submitted to Ethereum. It cannot be undone; fees are paid in ETH.";
+"Отправить в Ethereum Mainnet?" = "Send on Ethereum Mainnet?";
+"Адрес Ethereum" = "Ethereum address";
+"Подготовлено, не отправлено" = "Prepared, not sent";
+"Результат отправки неизвестен" = "Submission outcome unknown";
+"Принято RPC или обнаружено в сети · ожидание финализации" = "Acknowledged by RPC or observed on-chain · awaiting finality";
+"Финализировано в Ethereum" = "Finalized on Ethereum";
+"Ошибка в блоке · ожидание финализации" = "Execution failed in block · awaiting finality";
+"Сеть могла списать комиссию в ETH." = "The network may have charged a fee in ETH.";
+"Не повторяйте перевод, пока результат не подтверждён." = "Do not repeat the transfer until its outcome is confirmed.";
+"Детали Ethereum Mainnet" = "Ethereum Mainnet details";
+"Локальный журнал отправки · Ethereum" = "Local outgoing journal · Ethereum";
+"Записи могут также отображаться в истории провайдера." = "Entries may also appear in the provider history.";
+"Проверяем статус…" = "Checking status…";
+"Обновить статус" = "Refresh status";
+
+/* Wallet native transfers — Block 03 */
+"Bitcoin · BTC" = "Bitcoin · BTC";
+"Solana · SOL / SPL" = "Solana · SOL / SPL";
+"Ethereum · ETH / ERC-20" = "Ethereum · ETH / ERC-20";
+"ETH, USDT и USDC в Ethereum Mainnet: проверьте адрес, сумму и максимальную комиссию. BTC, SOL и SPL доступны через выбор сети на главной." = "ETH, USDT and USDC on Ethereum Mainnet: review the address, amount and maximum fee. Choose BTC, SOL or SPL from the wallet home.";
+"Проверка реквизитов" = "Review transfer details";
+"Перевод необратим. Сверьте полный адрес, сеть и сумму. Расчёт ограничен по времени." = "Transfers are irreversible. Check the full address, network and amount. The quote expires shortly.";
+"Сдача возвращается на текущий адрес отправителя." = "Change returns to the current sender address.";
+"Подтвердить перевод" = "Confirm transfer";
+"Изменить" = "Edit";
+"Сканировать адрес" = "Scan address";
+"Mint SPL-токена" = "SPL token mint";
+"Обычный SPL Token Program. У получателя уже должен быть один активный токен-аккаунт для этого mint. Символ токена не удостоверяет его подлинность." = "Standard SPL Token Program. The recipient must already have one active token account for this mint. A token symbol does not prove authenticity.";
+"Сумма" = "Amount";
+"Рассчитать комиссию" = "Calculate fee";
+"Исходящие переводы" = "Outgoing transfers";
+"Проверить статусы" = "Check statuses";
+"Нет локальных записей." = "No local records.";
+"Только подтверждённые UTXO. Адреса Legacy, SegWit и Taproot. Не Lightning." = "Confirmed UTXOs only. Legacy, SegWit and Taproot addresses. No Lightning.";
+"Переводы SOL и обычных SPL-токенов. Не Token-2022." = "SOL and standard SPL token transfers. No Token-2022.";
+"Открыть кошелёк" = "Open wallet";
+"Предыдущая операция не подтверждена. Новый перевод заблокирован." = "Previous transfer is not confirmed. New transfers are blocked.";
+"Отправить в основной сети?" = "Send on mainnet?";
+"Подтвердить через Face ID / код" = "Confirm with Face ID / passcode";
+"Проверка…" = "Checking…";
+
+/* Wallet block 05 diagnostics */
+"Диагностика восстановления и переводов" = "Recovery and transfer diagnostics";
+"Проверка восстановления" = "Recovery check";
+"Адреса вычисляются локально из защищённой фразы. Это не проверка восстановления на другом устройстве и не гарантия сохранности средств." = "Addresses are derived locally from the protected phrase. This does not verify restoration on another device or guarantee the safety of funds.";
+"Незавершённые переводы" = "Unresolved transfers";
+"Проверяются только локальные журналы. Пустой журнал не означает отсутствие транзакций в сети или на другом устройстве. Не повторяйте неопределённые переводы." = "Only local journals are checked. An empty journal does not rule out transactions on the network or another device. Do not repeat uncertain transfers.";
+"В локальном журнале нет незавершённых записей" = "No unresolved entries in the local journal";
+"Проверить журнал и статусы" = "Check journal and statuses";
+"Проверить адреса через Face ID / код" = "Verify addresses with Face ID / passcode";
+"Диагностика" = "Diagnostics";
+"Ожидает проверки финализации" = "Awaiting finality verification";

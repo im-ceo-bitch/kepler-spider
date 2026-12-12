@@ -1,8 +1,9 @@
 import SwiftUI
 import UIKit
+import AVFoundation
 
-/// Reviewed USDT ERC-20 chat transfers use the isolated signer and durable publication service.
-/// ETH/USDC and generic manual-address sends remain read-only previews.
+/// Ethereum Mainnet transfers share the same isolated signer and durable publication journal.
+/// Unsupported networks remain read-only previews.
 struct WalletSendFlowView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -25,6 +26,9 @@ struct WalletSendFlowView: View {
     @State private var amount = ""
     @State private var reviewing = false
     @State private var confirmUSDT = false
+    @State private var confirmManual = false
+    @State private var showQR = false
+    @State private var qrError: String?
     @State private var approvedWalletID: String?
     @State private var submitted: WalletUSDTTransferRecord?
     // A single approval attempt may have an uncertain network outcome. Never offer an immediate retry.
@@ -63,12 +67,28 @@ struct WalletSendFlowView: View {
             receiver: context.peerID, server: chat.serverAddress)
     }
 
+    private var canSendManual: Bool {
+        chatRecipient == nil && selected == .ethereum && access.financialServiceReady && access.unlocked &&
+        approvedWalletID == access.activeWalletID && recipientValid && !suspiciousRecipient &&
+        submitted == nil && !sendAttempted && evmQuote?.matches(sender: chains.address(for: .ethereum) ?? "",
+            recipient: normalizedRecipient, amount: amount.replacingOccurrences(of: ",", with: "."), asset: evmAsset) == true
+    }
+    private var canSend: Bool { canSendUSDT || canSendManual }
+
     private var primaryButtonTitle: String {
         if transfers.busy || submissionPending { return "Подтверждение и отправка…" }
         if submitted != nil { return chatRecipient == nil ? "Готово" : "Вернуться в чат" }
         if sendAttempted { return "Готово" }
         if quoteLoading { return "Проверка сети…" }
-        if reviewing { return canSendUSDT ? "Подтвердить и отправить USDT" : "Изменить реквизиты" }
+        if reviewing && transfers.refreshing && canSend { return "Проверяется история…" }
+        if reviewing {
+            guard canSend else { return "Изменить реквизиты" }
+            switch evmAsset {
+            case .eth: return "Подтвердить и отправить ETH"
+            case .usdt: return "Подтвердить и отправить USDT"
+            case .usdc: return "Подтвердить и отправить USDC"
+            }
+        }
         return "Проверить реквизиты"
     }
 
@@ -100,6 +120,7 @@ struct WalletSendFlowView: View {
     private func clearQuote() {
         if transfers.busy { transfers.cancelAuthorization() }
         confirmUSDT = false
+        confirmManual = false
         quoteTask?.cancel(); quoteTask = nil
         quoteGeneration = UUID()
         evmQuote = nil
@@ -158,14 +179,14 @@ struct WalletSendFlowView: View {
                     }.accessibilityHidden(true)
                     Label(LocalizedStringKey(reviewing ? "Проверка реквизитов" : (chatRecipient == nil ? "Подготовить перевод" : "Перевод в чате")), systemImage: reviewing ? "checkmark.shield" : "arrow.up.right")
                         .font(.title2.weight(.semibold))
-                    Text(chatRecipient == nil ? "Здесь можно проверить адрес, сумму и комиссию. Отправка средств с произвольного адреса недоступна." : "Отправка USDT доступна только с подтверждёнными реквизитами собеседника.")
+                    Text(LocalizedStringKey(chatRecipient == nil ? "ETH, USDT и USDC в Ethereum Mainnet: проверьте адрес, сумму и максимальную комиссию. BTC, SOL и SPL доступны через выбор сети на главной." : "Отправка USDT доступна только с подтверждёнными реквизитами собеседника."))
                         .font(.subheadline).foregroundStyle(WalletTheme.secondary)
                     Label(submitted != nil ? "Результат перевода" : (sendAttempted ? "Результат попытки" : (reviewing ? "Шаг 2 из 2 · Проверка" : "Шаг 1 из 2 · Реквизиты")),
                           systemImage: reviewing ? "checkmark.circle" : "1.circle")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(WalletTheme.secondary)
                         .accessibilityAddTraits(.isHeader)
-                    if !reviewing && submitted == nil {
+                    if !reviewing && submitted == nil && !sendAttempted {
                     WalletCard {
                         VStack(alignment: .leading, spacing: 16) {
                             Text("Актив и сеть").font(.system(size: 14, weight: .semibold))
@@ -174,7 +195,7 @@ struct WalletSendFlowView: View {
                                     .font(.headline)
                             } else {
                             Picker("Актив", selection: $selected) {
-                                ForEach(SpyderChain.allCases) { chain in
+                                ForEach([SpyderChain.ethereum]) { chain in
                                     Label(chain.name + " · " + chain.ticker, systemImage: chain.symbol).tag(chain)
                                 }
                             }
@@ -233,6 +254,14 @@ struct WalletSendFlowView: View {
                                 .textContentType(.none)
                                 .font(.system(size: 14, design: .monospaced))
                                 .onChange(of: recipient) { _, _ in clearQuote() }
+                            #if canImport(VisionKit) && os(iOS) && !targetEnvironment(macCatalyst)
+                            if selected == .ethereum && SpyderPayCameraScanner.supported {
+                                Button { requestQR() } label: {
+                                    Label("Сканировать QR", systemImage: "qrcode.viewfinder").frame(minHeight: 44)
+                                }.buttonStyle(.plain)
+                            }
+                            #endif
+                            if let qrError { Text(qrError).font(.footnote).foregroundStyle(WalletTheme.secondary) }
                             let recipientActions = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
                             recipientActions {
                                 Button {
@@ -308,12 +337,14 @@ struct WalletSendFlowView: View {
                                     Label("Сетевая комиссия не рассчитана", systemImage: "exclamationmark.shield")
                                         .font(.footnote).foregroundStyle(.orange)
                                 }
-                                Label(chatRecipient?.payment.asset == .usdtEthereum
-                                    ? "После Face ID перевод будет отправлен в Ethereum. Отменить его нельзя; комиссия списывается в ETH."
-                                    : "Это предпросмотр. Отправка выбранного актива здесь недоступна.",
-                                    systemImage: canSendUSDT ? "exclamationmark.shield" : "info.circle")
+                                if !sendAttempted {
+                                Label(LocalizedStringKey(canSend
+                                    ? "После системной авторизации подписанная транзакция будет передана в Ethereum. Отменить её нельзя; комиссия оплачивается в ETH."
+                                    : "Это предпросмотр. Отправка выбранного актива здесь недоступна."),
+                                    systemImage: canSend ? "exclamationmark.shield" : "info.circle")
                                     .font(.footnote)
-                                    .foregroundStyle(canSendUSDT ? Color.orange : WalletTheme.secondary)
+                                    .foregroundStyle(canSend ? Color.orange : WalletTheme.secondary)
+                                }
                                 if selected == .ethereum {
                                     Text("Адрес проверен по формату и EIP-55 для смешанного регистра. Перед отправкой всё равно сверяйте его с получателем.")
                                         .font(.caption).foregroundStyle(.orange)
@@ -323,8 +354,12 @@ struct WalletSendFlowView: View {
                     }
                     if let submitted {
                         WalletCard {
-                            SpyderTransferStatusView(transfer: SpyderTransferEnvelope(requestID: submitted.requestID,
-                                txHash: submitted.txHash, intent: submitted.intent, submittedAt: submitted.submittedAt, binding: submitted.binding, authorizationSignature: submitted.authorizationSignature))
+                            if submitted.isStandalone {
+                                WalletDirectTransferStatusView(record: transfers.records.first(where: { $0.id == submitted.id }) ?? submitted)
+                            } else {
+                                SpyderTransferStatusView(transfer: SpyderTransferEnvelope(requestID: submitted.requestID,
+                                    txHash: submitted.txHash, intent: submitted.intent, submittedAt: submitted.submittedAt, binding: submitted.binding, authorizationSignature: submitted.authorizationSignature))
+                            }
                         }
                         Text("Попытка сохранена. Статус проверяется по хешу; повторная отправка автоматически не выполняется.")
                             .font(.footnote).foregroundStyle(.secondary)
@@ -345,7 +380,7 @@ struct WalletSendFlowView: View {
                             .foregroundStyle(.orange)
                             .font(.footnote)
                     }
-                    if !reviewing && submitted == nil {
+                    if !reviewing && submitted == nil && !sendAttempted {
                         if normalizedRecipient.isEmpty {
                             Label("Введите публичный адрес получателя.", systemImage: "info.circle")
                                 .font(.footnote).foregroundStyle(WalletTheme.secondary)
@@ -372,7 +407,9 @@ struct WalletSendFlowView: View {
                 Button {
                     if submitted != nil || sendAttempted { dismiss() }
                     else if !reviewing { prepareReview() }
+                    else if transfers.refreshing && canSend { return }
                     else if canSendUSDT { confirmUSDT = true }
+                    else if canSendManual { confirmManual = true }
                     else { clearQuote() }
                 } label: {
                     Label(LocalizedStringKey(primaryButtonTitle), systemImage: reviewing ? "lock.shield" : "arrow.right")
@@ -380,7 +417,8 @@ struct WalletSendFlowView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(transfers.busy || submissionPending || (submitted == nil && !sendAttempted && !reviewing && (!validToReview || quoteLoading)))
-                .accessibilityHint(sendAttempted ? "Закрыть проверку и просмотреть историю переводов" : (reviewing && canSendUSDT ? "Откроется отдельное подтверждение перед подписью перевода" : "Сохранённые средства не списываются без подтверждения"))
+                .disabled(reviewing && canSend && transfers.refreshing)
+                .accessibilityHint(sendAttempted ? "Закрыть проверку и просмотреть историю переводов" : (reviewing && canSend ? "Откроется отдельное подтверждение перед подписью перевода" : "Сохранённые средства не списываются без подтверждения"))
                 .padding(.horizontal, 20).padding(.vertical, 10)
                 .background(WalletTheme.canvas)
             }
@@ -406,6 +444,7 @@ struct WalletSendFlowView: View {
                         clearQuote()
                         quoteError = String(localized: "Расчёт комиссии устарел. Проверьте реквизиты заново.")
                         confirmUSDT = false
+                        confirmManual = false
                     }
                 }
                 do { try await Task.sleep(for: .seconds(1)) } catch { break }
@@ -421,6 +460,30 @@ struct WalletSendFlowView: View {
         } message: {
             Text("\(amount) USDT → \(chatRecipient?.name ?? "")\n\(normalizedRecipient)\nМаксимальная комиссия: \(evmQuote?.maxFeeETH ?? "") ETH")
         }
+        .confirmationDialog("Отправить в Ethereum Mainnet?", isPresented: $confirmManual, titleVisibility: .visible) {
+            Button("Подтвердить через Face ID / код") { sendManual() }
+        } message: {
+            Text("\(amount) \(evmAsset.rawValue) → \(normalizedRecipient)\nМаксимальная комиссия: \(evmQuote?.maxFeeETH ?? "") ETH")
+        }
+        #if canImport(VisionKit) && os(iOS) && !targetEnvironment(macCatalyst)
+        .sheet(isPresented: $showQR) {
+            NavigationStack {
+                SpyderPayCameraScanner(onToken: { value in
+                    if selected == .ethereum && chatRecipient == nil && !sendAttempted {
+                        recipient = value
+                        qrError = nil
+                    }
+                    showQR = false
+                }, onFailure: {
+                    qrError = "Камера недоступна. Вставьте адрес вручную."
+                    showQR = false
+                }, accept: { WalletEthereumRecipientQR.address($0) })
+                .navigationTitle("Адрес Ethereum")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { showQR = false } } }
+            }.spyderNativeSheetChrome()
+        }
+        #endif
         .sheet(isPresented: $showAddressBook) {
             NavigationStack {
             WalletAddressBookView(onSelect: { entry in
@@ -436,10 +499,37 @@ struct WalletSendFlowView: View {
             WalletAddressBookAddView(chain: selected, address: normalizedRecipient).spyderNativeSheetChrome()
         }
     }
-    private func sendUSDT() {
-        guard canSendUSDT, !transfers.busy, !sendAttempted, let quote = evmQuote, let recipient = chatRecipient,
+    #if canImport(VisionKit) && os(iOS) && !targetEnvironment(macCatalyst)
+    private func requestQR() {
+        qrError = nil
+        Task {
+            let granted: Bool
+            switch AVCaptureDevice.authorizationStatus(for: .video) {
+            case .authorized: granted = true
+            case .notDetermined: granted = await AVCaptureDevice.requestAccess(for: .video)
+            default: granted = false
+            }
+            guard pageVisible, selected == .ethereum, chatRecipient == nil, !reviewing else { return }
+            if granted { showQR = true }
+            else { qrError = "Разрешите доступ к камере в настройках или вставьте адрес вручную." }
+        }
+    }
+    #endif
+
+    private func sendManual() {
+        guard canSendManual, !transfers.busy, !transfers.refreshing, let quote = evmQuote,
               let sender = chains.address(for: .ethereum) else { return }
-        let walletID = access.activeWalletID, server = chat.serverAddress
+        submit(quote: quote, sender: sender, recipient: nil, server: "")
+    }
+
+    private func sendUSDT() {
+        guard canSendUSDT, !transfers.busy, !sendAttempted, !transfers.refreshing, let quote = evmQuote, let recipient = chatRecipient,
+              let sender = chains.address(for: .ethereum) else { return }
+        submit(quote: quote, sender: sender, recipient: recipient, server: chat.serverAddress)
+    }
+
+    private func submit(quote: WalletEVMQuote, sender: String, recipient: SpyderChatRecipient?, server: String) {
+        let walletID = access.activeWalletID
         do {
             let intent = try WalletEVMUnsignedIntent(quote: quote, expectedSender: sender)
             sendAttempted = true
@@ -447,14 +537,16 @@ struct WalletSendFlowView: View {
             Task {
                 let result = await transfers.send(intent: intent, quote: quote, walletID: walletID,
                     recipient: recipient, server: server, authorize: {
-                        pageVisible && scenePhase == .active && access.unlocked &&
-                        access.activeWalletID == walletID && chat.serverAddress == server && recipientContextValid && !suspiciousRecipient &&
+                        pageVisible && scenePhase == .active && access.unlocked && access.financialServiceReady &&
+                        access.activeWalletID == walletID && (recipient == nil || chat.serverAddress == server) &&
+                        recipientContextValid && recipientValid && !suspiciousRecipient && selected == .ethereum &&
+                        chains.address(for: .ethereum)?.caseInsensitiveCompare(sender) == .orderedSame &&
                         reviewing && evmQuote == quote && approvedWalletID == walletID
                     })
-                submitted = result ?? transfers.records.first(where: { $0.walletID == walletID && $0.intent == intent })
+                submitted = result ?? transfers.records.first(where: { $0.walletID == walletID && $0.intent == intent && $0.isStandalone == (recipient == nil) && $0.stage != .prepared })
                 submissionPending = false
                 if submitted != nil {
-                    await transfers.announce(chat: chat)
+                    if recipient != nil { await transfers.announce(chat: chat) }
                     await assets.refresh(addresses: chains.addresses)
                 }
                 // An unknown outcome is not permission to resubmit.

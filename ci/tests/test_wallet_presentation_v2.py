@@ -23,7 +23,7 @@ class WalletPresentationV2Tests(unittest.TestCase):
         home = (UI / 'WalletHomeView.swift').read_text()
         self.assertIn('WalletNetworkPresentation.canOpen(requestedWalletID: pendingNetworkWallet', home)
         self.assertIn('verified: chains.verifiedForReceiving, unlocked: access.unlocked, visible: isActive', home)
-        self.assertIn('if !active { pendingNetworkWallet = nil; showNetworkPortfolio = false }', home)
+        self.assertIn('if !active { nativeSheet = nil; tronSheet = nil; pendingNetworkWallet = nil; showNetworkPortfolio = false }', home)
         self.assertIn('chains.verifiedWalletID == access.activeWalletID', home)
         self.assertIn('actionButton("Обмен · расчёт"', home)
         self.assertIn('openNetworks(preview: true)', home)
