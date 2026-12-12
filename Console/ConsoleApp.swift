@@ -184,7 +184,8 @@ struct ConsoleApp: App {
             .onReceive(NotificationCenter.default.publisher(for: .spyderChatDeviceToken)) { notification in
                 guard walletAccess.financialServiceReady, walletAccess.unlocked else { return }
                 if let token = notification.userInfo?["token"] as? Data {
-                    Task { await spyderChat.registerPushToken(token) }
+                    // Wallet APNs is independent; do not hand the token to the retired chat.
+                    if !SpyderMessengerCutoverPolicy.candidate { Task { await spyderChat.registerPushToken(token) } }
                     Task { await walletPush.receiveToken(token) }
                 } else if let failure = notification.userInfo?["error"] as? String {
                     spyderChat.reportPushFailure(failure)

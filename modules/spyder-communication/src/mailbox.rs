@@ -15,6 +15,9 @@ const LEASE_MS:u64=30*24*60*60*1000;
 const MAX_MAILBOXES:i64=1024;
 const MAX_PER_BOX:i64=512;
 const MAX_GLOBAL:i64=8192;
+const MAX_BOX_BYTES:i64=16*1024*1024;
+const MAX_NODE_BYTES:i64=128*1024*1024;
+const BYTE_QUOTA:&str=include_str!("../../../docs/messenger/production-security/mailbox-byte-quota.sql");
 const MAX_BOX_RECORDS:i64=8192; // includes tombstones
 const MAX_GLOBAL_RECORDS:i64=131072;
 pub const FETCH_LIMIT:u8=4;
@@ -73,6 +76,17 @@ impl MailboxStore{
     /// Not a central authority: each independently operated node chooses its token.
     pub fn open(path:&Path,admission:&Digest32)->R<Self>{if !valid(admission){return Err("invalid admission token".into())}let conn=Connection::open(path).map_err(db_err)?;conn.execute_batch(SCHEMA).map_err(db_err)?;Ok(Self{conn,admission_hash:digest(b"SPYDER-MAILBOX-ADMISSION-V1",&[admission])})}
     pub fn purge(&mut self,now:u64)->R<()>{let now=time(now)?;let tx=self.conn.transaction().map_err(db_err)?;tx.execute("DELETE FROM packets WHERE expires<=?1",[now]).map_err(db_err)?;tx.execute("DELETE FROM mailboxes WHERE lease<=?1",[now]).map_err(db_err)?;tx.commit().map_err(db_err)}
+    /// Remote clients must never use the operator admission capability.
+    pub fn handle_network(&mut self,req:Request,now:u64)->R<Response>{
+        if matches!(&req,Request::Register{..}){return Ok(Response::Rejected)}
+        self.handle(req,now)
+    }
+    /// Operator-only destructive revocation. Stop the daemon before calling.
+    pub fn revoke_local(&mut self,read:&Digest32)->R<bool>{
+        if !valid(read){return Err("invalid capability".into())}
+        let id=mailbox_id(read);
+        Ok(self.conn.execute("DELETE FROM mailboxes WHERE id=?1",[&id[..]]).map_err(db_err)?==1)
+    }
     /// Single writer daemon. Commit before returning Stored/Deleted. A Stored
     /// response is NOT a delivery receipt and must never remove the local outbox.
     pub fn handle(&mut self,req:Request,now:u64)->R<Response>{self.purge(now)?;let now=time(now)?;let tx=self.conn.transaction().map_err(db_err)?;
@@ -89,6 +103,9 @@ impl MailboxStore{
                 let Some((writer,lease))=owner else{return Ok(Response::Rejected)};if writer.as_slice()!=&write_hash(&write)[..]{return Ok(Response::Rejected)}
                 let packet=packet_id(&mailbox,&frame);let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM packets WHERE mailbox=?1 AND id=?2)",params![&mailbox[..],&packet[..]],|r|r.get(0)).map_err(db_err)?;
                 if !exists{let local:i64=tx.query_row("SELECT COUNT(*) FROM packets WHERE mailbox=?1 AND body IS NOT NULL",[&mailbox[..]],|r|r.get(0)).map_err(db_err)?;let total:i64=tx.query_row("SELECT COUNT(*) FROM packets WHERE body IS NOT NULL",[],|r|r.get(0)).map_err(db_err)?;let records:i64=tx.query_row("SELECT COUNT(*) FROM packets WHERE mailbox=?1",[&mailbox[..]],|r|r.get(0)).map_err(db_err)?;let all:i64=tx.query_row("SELECT COUNT(*) FROM packets",[],|r|r.get(0)).map_err(db_err)?;if local>=MAX_PER_BOX||total>=MAX_GLOBAL||records>=MAX_BOX_RECORDS||all>=MAX_GLOBAL_RECORDS{return Ok(Response::Rejected)}
+                    let (local_bytes,node_bytes):(i64,i64)=tx.query_row(BYTE_QUOTA,[&mailbox[..]],|r|Ok((r.get(0)?,r.get(1)?))).map_err(db_err)?;
+                    let incoming=frame.ciphertext.len() as i64;
+                    if local_bytes+incoming>MAX_BOX_BYTES||node_bytes+incoming>MAX_NODE_BYTES{return Ok(Response::Rejected)}
                     tx.execute("INSERT INTO packets VALUES(?1,?2,?3,?4,?5)",params![&mailbox[..],&packet[..],frame.kind,&frame.ciphertext,(now+TTL_MS as i64).min(lease)]).map_err(db_err)?;}
                 Response::Stored{packet}
             },

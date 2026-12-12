@@ -220,7 +220,11 @@ struct SpyderKnownPeer: Codable, Equatable, Sendable {
         guard plan.addresses.count <= 16, plan.addresses.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 512 }) else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
         let transport: String = try await call(["op":"install_peer", "name":name, "identity":identity, "signed":try Self.object(plan.signedBinding)])
         guard !transport.isEmpty, transport.utf8.count <= 128, peers[identity].map({ $0.transport == transport }) ?? true else { throw SpyderMessengerCutoverPolicy.Failure.contextChanged }
-        for address in plan.addresses { try await ack(["op":"address", "peer":transport, "address":address]) }
+        for address in plan.addresses {
+            try Task.checkCancellation()
+            _ = try? await ack(["op":"address", "peer":transport, "address":address])
+        }
+        try Task.checkCancellation()
         let localName = try SpyderMessengerCutoverPolicy.name(own.username ?? "", prefix: false)
         try await SpyderPrekeyWait.untilReady {
             try await self.call(["op":"ensure_session", "peer":transport, "local_name":localName])
@@ -234,6 +238,14 @@ struct SpyderKnownPeer: Codable, Equatable, Sendable {
     }
     private func contact(_ peer: String) throws -> Contact {
         try check(); guard let c = peers[peer] else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }; return c
+    }
+    /// Trusted local provisioning only. Never pass a public directory response here.
+    /// Rust validates exact peer, node pins and capabilities, and seals the plan in SQLite.
+    func importMailboxPlan(_ data: Data, for peer: String) async throws {
+        let c = try contact(peer)
+        guard data.count <= 32_768, let plan = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              plan["peer"] as? String == c.transport else { throw SpyderMessengerCutoverPolicy.Failure.contextChanged }
+        try await ack(["op":"import_mailbox_plan", "plan":plan])
     }
     private func rows(_ peer: String, pages: Int) async throws -> [HistoryPage.Row] {
         let c = try contact(peer)
@@ -281,6 +293,37 @@ struct SpyderKnownPeer: Codable, Equatable, Sendable {
         let commit: Commit = try await call(["op":"send", "peer":c.transport, "text":text, "client_id":clientID])
         guard commit.committed, !commit.id.isEmpty else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
         notify()
+    }
+    // Pilot attachment API, intentionally not enabled in the existing composer.
+    // A retry MUST use the same 32-character lowercase client ID and bytes.
+    enum AttachmentKind: String, Codable { case photo, video, document, voice }
+    struct AttachmentProgress: Decodable { let missing: Int; let pending: Bool }
+    private struct AttachmentExport: Decodable { let filename: String; let mime: String; let kind: AttachmentKind; let data_hex: String }
+    func sendAttachment(peer: String, clientID: String, kind: AttachmentKind, filename: String, mime: String, data: Data, caption: String? = nil) async throws -> String {
+        let c = try contact(peer)
+        guard !data.isEmpty, data.count <= 1_048_576, clientID.utf8.count == 32,
+              clientID.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+        var payload: [String: Any] = ["op":"send_attachment", "peer":c.transport, "client_id":clientID, "kind":kind.rawValue, "filename":filename, "mime":mime, "data_hex":data.map { String(format: "%02x", $0) }.joined()]
+        if let caption { payload["caption"] = caption }
+        let commit: Commit = try await call(payload)
+        guard commit.committed, !commit.id.isEmpty else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+        notify(); return commit.id
+    }
+    func fetchAttachment(peer: String, id: String) async throws -> AttachmentProgress {
+        let progress: AttachmentProgress = try await call(["op":"fetch_attachment", "peer":try contact(peer).transport, "id":id])
+        guard (0...32).contains(progress.missing), progress.pending == (progress.missing > 0) else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+        return progress
+    }
+    func exportAttachment(peer: String, id: String, outgoing: Bool) async throws -> (filename: String, mime: String, kind: AttachmentKind, data: Data) {
+        let result: AttachmentExport = try await call(["op":"export_attachment", "peer":try contact(peer).transport, "id":id, "outgoing":outgoing])
+        let hex = Array(result.data_hex.utf8)
+        guard !hex.isEmpty, hex.count <= 2_097_152, hex.count.isMultiple(of: 2) else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+        func nibble(_ b: UInt8) throws -> UInt8 {
+            if (48...57).contains(b) { return b-48 }; if (97...102).contains(b) { return b-87 }; throw SpyderMessengerCutoverPolicy.Failure.unavailable
+        }
+        var data = Data(capacity: hex.count/2)
+        for i in stride(from: 0, to: hex.count, by: 2) { data.append(try (nibble(hex[i]) << 4) | nibble(hex[i+1])) }
+        return (result.filename, result.mime, result.kind, data)
     }
     func markRead(peer: String, ids: Set<String>) async throws {
         let c = try contact(peer)

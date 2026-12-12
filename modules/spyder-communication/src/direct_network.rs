@@ -1,0 +1,110 @@
+//! Pinned, independently operated relay infrastructure. Contacts are resolved
+//! by verified device bindings, not untrusted public DHT identity records.
+use libp2p::{core::transport::ListenerId, multiaddr::Protocol, Multiaddr, PeerId, Swarm};
+use std::{collections::HashSet, time::{Duration, Instant}};
+use crate::transport::{self, Behaviour};
+
+const RETRY: Duration = Duration::from_secs(30);
+fn direct_endpoint(parts: &[Protocol<'_>]) -> bool {
+    if parts.len() != 2 && parts.len() != 3 { return false; }
+    let host_ok = match &parts[0] {
+        Protocol::Ip4(_) | Protocol::Ip6(_) => true,
+        Protocol::Dns(s) | Protocol::Dns4(s) | Protocol::Dns6(s) => {
+            let host = s.trim_end_matches('.').to_ascii_lowercase();
+            !host.is_empty() && host != "workers.dev" && !host.ends_with(".workers.dev")
+        }
+        _ => false,
+    };
+    host_ok && match &parts[1..] {
+        [Protocol::Tcp(port)] => *port != 0,
+        [Protocol::Udp(port), Protocol::QuicV1] => *port != 0,
+        _ => false,
+    }
+}
+/// Untrusted directory hints may be direct addresses only, optionally ending
+/// in the exact expected peer ID. Relay paths are derived from pinned config.
+pub fn checked_peer_address(mut addr: Multiaddr, peer: PeerId) -> Result<Multiaddr,String> {
+    if addr.to_string().len() > 512 { return Err("address too long".into()); }
+    if let Some(Protocol::P2p(id)) = addr.iter().last() {
+        if id != peer { return Err("address peer mismatch".into()); }
+        addr.pop();
+    }
+    if !direct_endpoint(&addr.iter().collect::<Vec<_>>()) { return Err("invalid direct address".into()); }
+    Ok(addr)
+}
+struct Relay { peer: PeerId, endpoint: Multiaddr, listener: Option<ListenerId>, retry: Instant }
+#[derive(Default)]
+pub struct DirectNetwork { relays: Vec<Relay> }
+impl DirectNetwork {
+    pub fn new(addresses: &[String], own: PeerId) -> Result<Self,String> {
+        if addresses.len() > 4 { return Err("relay limit".into()); }
+        let mut seen = HashSet::new();
+        let mut relays = Vec::new();
+        for address in addresses {
+            if address.len() > 512 { return Err("relay address too long".into()); }
+            let mut endpoint: Multiaddr = address.parse().map_err(|_|"invalid relay address")?;
+            let Some(Protocol::P2p(peer)) = endpoint.pop() else { return Err("relay peer pin missing".into()); };
+            if peer == own || !seen.insert(peer) || !direct_endpoint(&endpoint.iter().collect::<Vec<_>>()) {
+                return Err("invalid or duplicate relay endpoint".into());
+            }
+            relays.push(Relay { peer, endpoint, listener: None, retry: Instant::now() });
+        }
+        Ok(Self { relays })
+    }
+    /// Reservations are asynchronous. A listener ID is not proof of reachability.
+    /// libp2p renews active reservations; closed listeners are retried with backoff.
+    pub fn maintain(&mut self, swarm: &mut Swarm<Behaviour>) {
+        let now = Instant::now();
+        for relay in &mut self.relays {
+            if relay.listener.is_some() || now < relay.retry { continue; }
+            relay.retry = now + RETRY;
+            let base = relay.endpoint.clone().with(Protocol::P2p(relay.peer));
+            swarm.add_peer_address(relay.peer, relay.endpoint.clone());
+            swarm.behaviour_mut().discovery.add_address(&relay.peer, relay.endpoint.clone());
+            let _ = swarm.behaviour_mut().discovery.bootstrap();
+            relay.listener = swarm.listen_on(base.with(Protocol::P2pCircuit)).ok();
+        }
+    }
+    pub fn closed(&mut self, id: ListenerId) {
+        for relay in &mut self.relays {
+            if relay.listener == Some(id) { relay.listener = None; relay.retry = Instant::now() + RETRY; }
+        }
+    }
+    pub fn checked_contact_route(&self, addr: Multiaddr, peer: PeerId) -> Result<Multiaddr,String> {
+        for relay in &self.relays {
+            let path = relay.endpoint.clone().with(Protocol::P2p(relay.peer)).with(Protocol::P2pCircuit);
+            if addr == path || addr == path.clone().with(Protocol::P2p(peer)) { return Ok(path.with(Protocol::P2p(peer))); }
+        }
+        checked_peer_address(addr, peer)
+    }
+    pub fn add_peer_routes(&self, swarm: &mut Swarm<Behaviour>, peer: PeerId) {
+        for relay in &self.relays {
+            if peer == relay.peer { continue; }
+            let path = relay.endpoint.clone().with(Protocol::P2p(relay.peer)).with(Protocol::P2pCircuit);
+            // Swarm associates this route with the verified destination PeerId.
+            // The direct path and DCUtR may be preferred by libp2p but this is
+            // not a strict guarantee that the first dial will avoid the relay.
+            transport::add_address(swarm, peer, path.with(Protocol::P2p(peer)));
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use libp2p::identity::Keypair;
+    fn id()->PeerId { Keypair::generate_ed25519().public().to_peer_id() }
+    #[test] fn pins_are_required_and_distinct() {
+        let own=id();let relay=id();let address=format!("/ip4/127.0.0.1/tcp/4001/p2p/{relay}");
+        assert!(DirectNetwork::new(&[address.clone()],own).is_ok());
+        assert!(DirectNetwork::new(&[address.clone(),address],own).is_err());
+        assert!(DirectNetwork::new(&[format!("/ip4/127.0.0.1/tcp/4001/p2p/{own}")],own).is_err());
+        assert!(DirectNetwork::new(&["/ip4/127.0.0.1/tcp/4001".into()],own).is_err());
+        assert!(DirectNetwork::new(&[format!("/dns4/a.workers.dev/tcp/4001/p2p/{relay}")],own).is_err());
+    }
+    #[test] fn contact_hints_cannot_override_peer_or_relay() {
+        let peer=id();let other=id();
+        assert!(checked_peer_address(format!("/ip4/127.0.0.1/udp/4001/quic-v1/p2p/{peer}").parse().unwrap(),peer).is_ok());
+        assert!(checked_peer_address(format!("/ip4/127.0.0.1/tcp/4001/p2p/{other}").parse().unwrap(),peer).is_err());
+        assert!(checked_peer_address(format!("/ip4/127.0.0.1/tcp/4001/p2p/{other}/p2p-circuit/p2p/{peer}").parse().unwrap(),peer).is_err());
+    }
+}

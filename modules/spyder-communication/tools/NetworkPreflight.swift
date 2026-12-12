@@ -19,6 +19,7 @@ import Foundation
         }
         let config = try SpyderMessengerNetworkConfig.decode(Data(contentsOf: url))
         try config.validateFreshEnrollment()
+        guard !(config.relay_addresses ?? []).isEmpty else { throw SpyderMessengerNetworkConfig.Failure.invalid }
         print("PASS configuration schema and fresh enrollment requirements only; no network or consensus verification")
     }
 }

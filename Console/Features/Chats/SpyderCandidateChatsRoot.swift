@@ -122,7 +122,17 @@ import SwiftUI
     private var unavailable: some View {
         SIDPage {
             Label("Spider Messenger", systemImage: "message").font(.title2.bold())
-            if chat.candidateStarting { ProgressView("Проверяем Spyder ID и подключаем движок…") }
+            if !SpyderMessengerCutoverPolicy.nativeLinked {
+                Text(SpyderMessengerCutoverPolicy.Failure.nativeNotLinked.localizedDescription)
+                    .foregroundStyle(WalletTheme.secondary)
+                Text("Старый сервер сообщений отключён. Нужна сборка с Rust-движком.")
+                    .font(.footnote).foregroundStyle(WalletTheme.secondary)
+            } else if Bundle.main.url(forResource: "SpyderMessengerNetwork", withExtension: "json") == nil {
+                Text("Сетевой профиль Spyder Messenger не включён в сборку.")
+                    .foregroundStyle(WalletTheme.secondary)
+                Text("Для подключения необходима проверенная конфигурация сети Spyder.")
+                    .font(.footnote).foregroundStyle(WalletTheme.secondary)
+            } else if chat.candidateStarting { ProgressView("Проверяем Spyder ID и подключаем движок…") }
             else {
                 Text(chat.serverStatus ?? "Для подключения нужен зарегистрированный Spyder ID, доверенное устройство и подтверждённое имя .spyder.")
                     .foregroundStyle(WalletTheme.secondary)

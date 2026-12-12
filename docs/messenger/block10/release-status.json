@@ -1,12 +1,12 @@
 {
   "schema": 1,
-  "candidate": "unified-account-block05-source-candidate",
+  "candidate": "spyder-messenger-2-block05-security-pilot",
   "production_ready": false,
   "gates": [
     {
       "id": "rust",
       "state": "blocked",
-      "reason": "Changed durable session, discovery and call host require locked compilation and real integration tests"
+      "reason": "Cargo locked compilation and real integration tests not executed in this environment"
     },
     {
       "id": "license",
@@ -31,17 +31,17 @@
     {
       "id": "relay",
       "state": "blocked",
-      "reason": "Native commands accept pre-provisioned independent mailbox routes; automatic provisioning and relay receipt completion remain blocked"
+      "reason": "Local-only provisioning/revocation, connection and byte quotas prepared; private automatic first contact, lease renewal, relay receipts and network tests incomplete"
     },
     {
       "id": "media",
       "state": "blocked",
-      "reason": "Offline blob delivery, persistent MLS and live history synchronization incomplete"
+      "reason": "Bounded native attachment pilot prepared; locked Rust/Apple build, actual peer transfer, offline blob cache, UI, quotas and cleanup incomplete"
     },
     {
       "id": "calls",
       "state": "blocked",
-      "reason": "Foreground authenticated Rust call control and Swift media port prepared; locked Rust build, native WebRTC/CallKit linkage, generation-safe delegate/renderer routing, PushKit/APNs, TURN provisioning and physical calls required"
+      "reason": "Foreground signaling retained; actual WebRTC/CallKit linkage, PushKit incoming calls, TURN and physical acceptance incomplete"
     },
     {
       "id": "apple",
@@ -51,17 +51,27 @@
     {
       "id": "migration",
       "state": "blocked",
-      "reason": "Candidate known contacts revalidated on unlock; independent root storage, signed device migration, legacy history migration, cross-device restore and rollback still not validated"
+      "reason": "Legacy public router retirement prepared; existing storage retained. No actual account/history export or import, signed cross-device migration or operator sign-off"
     },
     {
       "id": "security",
       "state": "blocked",
-      "reason": "External audit, fuzzing, independent nodes, load/latency/energy and adversarial tests incomplete"
+      "reason": "Bounded mailbox bytes, connection limits and private DB files prepared. Independent audit, fuzzing, DDoS tests, load and physical acceptance outstanding"
     },
     {
       "id": "os",
       "state": "blocked",
       "reason": "Actual Spyder OS source/platform integration not supplied in this task"
+    },
+    {
+      "id": "push",
+      "state": "blocked",
+      "reason": "Operator-controlled config enrollment/revocation and route-state pruning prepared; automatic authenticated enrollment, APNs credentials and device delivery unverified"
+    },
+    {
+      "id": "legacy_retirement",
+      "state": "blocked",
+      "reason": "Wallet-only router returns 410 for old chat endpoints; no deployment, backup or migration sign-off; existing DO classes and historical storage preserved"
     }
   ]
 }

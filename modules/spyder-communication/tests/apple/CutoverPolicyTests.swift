@@ -6,10 +6,12 @@ import Foundation
         func check(_ value: Bool) { precondition(value); count += 1 }
         func rejects(_ input: String, _ prefix: Bool = false) { do { _ = try P.name(input, prefix: prefix); preconditionFailure("invalid accepted") } catch { count += 1 } }
 #if SPYDER_MESSENGER_V2
-        check(P.candidate); do { try P.requireLegacy(); preconditionFailure("legacy allowed") } catch { count += 1 }
+        check(P.nativeLinked)
 #else
-        check(!P.candidate); try P.requireLegacy(); count += 1
+        check(!P.nativeLinked)
 #endif
+        check(P.candidate)
+        do { try P.requireLegacy(); preconditionFailure("legacy allowed") } catch P.Failure.legacyDisabled { count += 1 }
         for (input, expected) in [(" ASIS.SPYDER ","asis"),("alex-1","alex-1"),("123","123")] { let result = try P.name(input, prefix: false); check(result == expected) }
         let prefix = try P.name("al", prefix: true); check(prefix == "al")
         for name in ["ab","a_b","-abc","abc-","abc.eth","аsis","@asis","root","xn--test","a/b","a b",String(repeating:"a",count:33)] { rejects(name) }

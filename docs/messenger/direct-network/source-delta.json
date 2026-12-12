@@ -1,0 +1,94 @@
+{
+  "Console/ChatLive/SpyderNativeWalletBackend.swift": {
+    "before": "f0355c62cdbc5d9653265c03db597d2de1b2bf5662cfaf6a8856368e22f1d980",
+    "after": "573a425a5e8830e4d132f7de43da3c27e7b28d39996fe71a7779191d806b8f08"
+  },
+  "Console/ChatLive/SpyderPeerDirectory.swift": {
+    "before": "ebd6d27a578137276e7dcf4214c2242208fa358477fbd8a2fd397afdad6177b3",
+    "after": "d179bf1f6d7edb0fb9814e6a102db517026fe27180840a9d9f122b667e69fbff"
+  },
+  "ci/verify_messenger_block09.py": {
+    "before": "8984b7cebffd4adeacca3ddeec3e904e7de22b0474819db640eeda68b56d72f0",
+    "after": "2f1fc5962c9bd12a039f1760ee6d087887e16ba29f09887353efdd4a20b59122"
+  },
+  "docs/messenger/direct-network/README_RU.md": {
+    "before": null,
+    "after": "2c37b34ee046408535fa4b9db8f3903de887ef10767417f3b049141680b8391b"
+  },
+  "modules/spyder-communication/Cargo.toml": {
+    "before": "1cf6723e5930283c2df3b993243b201c8e6c5c85793aa214ecdec644d518d1f3",
+    "after": "49c57747c6200dc9159bfc9850dfcc917ad7feb33083f9e5ec06776dcc9e6c2d"
+  },
+  "modules/spyder-communication/apple/SpyderMessengerNetworkConfig.swift": {
+    "before": "5885787980e7f0e794fcbae66da24a79acb606d11f6f7c1fcb77f4572ee71875",
+    "after": "a7979d3066e90e0168718a04a754d9dfaa7e13347f91aa55ff4466166115e662"
+  },
+  "modules/spyder-communication/apple/SpyderMessengerStartup.swift": {
+    "before": "5648b07c1b0b06ca9b76d9afeb5a36d4fec2015aa06ecb99cc7a13c4eae0bbbe",
+    "after": "9eb2400bfca06c0e35c8208e59743437b384cd6462e4ce7c1bdbc194981cf7e0"
+  },
+  "modules/spyder-communication/src/bin/spyder-relay.rs": {
+    "before": null,
+    "after": "d06dbe8866f91b1abbac3a3913f01019e31a18275ca9e193b6d4f3ad11bb0ae3"
+  },
+  "modules/spyder-communication/src/direct_network.rs": {
+    "before": null,
+    "after": "b081d272ef45d8d32b3c9a73ba175cca0f6cedba0ed6adcaf86fe83e50742ec8"
+  },
+  "modules/spyder-communication/src/lib.rs": {
+    "before": "1e0bfabd27ed1b474947e78185922eeb8ad7deef5f8ef129e513a5db77fc0628",
+    "after": "c0b7bbc0c84863f261860d9401e79edd65665a7f07897f867022fbc81812ba04"
+  },
+  "modules/spyder-communication/src/messaging.rs": {
+    "before": "d6ae2314469914200cc8df5b7f5ebd90308b088b38cd929e1acaa9da26848394",
+    "after": "b257787db95b8b44ed1ac41988a105bacf84a351a3efbd8d92f323acc8792cf1"
+  },
+  "modules/spyder-communication/src/messaging_transport.rs": {
+    "before": "f2bb64732a82c6c86a5dfb59ed00328f0fe2763e895a80218ddfb6460f6775a5",
+    "after": "6d5e67757541441cf19f50cf1dea2e2eb397f27cc818e61bfc997641441affa2"
+  },
+  "modules/spyder-communication/src/native_host.rs": {
+    "before": "3b27a33f4b94e2fb112a6b4a2e5c3d90d0ce003fb8b40a9ed864e6ab307ad513",
+    "after": "16523ca6b69917c6b36df42af182279af8b5fa4080e8ff3e05f5b6ea59eaee7f"
+  },
+  "modules/spyder-communication/src/relay_node.rs": {
+    "before": null,
+    "after": "cd50723c85c96b97bce1c33f5f1343a8c9b5e14430e0591c762835726248c098"
+  },
+  "modules/spyder-communication/src/runtime.rs": {
+    "before": "cca2b8355582cf98c6e176244d02eecb0512bd273d76abec3887a889a457af3e",
+    "after": "b7ab2b18681f0425eec8aedb60c0364ecddd7eb3b4006aed5ac9651b7e53ba8a"
+  },
+  "modules/spyder-communication/src/transport.rs": {
+    "before": "7355e703660e939c91d8e2edf0eaffca0a3b612b68ded07bdeacc7476dc06615",
+    "after": "64affb5aa009e64cfd3ee0679ce02767dac94989befa2e23a36a2ed41788e2ea"
+  },
+  "modules/spyder-communication/tests/apple/NetworkConfigTests.swift": {
+    "before": "735abf0f0c81eed005b36168ecbccee501d938844f1296f23923b246369299ad",
+    "after": "18c511da50f2c4eba06eb2eda933ad08bbb4acc0798cbe389bbba91c58fcbc9f"
+  },
+  "modules/spyder-communication/tests/apple/PeerDirectoryTests.swift": {
+    "before": "6ecc3bed443a650ee0f8e2ab87059a643ec06d89b3b1bf06cb404e91a71578d2",
+    "after": "e31af45173c91e9d396e2bf84273c7cc3549ce37e60446c345834d7c1a33c74c"
+  },
+  "modules/spyder-communication/tests/binding.rs": {
+    "before": "213ec12b4ff838697f3be08481a3ceb963434724ef240f1f724538458af93765",
+    "after": "4ccf34c2c0f4fd05712e7110d905722323fb227a02809f9dd96c7261393029b9"
+  },
+  "modules/spyder-communication/tests/relay_loopback.rs": {
+    "before": null,
+    "after": "e912a18fb421197d5244f6d95c2a04394f29674c3f5b6c7f73d4db59bde04357"
+  },
+  "modules/spyder-communication/tools/NetworkPreflight.swift": {
+    "before": "3f6eb8c9d63152783ebe81cbe3c69327450badfaf5790fc243560d4114225d0b",
+    "after": "e6f3b25d4a589e0f934a1b25c8b869f3dbad161020a8aab1f0e540fd7a14d77a"
+  },
+  "modules/spyder-communication/tools/test_apple_candidate.py": {
+    "before": "ad1277b7bbb5d65d864a48d085582105e37f2329b61edcc02cd8eca43cc3c9af",
+    "after": "50bf617cdd0e9cc9394d1db9dd5684fb1fa5c99a3dc9e9300a86561a99d7d341"
+  },
+  "modules/spyder-communication/tools/verify_block10.sh": {
+    "before": "709ee6c898ddadb24412acf04d211c0bd56f096487e731be06bdb64e3e8e5c7f",
+    "after": "5427a0b7581fe8b9cfec9b0d053745d4719736481200a0e6d9dd4a106f2fb9ad"
+  }
+}

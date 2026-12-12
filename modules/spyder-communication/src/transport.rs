@@ -52,8 +52,8 @@ pub fn peer_id(binding: &VerifiedBinding) -> Result<PeerId,String> {
 /// Addresses are untrusted hints; libp2p authenticates the expected PeerId.
 /// Caller must not invoke direct dialing in a metadata-protection policy.
 pub fn add_address(swarm:&mut Swarm<Behaviour>, peer:PeerId, address:Multiaddr) {
-    swarm.add_peer_address(peer, address.clone());
-    swarm.behaviour_mut().discovery.add_address(&peer,address);
+    // Contact routes stay local; never publish identity/device address records.
+    swarm.add_peer_address(peer, address);
 }
 pub fn send(swarm:&mut Swarm<Behaviour>, target:&VerifiedBinding, now_ms:u64, frame:CipherFrame) -> Result<request_response::OutboundRequestId,String> {
     if !target.usable_at(now_ms) { return Err("expired peer proof".into()); }

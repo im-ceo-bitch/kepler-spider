@@ -10,12 +10,13 @@ import SpyderCore
         let stillUnlocked: @MainActor () -> Bool = {
             wallet.isCurrentIdentity(ticket, active: active()) && !Task.isCancelled
         }
-        guard stillUnlocked(), SpyderMessengerCandidateRegistry.provider == nil,
+        guard SpyderMessengerCutoverPolicy.nativeLinked, stillUnlocked(), SpyderMessengerCandidateRegistry.provider == nil,
               let binding = try SpyderPersonalBinding.read(), binding.accountID == ticket.rootAccountID, binding.identityID == ticket.identityID,
               let file = Bundle.main.url(forResource: "SpyderMessengerNetwork", withExtension: "json") else {
             throw SpyderMessengerCutoverPolicy.Failure.unavailable
         }
         let config = try SpyderMessengerNetworkConfig.decode(Data(contentsOf: file))
+        guard !(config.relay_addresses ?? []).isEmpty else { throw SpyderMessengerNetworkConfig.Failure.invalid }
         guard stillUnlocked(), let certificate = try PersonalIdentityStore.unlock(role: .wallet),
               certificate.verify(), certificate.role == .wallet, certificate.identityID == binding.identityID else {
             throw SpyderMessengerCutoverPolicy.Failure.contextChanged

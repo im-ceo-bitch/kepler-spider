@@ -1,0 +1,174 @@
+{
+  "archive_sha256": "f495117d96509897d4cd575eee30750e9f58c4dc1ba9554bd63a1e91902311e7",
+  "baseline_overrides": {
+    "Config/Console-Info.plist": {
+      "previous_expected": "413bb17dc3abd7aae728a92e41d1359924086f38322c0d1625b9a5886e5c9952",
+      "supplied_sha256": "65e7733d6bb90c7d30e91cf93cd442964f05bce31423d17486521e0eb91bcc70"
+    },
+    "Console/ChatLive/SpyderPushAppDelegate.swift": {
+      "previous_expected": "4b9d04e83d4dbcddaea3d793b565eaa0e9d91d1d0e75667aa261ee6c566ec1b3",
+      "supplied_sha256": "c919c62648439fdee5fc537ae28c055d267590833bcab99543b09cb13ef3d925"
+    },
+    "Console/Design/SpyderRootBrand.swift": {
+      "previous_expected": "5b3ca4037c864f8019a716909f4ab50d5e3ea7c33181f15fd6f60810c4f8c961",
+      "supplied_sha256": "109f749cc5b4d4192784ca38289086d347ac857fb099e34bf4f7e8e26408010a"
+    },
+    "Console/Features/Chats/ChatsHomeView.swift": {
+      "previous_expected": "35e2fc5261263f2ea2ad19af51beb16ca33a561dc982de886f1635409fbae713",
+      "supplied_sha256": "d4f1d47b4a39e2fc05f9059aa5717d7aecd170f01d8d6aa84cb41d77a732733c"
+    },
+    "Console/Features/Fiat/SpyderPayCardReader.swift": {
+      "previous_expected": "cc7ea364ae6304eb0e651c875242540cbe03d8b887d75371dc67d0d6e8914b07",
+      "supplied_sha256": null
+    },
+    "Console/Features/Fiat/SpyderPayHomeView.swift": {
+      "previous_expected": "6d84c7417ee7d6a6eb6af3e7f604ca6346bbf902ea694374d67890b5b9d6beab",
+      "supplied_sha256": null
+    },
+    "Console/Features/Fiat/SpyderPayModel.swift": {
+      "previous_expected": "212b0375d2abb95b81558ebec0d938f511746bb68eb36db5e732a3555f325b71",
+      "supplied_sha256": null
+    },
+    "Console/Features/Fiat/SpyderPayQRScanner.swift": {
+      "previous_expected": "cb95352e383156b5cea57d9b7e8b7133fa946d985acc1ee8fa98d42ddb555687",
+      "supplied_sha256": null
+    },
+    "Console/Features/Fiat/SpyderPaySession.swift": {
+      "previous_expected": "e3705835637e2c7817cdcd539dab2efa9e144883a787d6cf7437402a528e67e8",
+      "supplied_sha256": null
+    },
+    "Console/Features/Settings/WalletSettingsView.swift": {
+      "previous_expected": "e32c1d4815955b23e37a1cbc25310fe9361176bcf5db0e6344c188449d3c94ea",
+      "supplied_sha256": "25055a9184a861160b44367645fa7127694d8671b228d5518ab2bb4d898065e3"
+    },
+    "Console/Features/SpyderID/SpyderIDVisualPreview.swift": {
+      "previous_expected": "a24291e80c2cafde5fa86fbe8736c7f1b4b290d0d92a22c3e05365d3c2d8baac",
+      "supplied_sha256": "cbc156fb927589937cb14c6dfc52b74fea1af139b04f1ca816b1df3b04d59195"
+    },
+    "Console/Features/SpyderID/SpyderVaultChatView.swift": {
+      "previous_expected": "654709c2e901687b24e68e93df16f689173c0333f82f0dc8f7f8e050813873ad",
+      "supplied_sha256": "73119c09995e4b565f4020eddd3f16dcc32be4f55e270962e5a1c15c6fdbb4c3"
+    },
+    "Console/WalletRootView.swift": {
+      "previous_expected": "b466400fa5a1aa0bb826d4d233258e782d03b30343b7338d2fb1b47a74647e98",
+      "supplied_sha256": "bb4eb139c84a577f72c734d07a3d79445b6adfa47181031a07db471d9170ff78"
+    },
+    "DESIGN_RULES.md": {
+      "previous_expected": "1432e164035d1515eafad275e1a257eb8b40f17cddcf202b1e4053e23846ef60",
+      "supplied_sha256": "53e5f857cca97974e7cb71cf2cd9b891a97a798a53792cda2e6d4dcf7db42d98"
+    },
+    "Packages/SpyderPayKit/Sources/SpyderPayKit/WalletAPI.swift": {
+      "previous_expected": "a77e08789226a23c33a36bb2af72a67f875edeaf0a928cef8eddccc909483036",
+      "supplied_sha256": "0867d555f8164d9c7b7d885eaebe8f3a6837caea4339824416023b15b4a513b0"
+    },
+    "Packages/SpyderPayKit/Tests/SpyderPayKitTests/WalletTests.swift": {
+      "previous_expected": "985f657ee105b2ebdcc65f67dcff8057d5d14cf05af3d8540898236ee0489203",
+      "supplied_sha256": "5d29d06736d5bca726bbf2da78e72506858a89a0e8eacfe06741c81468dd296b"
+    },
+    "ci/tests/test_spyder_architecture_correction.py": {
+      "previous_expected": "6d83d90a2398ed7c74143501684358c0afe04d5b814231f919c0901113708206",
+      "supplied_sha256": "18ef0559d0675cdac2a9fb0ec51c9cf7f1c0a11b6a556119c2e1e08ab8e60839"
+    },
+    "ci/tests/test_spyder_native_components_integration.py": {
+      "previous_expected": "f2cc5a6a788bbc305e2f5a459f32ecfc09ac0aa8752d0328b508e0bcb206726c",
+      "supplied_sha256": "3ec5e54a5a35ceed0d4e5f9a3d33ac7a6cf7b0cc46dd1c941fb9d78a183166df"
+    },
+    "ci/tests/test_spyder_native_experience_block01.py": {
+      "previous_expected": "77e03df002a45b94735da6c5aa0ebca3d91573d379092096b41c6daa120b352f",
+      "supplied_sha256": "51d10fe90ee970bab5c27328c4c76247c6fd3cbcea0b948386d5d3e40cc373d6"
+    },
+    "ci/tests/test_spyder_native_experience_block03.py": {
+      "previous_expected": "247684676491137cfabbb6fd0bfcbeabfc9ab56d2f6013d77a8d6eddaef3fa55",
+      "supplied_sha256": "434ee303a3997b3303ec23ac1f398be05365038472a6a5d556be42863f97be02"
+    },
+    "ci/tests/test_spyder_native_navigation.py": {
+      "previous_expected": "c88e104ce76c5c28004bf8e8530454006ded85e28e6c2a4904529002964b49bd",
+      "supplied_sha256": "a1fd57665be5972d866a4a5d5745eed5aec5e1a6c8c0186d7ecbaa305bd2aaf0"
+    },
+    "ci/tests/test_spyder_release_audit.py": {
+      "previous_expected": "e695aecd1025bd507d3d1544998f6105ea3295c901dd208ff70709f1b5aa5689",
+      "supplied_sha256": "2d0a96e07ff3c0d652b32851fd58bce37e063d1f522478e4d7e4553dbc434e76"
+    },
+    "ci/tests/test_spyder_release_compile_regressions.py": {
+      "previous_expected": "400813ff48d04294a24b270638f42d8318794e54a613f9575e2df66c6cb071f8",
+      "supplied_sha256": "8dd7583b218477cd4d5f25a961c2de3b6103dbc61611ee7530d689785700b8de"
+    },
+    "ci/tests/test_spyder_sonic_chat_top250_compat.py": {
+      "previous_expected": "88e0f0272f3d4426f3f99fcb2cebd4075ddc457a4f3cd130fb64c7e979e166fc",
+      "supplied_sha256": "7fd2d5fb7e22a02368e8e2556def687bc26a899dfd0cf774d3bf0b6364ccabef"
+    },
+    "ci/tests/test_spyder_terminal_actual_host.py": {
+      "previous_expected": "4107018fad20f1589534094b82736f723a0c622f07750934cf991de6814e3d79",
+      "supplied_sha256": "684c46e1b26d147ff6655dc1380c63f60820d1dc25af380f9895710ee424e70d"
+    },
+    "ci/tests/test_spyder_uiux3.py": {
+      "previous_expected": "d2bace7ee711e25f3adfc1f32859e502f875600a1c2bc6fce5e5b31009522a64",
+      "supplied_sha256": "8e959ecd3fa42cc349e483ff05b22252f2916471b4ca55bd5bf08d8a2c21d479"
+    },
+    "ci/tests/test_spyder_uiux301.py": {
+      "previous_expected": "1f8303fe00fb9aa5fa5746e249df644b5cf3b56bf6f54262e0f1e561999b3345",
+      "supplied_sha256": "c557e0e846e9a3c2ecd17dce896a9f132bacb7ecdb22bfa3261d53189260a5c2"
+    },
+    "ci/tests/test_terminal_wallet_cumulative_merge.py": {
+      "previous_expected": "fe8f0c41646ba8d742ae291717c82f4812c51f9b619cbca32b882245349b2f3b",
+      "supplied_sha256": "9f52aa97f9c0e74c560cf84e22bb2cc703d23093ae229ca489296c287ebbce27"
+    },
+    "ci/tests/test_wallet_catalog_block56.py": {
+      "previous_expected": "362ebc31a32f5eda8ebdde1f4d1d93ec94c7677a8aa566cc7a1c8a9f830221a5",
+      "supplied_sha256": "4d66bcbdd80290e7aa2969936b2bf69e8bc26d8b214323ca0c405498d0360ba3"
+    },
+    "ci/tests/test_wallet_portfolio_ui.py": {
+      "previous_expected": "d7b99bcea3ee3da3af1ba6284f777b548c4a3de79debcf706ce4b58d2d6f2f89",
+      "supplied_sha256": "929ff06930d3dd65fdefbd2213cc3689dbae47be17cb11b1744edd26e44f4ce4"
+    },
+    "project.yml": {
+      "previous_expected": "139eaf8c3dcca9ae03c24f333faadca108c322a5226720e6e273d884782e312d",
+      "supplied_sha256": "8eea03497b0cbbbc6ca47728514c725b2ef23445acc2c5c2a2a02e3f07a623b9"
+    },
+    "tests/test_spyder_motion_kit.py": {
+      "previous_expected": "7442b48f68e7a22c996fa3f9defbc227b2de15abe9fc4cec1ca399feea5e9428",
+      "supplied_sha256": "66c614f8cfe6b9b727647cf647b19620cea7202f8bc4e0c94993d5462758beb5"
+    },
+    "tests/test_spyder_originals_01.py": {
+      "previous_expected": "20b71bb8331362b2a2d353d014d6e3bf2fd95ed6e3e2e66012415fe2754fd688",
+      "supplied_sha256": "125ce9c1a3d1d9629bc824933f0271cf14cb1f18d4e67f1ea0126686b58374b4"
+    },
+    "tests/test_wallet_catalog_block56.py": {
+      "previous_expected": "62fa1314586676940cecce458cc47937fd3b3be44eb63327660bb0b8644e663a",
+      "supplied_sha256": "d97af515315d65975a73e9aaa06f8be1c6eb3137e28a00eb0234a31ea411cd59"
+    }
+  },
+  "recovery_overrides": {
+    "Console/Features/Chats/ChatsHomeView.swift": {
+      "previous_expected": "35e2fc5261263f2ea2ad19af51beb16ca33a561dc982de886f1635409fbae713",
+      "supplied_sha256": "d4f1d47b4a39e2fc05f9059aa5717d7aecd170f01d8d6aa84cb41d77a732733c"
+    },
+    "Console/Features/SpyderID/SpyderIDVisualPreview.swift": {
+      "previous_expected": "a24291e80c2cafde5fa86fbe8736c7f1b4b290d0d92a22c3e05365d3c2d8baac",
+      "supplied_sha256": "cbc156fb927589937cb14c6dfc52b74fea1af139b04f1ca816b1df3b04d59195"
+    },
+    "Console/WalletRootView.swift": {
+      "previous_expected": "b466400fa5a1aa0bb826d4d233258e782d03b30343b7338d2fb1b47a74647e98",
+      "supplied_sha256": "bb4eb139c84a577f72c734d07a3d79445b6adfa47181031a07db471d9170ff78"
+    },
+    "ci/tests/test_spyder_native_components_integration.py": {
+      "previous_expected": "f2cc5a6a788bbc305e2f5a459f32ecfc09ac0aa8752d0328b508e0bcb206726c",
+      "supplied_sha256": "3ec5e54a5a35ceed0d4e5f9a3d33ac7a6cf7b0cc46dd1c941fb9d78a183166df"
+    },
+    "ci/tests/test_spyder_native_experience_block01.py": {
+      "previous_expected": "77e03df002a45b94735da6c5aa0ebca3d91573d379092096b41c6daa120b352f",
+      "supplied_sha256": "51d10fe90ee970bab5c27328c4c76247c6fd3cbcea0b948386d5d3e40cc373d6"
+    },
+    "ci/tests/test_spyder_uiux301.py": {
+      "previous_expected": "1f8303fe00fb9aa5fa5746e249df644b5cf3b56bf6f54262e0f1e561999b3345",
+      "supplied_sha256": "c557e0e846e9a3c2ecd17dce896a9f132bacb7ecdb22bfa3261d53189260a5c2"
+    }
+  },
+  "changed_on_top_of_snapshot": {
+    "Console/Features/Chats/SpyderCandidateChatsRoot.swift": {
+      "previous_expected": "9965143f65e77e6effb515b3c8a5233ca6781a204895e9316315d54027713e03",
+      "supplied_sha256": "f59486470ada47cc418a6517342ef292f3ac5d9c1e340af70da6fea1804444b2",
+      "cutover_sha256": "d3fe715c500de99ce69a46d86f562ce9e52f5597c7f12a99a55548188dbb25ff"
+    }
+  }
+}

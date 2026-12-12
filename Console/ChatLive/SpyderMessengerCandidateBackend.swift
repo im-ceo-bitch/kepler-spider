@@ -24,16 +24,16 @@ import Foundation
 }
 
 @MainActor enum SpyderMessengerCandidateRegistry {
-    // No default/stub backend: enabling the candidate without an actual
+    // No default/stub backend: building without an actual
     // native provider fails closed. Production registration is a release gate.
     private(set) static var provider: (any SpyderMessengerCandidateBackend)?
     private static var pending: UUID?
     static func install(_ backend: any SpyderMessengerCandidateBackend) throws {
-        guard SpyderMessengerCutoverPolicy.candidate, provider == nil, pending == nil else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+        guard SpyderMessengerCutoverPolicy.nativeLinked, provider == nil, pending == nil else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
         provider = backend
     }
     static func require() throws -> any SpyderMessengerCandidateBackend {
-        guard SpyderMessengerCutoverPolicy.candidate, let provider else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+        guard SpyderMessengerCutoverPolicy.nativeLinked, let provider else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
         return provider
     }
     /// Provision exactly one candidate for the current unlocked Wallet context.
@@ -42,7 +42,7 @@ import Foundation
     static func provision(expectedIdentity: String,
                           stillUnlocked: @escaping @MainActor () -> Bool,
                           create: @MainActor () async throws -> any SpyderMessengerCandidateBackend) async throws -> any SpyderMessengerCandidateBackend {
-        guard SpyderMessengerCutoverPolicy.candidate, provider == nil, pending == nil,
+        guard SpyderMessengerCutoverPolicy.nativeLinked, provider == nil, pending == nil,
               stillUnlocked(), !Task.isCancelled else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
         let ticket = UUID(); pending = ticket
         defer { if pending == ticket { pending = nil } }

@@ -42,6 +42,9 @@ final class SpyderPushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotifi
             completionHandler()
             return
         }
+        // Native messenger accepts only its own generic wake hint. Old chat
+        // events must not re-open the retired transport.
+        guard payload["spyder_event"] as? String == "messenger_v2" else { completionHandler(); return }
         // A locked wallet must be unlocked before opening a chat.
         UserDefaults.standard.set(true, forKey: "spyder.chat.push.open.pending")
         NotificationCenter.default.post(name: .spyderChatOpenRequested, object: nil)

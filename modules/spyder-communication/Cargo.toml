@@ -46,3 +46,13 @@ codegen-units = 1
 name = "spyder-mailbox"
 path = "src/bin/spyder-mailbox.rs"
 required-features = ["transport"]
+
+[[bin]]
+name = "spyder-relay"
+path = "src/bin/spyder-relay.rs"
+required-features = ["transport"]
+
+[[bin]]
+name = "spyder-push"
+path = "src/bin/spyder-push.rs"
+required-features = ["transport"]

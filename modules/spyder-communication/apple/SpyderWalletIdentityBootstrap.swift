@@ -28,7 +28,7 @@ import SpyderCore
                       persistCheckpoint: @escaping @Sendable (Data) throws -> Void,
                       stillUnlocked: @escaping @MainActor () -> Bool,
                       listenAddresses: [String] = [], directory: @escaping SpyderNativeWalletBackend.PeerDirectory) async throws -> SpyderNativeWalletBackend {
-        guard SpyderMessengerCutoverPolicy.candidate, stillUnlocked() else { throw SpyderMessengerCutoverPolicy.Failure.contextChanged }
+        guard SpyderMessengerCutoverPolicy.nativeLinked, stillUnlocked(), !Task.isCancelled else { throw SpyderMessengerCutoverPolicy.Failure.contextChanged }
         let keychain = try SpyderMessengerKeychain(chain:chain,genesis:genesis,identity:identity,device:device)
         let material = try await keychain.open(allowCreate:allowCreate,databaseExists:databaseExists)
         guard stillUnlocked() else { throw SpyderMessengerCutoverPolicy.Failure.contextChanged }

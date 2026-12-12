@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
 import {sendAPNs,apnsConfigured} from '../src/apns.mjs';
-import {ChatHub} from '../src/index.mjs';
+import {ChatHub} from '../src/chat.mjs';
 if(!globalThis.crypto)globalThis.crypto=webcrypto;
 const token='a'.repeat(64);
 async function env() {

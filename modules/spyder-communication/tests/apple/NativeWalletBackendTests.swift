@@ -20,11 +20,18 @@ private actor HostDouble {
         case "ensure_session": precondition(p["peer"] as? String == "transport-remote" && p["local_name"] as? String == "owner"); value = "ready"
         case "conversation": value = "verified-handle"
         case "send": precondition(p["peer"] as? String == "transport-remote"); value = ["id":"sent-id", "committed":committed]
+        case "send_attachment":
+            precondition(p["peer"] as? String == "transport-remote" && p["data_hex"] as? String == "0001ff" && p["kind"] as? String == "document")
+            value = ["id":"media-id", "committed":committed]
+        case "fetch_attachment": value = ["missing":1,"pending":true]
+        case "export_attachment": value = ["filename":"test.bin","mime":"application/octet-stream","kind":"document","data_hex":"0001ff"]
         case "history_local":
             precondition(p["handle"] as? String == "verified-handle")
             if blockHistory { try await Task.sleep(for: .milliseconds(100)) }
             if p["before"] != nil { value = ["items":[], "next":NSNull()] }
             else { value = ["items":[["id":"out", "outgoing":true, "text":"queued", "created_ms":2000, "status":"queued", "local_read":false, "has_attachment":false], ["id":"in", "outgoing":false, "text":"hello", "created_ms":1000, "status":"delivered", "local_read":false, "has_attachment":false]], "next":1] }
+        case "import_mailbox_plan":
+            precondition((p["plan"] as? [String: Any])?["peer"] as? String == "transport-remote"); value = NSNull()
         case "mark_read": precondition(p["id"] as? String == "in"); value = NSNull()
         case "changes": value = 1
         case "update_chain", "prepare_signal", "install_local", "address", "establish", "presence", "typing": value = NSNull()
@@ -46,10 +53,23 @@ private actor HostDouble {
         let found = try await backend.search(prefix:"al"); precondition(found.count == 1 && found[0].username == "alex.spyder")
         do { _ = try await backend.connect(name:"alex",expectedIdentity:host.own); preconditionFailure() } catch {}
         let peer = try await backend.connect(name:"alex",expectedIdentity:host.remote); precondition(peer.id == host.remote)
+        let privatePlan = Data("{\"peer\":\"transport-remote\"}".utf8)
+        try await backend.importMailboxPlan(privatePlan, for:peer.id)
+        do { try await backend.importMailboxPlan(Data("{\"peer\":\"wrong\"}".utf8), for:peer.id); preconditionFailure() } catch {}
+        do { try await backend.importMailboxPlan(privatePlan, for:host.own); preconditionFailure() } catch {}
+        let planTrace = await host.commands
+        precondition(planTrace.filter { $0 == "import_mailbox_plan" }.count == 1)
         let history = try await backend.history(peer:peer.id); precondition(history.count == 2 && history[0].id == "in" && history[1].queued == true && history[1].delivered_at == nil)
         let summaries = try await backend.conversations(); precondition(summaries.count == 1 && summaries[0].last_message == nil && summaries[0].nativeLastMessage?.id == "out" && summaries[0].unread_count == 1)
         try await backend.markRead(peer:peer.id,ids:["in","out","unknown"])
         try await backend.send(peer:peer.id,text:"hello",clientID:"fixed-id")
+        let payload = Data([0,1,255]); let mediaID = try await backend.sendAttachment(peer:peer.id, clientID:String(repeating:"a",count:32),kind:.document,filename:"test.bin",mime:"application/octet-stream",data:payload)
+        precondition(mediaID == "media-id")
+        let progress = try await backend.fetchAttachment(peer:peer.id,id:mediaID); precondition(progress.missing == 1 && progress.pending)
+        let exported = try await backend.exportAttachment(peer:peer.id,id:mediaID,outgoing:true); precondition(exported.data == payload && exported.kind == .document)
+        do { _ = try await backend.sendAttachment(peer:peer.id,clientID:"bad",kind:.document,filename:"test.bin",mime:"application/octet-stream",data:payload); preconditionFailure() } catch {}
+        do { _ = try await backend.sendAttachment(peer:peer.id,clientID:String(repeating:"b",count:32),kind:.document,filename:"test.bin",mime:"application/octet-stream",data:Data(count:1_048_577)); preconditionFailure() } catch {}
+        print("PASS attachment bridge: commit, fetch state, export bytes, invalid ID and size (test transport only)")
         await host.rejectCommit()
         do { try await backend.send(peer:peer.id,text:"hello",clientID:"fixed-id"); preconditionFailure() } catch {}
         let stream = backend.changes(); var iterator = stream.makeAsyncIterator(); let first: Void? = await iterator.next(); precondition(first != nil)

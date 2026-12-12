@@ -12,6 +12,14 @@ assert set(delta)==allowed
 from_snapshot=json.loads((root/'docs/unified-account/baseline-overrides.json').read_text())
 approved_snapshot_paths=['Console/ChatLive/SpyderChatService.swift', 'Console/ConsoleApp.swift', 'Console/Features/Chats/ChatDetailView.swift', 'Console/Features/Chats/SpyderMessengerHistoryView.swift', 'Console/Features/Onboarding/WalletOnboardingView.swift', 'Console/Features/SpyderID/SpyderIDStore.swift', 'Console/Features/SpyderID/SpyderIDVisualPreview.swift', 'Console/Features/SpyderID/SpyderPassIntelligencePolicy.swift', 'Console/Features/SpyderID/SpyderPassLanguage.swift', 'Console/Features/SpyderID/SpyderPassMediaIntelligence.swift', 'Console/Features/SpyderID/SpyderPassQuickActions.swift', 'Console/Features/SpyderID/SpyderPassSearch.swift', 'Console/Features/SpyderID/SpyderPassTemporaryMedia.swift', 'Console/Features/SpyderID/SpyderPassTransferView.swift', 'Console/Features/SpyderID/SpyderPersonalBinding.swift', 'Console/Features/SpyderID/SpyderPersonalEnrollmentView.swift', 'Console/Features/SpyderID/SpyderSeedBackupView.swift', 'Console/Features/SpyderID/SpyderUnifiedIdentityView.swift', 'Console/Features/SpyderID/SpyderVaultChatView.swift', 'Console/Resources/en.lproj/Localizable.strings', 'Console/Resources/ru.lproj/Localizable.strings', 'Console/Security/WalletAppLockPreference.swift', 'Console/Security/WalletSessionPolicy.swift', 'Console/Security/WalletVault.swift', 'Console/WalletRootView.swift', 'Packages/NativeComposerKit/Sources/NativeComposerKit/Composer.swift', 'Packages/NativeComposerKit/Sources/NativeComposerKit/Configuration.swift', 'Packages/SpyderCore/Sources/SpyderCore/LocalIdentityStore.swift', 'ci/tests/test_spyder_chat_autoconnect.py', 'ci/tests/test_spyder_chat_compact_navigation.py', 'ci/tests/test_spyder_chat_experience.py', 'ci/tests/test_spyder_messenger_block02.py', 'ci/tests/test_spyder_native_components_integration.py', 'ci/tests/test_spyder_native_experience_block01.py', 'ci/tests/test_spyder_pass_block01.py', 'ci/tests/test_spyder_uiux301.py', 'ci/tests/test_spyder_vault_touch_hotfix.py', 'ci/tests/test_spyder_vault_v2.py', 'ci/tests/test_wallet_authentication_cleanup.py', 'ci/tests/test_wallet_installation_session.py', 'ci/tests/wallet_installation_session_driver.swift']
 assert set(from_snapshot)==set(approved_snapshot_paths) and set(from_snapshot)<=set(base)
+# A new user-supplied archive contains these exact changes predating cutover.
+# Keep historical hashes intact; accept only individually pinned paths.
+cutover=json.loads((root/'docs/messenger/native-cutover/supplied-snapshot.json').read_text())['baseline_overrides']
+assert set(cutover)<=set(base)
+block02=json.loads((root/'docs/messenger/direct-network/source-delta.json').read_text())
+block03=json.loads((root/'docs/messenger/mailbox-network/source-delta.json').read_text())
+block04=json.loads((root/'docs/messenger/push-media/source-delta.json').read_text())
+block05=json.loads((root/'docs/messenger/production-security/source-delta.json').read_text())
 errors=[]
 for name, digest in base.items():
     p=root/name
@@ -21,8 +29,30 @@ for name, digest in base.items():
         row=from_snapshot[name]
         if row['previous_expected']!=expected: errors.append(name+' wrong superseded baseline')
         expected=row['expected']
-    if not p.is_file() or not p.resolve().is_relative_to(root.resolve()) or hashlib.sha256(p.read_bytes()).hexdigest()!=expected:errors.append(name)
-changed=set(delta)|set(from_snapshot)
+    if name in cutover:
+        row=cutover[name]
+        if row['previous_expected']!=expected: errors.append(name+' wrong cutover snapshot baseline')
+        expected=row['supplied_sha256']
+    if name in block02:
+        row=block02[name]
+        if row['before']!=expected: errors.append(name+' wrong Block 02 baseline')
+        expected=row['after']
+    if name in block03:
+        row=block03[name]
+        if row['before']!=expected: errors.append(name+' wrong Block 03 baseline')
+        expected=row['after']
+    if name in block04:
+        row=block04[name]
+        if row['before']!=expected: errors.append(name+' wrong Block 04 baseline')
+        expected=row['after']
+    if name in block05:
+        row=block05[name]
+        if row['before']!=expected: errors.append(name+' wrong Block 05 baseline')
+        expected=row['after']
+    if expected is None:
+        if p.exists() or p.is_symlink(): errors.append(name+' absent in supplied snapshot')
+    elif not p.is_file() or not p.resolve().is_relative_to(root.resolve()) or hashlib.sha256(p.read_bytes()).hexdigest()!=expected:errors.append(name)
+changed=set(delta)|set(from_snapshot)|set(cutover)|(set(block02)&set(base))|(set(block03)&set(base))|(set(block04)&set(base))|(set(block05)&set(base))
 print(f'Baseline: {len(base)-len(changed)} original hashes; {len(changed)} explicit replacements; {len(errors)} unexpected')
 for e in errors:print(e)
 sys.exit(bool(errors))

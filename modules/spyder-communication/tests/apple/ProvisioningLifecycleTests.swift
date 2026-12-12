@@ -26,6 +26,14 @@ import Foundation
 
 @main struct ProvisioningLifecycleTests {
     @MainActor static func main() async throws {
+        #if !SPYDER_MESSENGER_V2
+        let blocked = Backend()
+        do { try SpyderMessengerCandidateRegistry.install(blocked); fatalError("provider installed without native target") } catch SpyderMessengerCutoverPolicy.Failure.unavailable {}
+        do { _ = try SpyderMessengerCandidateRegistry.require(); fatalError("provider returned without native target") } catch SpyderMessengerCutoverPolicy.Failure.unavailable {}
+        do { _ = try await SpyderMessengerCandidateRegistry.provision(expectedIdentity:"owner",stillUnlocked:{true}) { fatalError("provider created without native target") }; fatalError("provisioning accepted") } catch SpyderMessengerCutoverPolicy.Failure.unavailable {}
+        precondition(SpyderMessengerCandidateRegistry.provider == nil)
+        print("PASS native-only registry: no linked target, no provider, no fallback")
+        #else
         let first = Backend(); let second = Backend(); let gate = Gate()
         let late = Task { _ = try await SpyderMessengerCandidateRegistry.provision(expectedIdentity:"owner",stillUnlocked:{true}) { await gate.wait(); return first } }
         await gate.waitUntilSuspended()
@@ -49,5 +57,6 @@ import Foundation
         do { _ = try await SpyderMessengerCandidateRegistry.provision(expectedIdentity:"owner",stillUnlocked:{false}) { fatalError("started locked context") }; fatalError("locked context accepted") } catch {}
         precondition(!locked.locked && SpyderMessengerCandidateRegistry.provider == nil)
         print("PASS provisioning lifecycle: duplicate, stale, wrong owner, cancellation, lock (test backend only)")
+        #endif
     }
 }

@@ -66,9 +66,9 @@ pub struct Message {pub id:String,pub outgoing:bool,pub text:String,#[serde(defa
 #[derive(Clone,Debug,Serialize,Deserialize)]
 struct Pending {event:Event,frame:CipherFrame,crypto_context:String}
 #[derive(Clone,Debug,Serialize,Deserialize)]
-struct QueueEntry {id:String,attempts:u32,next_ms:u64,last_attempt_ms:Option<u64>,receipt:bool,read_receipt:bool}
+struct QueueEntry {id:String,attempts:u32,next_ms:u64,last_attempt_ms:Option<u64>,receipt:bool,read_receipt:bool,#[serde(default)] direct_accepted:bool}
 #[derive(Clone,Debug)]
-pub struct Dispatch {pub event_id:String,pub frame:CipherFrame,pub attempt:u32}
+pub struct Dispatch {pub event_id:String,pub frame:CipherFrame,pub attempt:u32,pub direct_accepted:bool,pub created_ms:u64}
 #[derive(Clone,Debug,Serialize,Deserialize)]
 pub struct Preferences {pub blocked:bool,pub muted:bool,pub share_read:bool,pub share_activity:bool}
 impl Default for Preferences {fn default()->Self{Self::normal()}}
@@ -117,7 +117,7 @@ impl Batch{
 fn message(s:&Store,b:&Batch,c:&Scope,id:&str)->R<Message>{b.get(s,&c.key("message",id))?.ok_or("unknown message".into())}
 fn queue(s:&Store,b:&Batch,c:&Scope)->R<Vec<QueueEntry>>{Ok(b.get(s,&c.key("pending",""))?.unwrap_or_default())}
 fn enqueue(s:&Store,b:&mut Batch,c:&Scope,e:Event,frame:CipherFrame,now:u64)->R<()>{frame.validate()?;let mut entries=queue(s,b,c)?;if entries.len()>=MAX_PENDING|| (e.action.content()&&entries.len()>=MAX_PENDING-32)||entries.iter().any(|i|i.id==e.id){return Err("outbox capacity or duplicate event".into())}
-    entries.push(QueueEntry{id:e.id.clone(),attempts:0,next_ms:now,last_attempt_ms:None,receipt:matches!(e.action,Action::Receipt{..}),read_receipt:matches!(e.action,Action::Receipt{level:ReceiptLevel::Read,..})});b.put(c.key("pending",""),&entries)?;b.put(c.key("packet",&e.id),&Pending{event:e,frame,crypto_context:c.crypto_context.clone()})}
+    entries.push(QueueEntry{id:e.id.clone(),attempts:0,next_ms:now,last_attempt_ms:None,direct_accepted:false,receipt:matches!(e.action,Action::Receipt{..}),read_receipt:matches!(e.action,Action::Receipt{level:ReceiptLevel::Read,..})});b.put(c.key("pending",""),&entries)?;b.put(c.key("packet",&e.id),&Pending{event:e,frame,crypto_context:c.crypto_context.clone()})}
 fn remove_pending(s:&Store,b:&mut Batch,c:&Scope,target:&str)->R<()>{let mut entries=queue(s,b,c)?;entries.retain(|i|i.id!=target);b.put(c.key("pending",""),&entries)?; // overwrite old encrypted frame, no unbounded inactive ciphertext retention
     b.put(c.key("packet",target),&Option::<Pending>::None)}
 fn append(s:&Store,b:&mut Batch,c:&Scope,e:&Event,outgoing:bool)->R<()> {
@@ -134,6 +134,7 @@ fn append(s:&Store,b:&mut Batch,c:&Scope,e:&Event,outgoing:bool)->R<()> {
             let seq:u64=b.get(s,&c.key("seq",""))?.unwrap_or(0);let seq=seq.checked_add(1).ok_or("history limit")?;
             let m=Message{id:e.id.clone(),outgoing,text:caption.clone().unwrap_or_default(),attachment:Some(manifest.clone()),reply_to:reply_to.clone(),created_ms:e.created_ms,edit_revision:0,local_reaction:None,remote_reaction:None,local_reaction_revision:0,remote_reaction_revision:0,status:if outgoing{Status::Queued}else{Status::Delivered},local_read:false,read_receipt_due:false,hidden:false};
             b.put(c.key("message",&e.id),&m)?;b.put(c.key("seq",""),&seq)?;b.put(c.key("history",&seq.to_string()),&e.id)?;
+            if outgoing {b.put(c.key("media-object",&hex::encode(manifest.id)),&e.id)?;}
         },
         Action::Edit{target,text,revision}=>{let mut m=message(s,b,c,target)?;if m.outgoing!=outgoing{return Err("edit author mismatch".into())}if *revision>m.edit_revision {m.edit_revision=*revision;m.text=text.clone();b.put(c.key("message",target),&m)?;}},
         Action::Reaction{target,emoji,revision}=>{let mut m=message(s,b,c,target)?;let (r,v)=if outgoing{(&mut m.local_reaction_revision,&mut m.local_reaction)}else{(&mut m.remote_reaction_revision,&mut m.remote_reaction)};if *revision>*r{*r=*revision;*v=emoji.clone();b.put(c.key("message",target),&m)?;}},
@@ -157,6 +158,16 @@ fn wire_key(c:&Scope,f:&CipherFrame)->String{c.key("wire",&hash(&[c.crypto_conte
 pub struct Messenger {store:Store}
 impl Messenger {
     pub fn new(store:Store)->Self{Self{store}}
+    #[cfg(feature="transport")]
+    pub(crate) fn mailbox_routes(&self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64)->R<Option<Zeroizing<Vec<u8>>>>{
+        let c=Scope::verified(local,peer,now)?;
+        self.store.get("mailbox-routes-v1",&c.key("routes",&c.crypto_context))
+    }
+    #[cfg(feature="transport")]
+    pub(crate) fn save_mailbox_routes(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,bytes:&[u8])->R<()> {
+        let c=Scope::verified(local,peer,now)?;
+        self.store.put_batch(&[("mailbox-routes-v1",&c.key("routes",&c.crypto_context),bytes)])
+    }
     #[cfg(feature="signal-lab")]
     fn signal_local_scope(local:&VerifiedBinding,now:u64)->R<String>{
         if !local.usable_at(now){return Err("stale local proof".into())}
@@ -200,6 +211,37 @@ impl Messenger {
     pub fn set_preferences_local(&mut self,handle:&str,p:Preferences)->R<()>{let c=Scope::from_local_handle(handle)?;let mut b=Batch::new();b.put(c.key("prefs",""),&p)?;b.commit(&mut self.store,BTreeMap::new())}
     pub fn set_preferences(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,p:Preferences)->R<()>{let c=Scope::verified(local,peer,now)?;let mut b=Batch::new();b.put(c.key("prefs",""),&p)?;b.commit(&mut self.store,BTreeMap::new())}
     pub fn preferences(&self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64)->R<Preferences>{self.prefs(&Scope::verified(local,peer,now)?)}
+    pub(crate) fn stage_attachment(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,client_id:&str,kind:crate::media::MediaKind,filename:String,mime:String,data:&[u8])->R<crate::media::Manifest>{
+        use crate::media::{Manifest,PILOT_BYTES};
+        let c=Scope::verified(local,peer,now)?;
+        if self.prefs(&c)?.blocked||!valid_id(client_id)||data.is_empty()||data.len()>PILOT_BYTES{return Err("attachment disallowed".into())}
+        let stage=c.key("media-stage",client_id);
+        if let Some(old)=load::<Manifest>(&self.store,"media-stage-v1",&stage)?{
+            let digest:[u8;32]=Sha256::digest(data).into();
+            if old.sha256!=digest||old.kind!=kind||old.filename!=filename||old.mime!=mime||old.bytes!=data.len() as u64{return Err("attachment retry conflict".into())}return Ok(old)
+        }
+        // Never replace the action of an already committed client ID.
+        if load::<(String,String)>(&self.store,NS,&c.key("client-id",client_id))?.is_some(){return Err("client id already committed".into())}
+        let manifest=Manifest::from_reader(&mut std::io::Cursor::new(data),kind,filename,mime)?;
+        manifest.stage_pilot(&mut self.store,&stage,data)?;Ok(manifest)
+    }
+    pub(crate) fn attachment(&self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,id:&str,outgoing:bool)->R<crate::media::Manifest>{
+        let c=Scope::verified(local,peer,now)?;check_id(id)?;if self.prefs(&c)?.blocked{return Err("attachment disallowed".into())}
+        let msg=message(&self.store,&Batch::new(),&c,id)?;
+        if msg.hidden||msg.outgoing!=outgoing{return Err("attachment unavailable".into())}
+        let manifest=msg.attachment.ok_or("attachment unavailable")?;manifest.validate()?;
+        if manifest.bytes>crate::media::PILOT_BYTES as u64{return Err("attachment exceeds pilot limit".into())}Ok(manifest)
+    }
+    #[cfg(feature="transport")]
+    pub(crate) fn serve_attachment(&self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,remote:libp2p::PeerId,req:&crate::media_transport::Request)->crate::media_transport::Response{
+        use crate::media_transport::Response;
+        let result=(||->R<_>{let c=Scope::verified(local,peer,now)?;let id:String=load(&self.store,NS,&c.key("media-object",&hex::encode(req.object)))?.ok_or("attachment unavailable")?;
+            let manifest=self.attachment(local,peer,now,&id,true)?;Ok(crate::media_transport::serve(&self.store,&manifest,remote,peer,now,req))})();result.unwrap_or(Response::Unavailable)
+    }
+    pub(crate) fn attachment_missing(&self,manifest:&crate::media::Manifest)->R<Vec<u32>>{Ok(manifest.missing(&self.store,0,32)?.0)}
+    #[cfg(feature="transport")]
+    pub(crate) fn accept_attachment(&mut self,downloads:&mut crate::media_transport::Downloads,manifest:&crate::media::Manifest,remote:libp2p::PeerId,id:libp2p::request_response::OutboundRequestId,response:crate::media_transport::Response)->R<u32>{downloads.response(&mut self.store,manifest,remote,id,response)}
+    pub(crate) fn export_attachment(&self,manifest:&crate::media::Manifest)->R<Zeroizing<Vec<u8>>>{let mut bytes=Zeroizing::new(Vec::new());manifest.assemble(&self.store,&mut *bytes)?;Ok(bytes)}
     /// A durable send is successful only after encrypted queue + history + ratchet commit.
     pub async fn send<S:TransactionalSession>(&mut self,engine:&S,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,action:Action)->R<Event>{
         self.send_internal(engine,local,peer,now,action,None).await
@@ -290,7 +332,7 @@ impl Messenger {
             if !prefs.share_read&&entry.read_receipt{cancel.push(entry.id.clone());continue}
             if entry.next_ms>now&&!entry.last_attempt_ms.is_some_and(|last|last<wake&&wake<=now){continue}
             let p:Pending=b.get(&self.store,&c.key("packet",&entry.id))?.ok_or("missing queued packet")?;p.frame.validate()?;if p.crypto_context!=c.crypto_context{return Err("queued session changed; explicit rekey required".into())}
-            entry.attempts=entry.attempts.saturating_add(1);let delay=500u64.saturating_mul(1u64<<entry.attempts.min(7)).min(60_000);entry.next_ms=now.saturating_add(delay);entry.last_attempt_ms=Some(now);result.push(Dispatch{event_id:entry.id.clone(),frame:p.frame,attempt:entry.attempts});
+            entry.attempts=entry.attempts.saturating_add(1);let delay=500u64.saturating_mul(1u64<<entry.attempts.min(7)).min(60_000);entry.next_ms=now.saturating_add(delay);entry.last_attempt_ms=Some(now);result.push(Dispatch{event_id:entry.id.clone(),frame:p.frame,attempt:entry.attempts,direct_accepted:entry.direct_accepted,created_ms:p.event.created_ms});
         }
         if !result.is_empty()||!cancel.is_empty(){entries.retain(|i|!cancel.contains(&i.id));for id in cancel{b.put(c.key("packet",&id),&Option::<Pending>::None)?;}b.put(c.key("pending",""),&entries)?;b.commit(&mut self.store,BTreeMap::new())?;}Ok(result)
     }
@@ -298,7 +340,7 @@ impl Messenger {
     /// request. Relay acceptance must NOT call this API. ACK != delivered.
     /// Only authenticated E2EE Receipt events advance Delivered/Read.
     pub fn direct_ack(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,event_id:&str)->R<()> {check_id(event_id)?;let c=Scope::verified(local,peer,now)?;let mut b=Batch::new();let Some(entry)=queue(&self.store,&b,&c)?.into_iter().find(|i|i.id==event_id)else{return Ok(())};let p:Pending=b.get(&self.store,&c.key("packet",event_id))?.ok_or("missing queued packet")?;
-        if entry.attempts==0||p.crypto_context!=c.crypto_context{return Err("invalid ack context".into())}if matches!(p.event.action,Action::Receipt{..}){remove_pending(&self.store,&mut b,&c,event_id)?;}else if matches!(p.event.action,Action::Text{..}|Action::Attachment{..}){let mut m=message(&self.store,&b,&c,event_id)?;m.status=m.status.max(Status::Sent);b.put(c.key("message",event_id),&m)?;}else{return Ok(())}b.commit(&mut self.store,BTreeMap::new())
+        if entry.attempts==0||p.crypto_context!=c.crypto_context{return Err("invalid ack context".into())}if matches!(p.event.action,Action::Receipt{..}){remove_pending(&self.store,&mut b,&c,event_id)?;}else if matches!(p.event.action,Action::Text{..}|Action::Attachment{..}){let mut m=message(&self.store,&b,&c,event_id)?;m.status=m.status.max(Status::Sent);b.put(c.key("message",event_id),&m)?;let mut entries=queue(&self.store,&b,&c)?;if let Some(e)=entries.iter_mut().find(|e|e.id==event_id){e.direct_accepted=true;}b.put(c.key("pending",""),&entries)?;}else{return Ok(())}b.commit(&mut self.store,BTreeMap::new())
     }
     /// Local-only hide. Does not pretend to delete a remote copy or erase backups.
     pub fn hide(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,target:&str)->R<()> {let c=Scope::verified(local,peer,now)?;self.hide_local(&c.conversation,target)}

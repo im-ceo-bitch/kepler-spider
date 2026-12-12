@@ -31,11 +31,12 @@ class ChatWalletOverlayCompatibility(unittest.TestCase):
                          'publicAssets.applyMarketQuotes(quotes)'):
             self.assertIn(fragment, app)
 
-    def test_unified_chat_routing_works_without_replacing_messagechain(self):
+    def test_legacy_chat_routes_retired_without_deleting_storage(self):
         index = read("server/src/index.mjs")
         self.assertIn('export { SpyderMessageRoom, ChatHub }', index)
-        self.assertIn("if (url.pathname.startsWith('/v1/conversations/'))", index)
-        self.assertIn("url.pathname === '/chat/health'", index)
+        self.assertIn("legacy_messenger_retired", index)
+        self.assertIn("walletPushFetch(request, env)", index)
+        self.assertNotIn("chatWorker.fetch", index)
 
 if __name__ == '__main__':
     unittest.main()

@@ -21,7 +21,15 @@ impl DirectRequests {
         if !allow_direct&&relays.is_none(){return Err("no allowed transport".into())}let capacity=if allow_direct{MAX_INFLIGHT.saturating_sub(self.inflight.len()).min(16)}else{16};if capacity==0{return Ok(0)}
         let scope=Messenger::conversation_handle(local,peer,now)?;
         let pending=messenger.due(local,peer,now,capacity)?;let mut n=0;
-        for d in pending{if let Some((uploads,routes))=relays.as_mut(){uploads.fanout(swarm,routes,&d.frame)?;}if !allow_direct{n+=1;continue}if self.inflight.values().any(|(p,c,id)|p==&remote&&c==&scope&&id==&d.event_id){continue}let req=transport::send(swarm,peer,now,d.frame)?;self.inflight.insert(req,(remote.clone(),scope.clone(),d.event_id));n+=1;}
+        for d in pending {
+            if self.inflight.values().any(|(p,c,id)|p==&remote&&c==&scope&&id==&d.event_id){continue}
+            if now < d.created_ms.saturating_add(crate::mailbox::TTL_MS) && (!allow_direct || (d.attempt>1 && !d.direct_accepted)) {
+                if let Some((uploads,routes))=relays.as_mut(){uploads.fanout(swarm,routes,&d.frame)?;}
+            }
+            if !allow_direct{n+=1;continue}
+            let req=transport::send(swarm,peer,now,d.frame)?;
+            self.inflight.insert(req,(remote,scope.clone(),d.event_id));n+=1;
+        }
         Ok(n)
     }
     /// Only the response authenticated by the expected peer and matched to a

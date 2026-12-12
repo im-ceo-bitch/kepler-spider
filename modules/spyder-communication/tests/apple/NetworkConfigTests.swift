@@ -28,6 +28,15 @@ import Foundation
         for bad in ["https://unknown.example", "http://proof-a.example", "https://proof-a.example/other", "https://user@proof-a.example"] {
             var modified = fixture(); modified["identity_submit_origin"] = bad; reject { _ = try load(modified) }
         }
+        let relay = "/ip4/127.0.0.1/tcp/4001/p2p/12D3KooWDpJ7As7BWAwRMfu1VU2WCqNjvq387JEYKDBj4kx6nXTN"
+        var withRelay = fixture(); withRelay["relay_addresses"] = [relay]
+        let relayConfig = try load(withRelay)
+        precondition(relayConfig.relay_addresses == [relay])
+        for invalid in [[relay, relay], ["/dns4/a.workers.dev/tcp/4001/p2p/12D3KooWDpJ7As7BWAwRMfu1VU2WCqNjvq387JEYKDBj4kx6nXTN"], ["/ip4/127.0.0.1/tcp/4001"], [relay + "/p2p-circuit"], [relay.replacingOccurrences(of: "4001", with: "0")]] {
+            var bad = fixture(); bad["relay_addresses"] = invalid; reject { _ = try load(bad) }
+        }
+        let hostWithRelay = try relayConfig.hostConfig(database: URL(fileURLWithPath: "/tmp/messages.sqlite"), checkpoint: nil, databaseExists: false)
+        precondition((try! JSONSerialization.jsonObject(with: hostWithRelay) as! [String: Any])["relay_addresses"] as? [String] == [relay])
         let path = URL(fileURLWithPath: "/tmp/messages.sqlite")
         let first = try config.hostConfig(database: path, checkpoint: nil, databaseExists: false)
         let decoded = try JSONSerialization.jsonObject(with: first) as! [String: Any]
@@ -43,7 +52,11 @@ import Foundation
         reject { _ = try pinned.hostConfig(database: path, checkpoint: checkpoint, databaseExists: true) }
         reject { _ = try pinned.hostConfig(database: path, checkpoint: nil, databaseExists: false) }
         for (key, value): (String, Any) in [
-            ("version", 2), ("proof_origins", ["https://same.example", "https://same.example:443"]),
+            ("version", 2),
+            ("proof_origins", ["https://kepler-spider.helloiumrah.workers.dev", "https://b.example"]),
+            ("directory_origins", ["https://A.WORKERS.DEV.", "https://b.example"]),
+            ("proof_origins", ["https://workers.dev", "https://b.example"]),
+            ("directory_origins", ["https://a.example.", "https://a.example"]), ("proof_origins", ["https://same.example", "https://same.example:443"]),
             ("directory_origins", ["http://a.example", "https://b.example"]),
             ("proof_origins", ["https://a.example/path", "https://b.example"]),
             ("listen_addresses", ["", "/ip4/0.0.0.0/tcp/0"]), ("max_age_ms", 0), ("max_future_ms", 60001),

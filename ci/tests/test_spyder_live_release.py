@@ -66,7 +66,8 @@ class LiveReleaseChecks(unittest.TestCase):
     def test_chat_backend_enforces_authentication(self):
         router = source('server/src/index.mjs')
         server = source('server/src/chat.mjs')
-        self.assertIn("import chatWorker, { ChatHub } from './chat.mjs'", router)
+        self.assertIn("class ChatHub extends RetiredMessengerObject", router)
+        self.assertIn("legacy_messenger_retired", router)
         self.assertIn("if(!me)return bad('unauthorized',401)", server)
         self.assertIn('username_taken', server)
         self.assertIn('not_contacts', server)

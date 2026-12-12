@@ -1,10 +1,11 @@
 import Foundation
 
-/// Deliberate build-time cutover: never a remote flag or user preference.
-/// Do not enable the candidate in a release until the real native provider
-/// passes the Block 10 gates. In candidate mode legacy chat is unreachable.
+/// Native-only cutover. The legacy transport is retired for every build.
+/// A build without the linked native provider stays unavailable, never falls
+/// back to Cloudflare. The compile flag controls linkage, not transport policy.
 enum SpyderMessengerCutoverPolicy {
-    static var candidate: Bool {
+    static var candidate: Bool { true }
+    static var nativeLinked: Bool {
 #if SPYDER_MESSENGER_V2
         true
 #else
@@ -12,10 +13,11 @@ enum SpyderMessengerCutoverPolicy {
 #endif
     }
     enum Failure: LocalizedError {
-        case unavailable, legacyDisabled, invalidName, contextChanged, unsupported
+        case unavailable, nativeNotLinked, legacyDisabled, invalidName, contextChanged, unsupported
         var errorDescription: String? {
             switch self {
             case .unavailable: "Новый движок сообщений пока недоступен."
+            case .nativeNotLinked: "В этой сборке не подключена нативная библиотека Spyder Messenger."
             case .legacyDisabled: "Старый сервис сообщений отключён в этой сборке."
             case .invalidName: "Недопустимое имя .spyder."
             case .contextChanged: "Активный профиль изменился."
@@ -24,7 +26,7 @@ enum SpyderMessengerCutoverPolicy {
         }
     }
     static func requireLegacy() throws {
-        if candidate { throw Failure.legacyDisabled }
+        throw Failure.legacyDisabled
     }
     static func name(_ input: String, prefix: Bool) throws -> String {
         guard input.utf8.count <= 64, input.utf8.allSatisfy({ $0 < 128 }) else { throw Failure.invalidName }

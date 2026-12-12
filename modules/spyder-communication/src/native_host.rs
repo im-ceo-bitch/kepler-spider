@@ -17,7 +17,7 @@ const MAX_CONFIG:usize=128*1024;
 fn now()->u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d|d.as_millis().min(u64::MAX as u128) as u64).unwrap_or(0) }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Config { anchor:TrustAnchor, validators:ValidatorSet, checkpoint:Option<Checkpoint>, database:PathBuf, max_age_ms:u64, max_future_ms:u64, min_height:u64 }
+struct Config { anchor:TrustAnchor, validators:ValidatorSet, checkpoint:Option<Checkpoint>, database:PathBuf, max_age_ms:u64, max_future_ms:u64, min_height:u64, #[serde(default)] relay_addresses:Vec<String> }
 // Synchronous host callback. Success means the verified checkpoint has been
 // committed to trusted storage; never call back into the runtime from here.
 pub type Persist = unsafe extern "C" fn(*mut c_void,*const u8,usize)->i32;
@@ -51,10 +51,14 @@ enum Command {
     Address { peer:String, address:String },
     ConfigureMailboxes { peer:String, read:Vec<ReadMailbox>, write:Vec<WriteMailbox> },
     MailboxAddress { relay:String, address:String },
+    ImportMailboxPlan { plan:crate::mailbox_transport::RouteRecord },
     Conversation { peer:String },
     HistoryLocal { handle:String, before:Option<u64>, limit:usize },
     Listen { address:String },
     Send { peer:String, text:String, client_id:String },
+    SendAttachment { peer:String, client_id:String, kind:crate::media::MediaKind, filename:String, mime:String, data_hex:String, caption:Option<String> },
+    FetchAttachment { peer:String, id:String },
+    ExportAttachment { peer:String, id:String, outgoing:bool },
     History { peer:String, before:Option<u64>, limit:usize },
     MarkRead { peer:String, id:String },
     Typing { peer:String, active:bool },
@@ -113,11 +117,19 @@ impl Host {
             Command::InstallPeer{name,identity,signed}=>{let p=self.engine.install_named_peer(&name,&identity,&signed,DeviceRole::Wallet,policy)?;self.peers.insert(p);json!(p.to_string())},
             Command::Address{peer:p,address}=>{self.engine.add_direct_address(peer(&p)?,address.parse().map_err(|_|"invalid address")?,t)?;json!(null)},
             Command::ConfigureMailboxes{peer:p,read,write}=>{let p=peer(&p)?;let conversation=self.engine.conversation_handle(p,t)?;if read.len()>3||write.len()>3{return Err("too many mailbox routes".into())}let reads=read.into_iter().map(|r|Ok(crate::mailbox_transport::ReadRoute{relay:peer(&r.relay)?,read:capability(r.read)?,conversation:conversation.clone()})).collect::<R<Vec<_>>>()?;let writes=write.into_iter().map(|r|Ok(crate::mailbox_transport::WriteRoute{relay:peer(&r.relay)?,mailbox:unhex(&r.mailbox,32)?.try_into().map_err(|_|"invalid mailbox")?,write:capability(r.write)?})).collect::<R<Vec<_>>>()?;self.engine.configure_mailboxes(p,reads,writes,t)?;json!(null)},
+            Command::ImportMailboxPlan{plan}=>{let p=peer(&plan.peer)?;self.engine.import_mailbox_plan(p,plan,t)?;json!(null)},
             Command::MailboxAddress{relay,address}=>{self.engine.add_mailbox_address(peer(&relay)?,address.parse().map_err(|_|"invalid address")?)?;json!(null)},
             Command::Conversation{peer:p}=>json!(self.engine.conversation_handle(peer(&p)?,t)?),
             Command::HistoryLocal{handle,before,limit}=>{let(items,next)=self.engine.history_local(&handle,before,limit.min(32))?;history_json(items,next)},
             Command::Listen{address}=>{self.engine.listen(address.parse().map_err(|_|"invalid address")?)?;json!(null)},
             Command::Send{peer:p,text,client_id}=>{let p=peer(&p)?;let event=self.engine.send_with_client_id(p,Action::Text{text,reply_to:None},&client_id,t).await?;let _=self.engine.dispatch(p,now());self.changed();json!({"id":event.id,"committed":true})},
+            Command::SendAttachment{peer:p,client_id,kind,filename,mime,data_hex,caption}=>{
+                let p=peer(&p)?;let secret=Zeroizing::new(data_hex);let bytes=Zeroizing::new(unhex(&secret,crate::media::PILOT_BYTES)?);
+                let event=self.engine.send_attachment(p,&client_id,kind,filename,mime,&bytes,caption,t).await?;
+                let _=self.engine.dispatch(p,now());self.changed();json!({"id":event.id,"committed":true})
+            },
+            Command::FetchAttachment{peer:p,id}=>{let(missing,pending)=self.engine.fetch_attachment(peer(&p)?,&id,t)?;json!({"missing":missing,"pending":pending})},
+            Command::ExportAttachment{peer:p,id,outgoing}=>{let(manifest,bytes)=self.engine.export_attachment(peer(&p)?,&id,outgoing,t)?;json!({"filename":manifest.filename,"mime":manifest.mime,"kind":manifest.kind,"data_hex":hex::encode(&bytes[..])})},
             Command::History{peer:p,before,limit}=>{let (items,next)=self.engine.history(peer(&p)?,t,before,limit.min(32))?;history_json(items,next)},
             Command::MarkRead{peer:p,id}=>{let p=peer(&p)?;self.engine.mark_read(p,&id,t).await?;let _=self.engine.dispatch(p,now());self.changed();json!(null)},
             Command::Typing{peer:p,active}=>{self.engine.activity(peer(&p)?,Action::Typing{active},t).await?;json!(null)},
@@ -171,7 +183,7 @@ impl Host {
         let mut tick=tokio::time::interval(Duration::from_secs(2));tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop { while let Some((p,incoming))=self.engine.take_incoming(){self.incoming(p,incoming,now());} tokio::select! {
             job=rx.recv()=>{let Some(job)=job else {break};let out=match serde_json::from_slice::<Command>(&job.input){Ok(cmd)=>match self.command(cmd).await {Ok(v)=>json!({"ok":true,"value":v}),Err(_)=>json!({"ok":false,"error":"command rejected"})},Err(_)=>json!({"ok":false,"error":"invalid command"})};let _=job.reply.send(serde_json::to_vec(&out).unwrap_or_else(|_|b"{\"ok\":false}".to_vec()));},
-            _=tick.tick()=>{let t=now();self.check_calls(t);for p in self.peers.iter().copied(){let _=self.engine.dispatch(p,t);let _=self.engine.fetch_mailboxes(p,t);}},
+            _=tick.tick()=>{let t=now();self.check_calls(t);self.engine.maintain_direct_network();for p in self.peers.iter().copied(){let _=self.engine.dispatch(p,t);let _=self.engine.fetch_mailboxes(p,t);}},
             event=self.engine.poll_network()=>{self.network(event).await;}
         }}
     }
@@ -195,7 +207,9 @@ impl NativeHost {
                     let transport_key=identity::Keypair::from_protobuf_encoding(&transport_key).map_err(|_|"transport key rejected")?;
                     let swarm=transport::build(transport_key).map_err(|_|"transport unavailable")?;
                     let store=Store::open(&_lease.0,key)?;
-                    Ok::<_,String>(Host{engine:Runtime::new(node,Saver{callback,context},swarm,Messenger::new(store),DurableSignal),peers:HashSet::new(),max_age_ms:config.max_age_ms,max_future_ms:config.max_future_ms,min_height:config.min_height,revision:0,local_signed:None,pending_prekeys:HashMap::new(),failed_prekeys:HashSet::new(),calls:call_host::HostCalls::default(),call_clock:Instant::now()})
+                    let mut engine=Runtime::new(node,Saver{callback,context},swarm,Messenger::new(store),DurableSignal);
+                    engine.configure_direct_network(&config.relay_addresses)?;
+                    Ok::<_,String>(Host{engine,peers:HashSet::new(),max_age_ms:config.max_age_ms,max_future_ms:config.max_future_ms,min_height:config.min_height,revision:0,local_signed:None,pending_prekeys:HashMap::new(),failed_prekeys:HashSet::new(),calls:call_host::HostCalls::default(),call_clock:Instant::now()})
                 })?;Ok((rt,host))})();
             match result {Ok((rt,host))=>{if ready.send(Ok(())).is_ok(){rt.block_on(host.run(rx));}},Err(e)=>{let _=ready.send(Err(e));}}
         }).map_err(|_|"worker unavailable")?;

@@ -1,0 +1,58 @@
+{
+  "Console/ChatLive/SpyderNativeWalletBackend.swift": {
+    "after": "e1152232d05b311dfe19fb36a5ef42f839d6ad26f522a67fa336d53c65b635e3",
+    "before": "573a425a5e8830e4d132f7de43da3c27e7b28d39996fe71a7779191d806b8f08"
+  },
+  "ci/verify_messenger_block09.py": {
+    "after": "eea4afb36dca03e5f9f96e0fe4972119c29563a21c3f4cbee0e1d03265c3b29c",
+    "before": "2f1fc5962c9bd12a039f1760ee6d087887e16ba29f09887353efdd4a20b59122"
+  },
+  "docs/messenger/mailbox-network/README_RU.md": {
+    "after": "e8e606ccb41f347b189c2d126c42ad01cbeb4fc358b706faaad6a73f3b15f0e0",
+    "before": null
+  },
+  "modules/spyder-communication/src/bin/spyder-mailbox.rs": {
+    "after": "5a0e14ea269b4cf2b3f31a9128055d9bac2203c77ce6e14ac71fcab51538f274",
+    "before": "838cac3701781df5a8698ef17fcbe8f5f7d1299ab9c0ad3b1b58c552f0dba041"
+  },
+  "modules/spyder-communication/src/mailbox_transport.rs": {
+    "after": "4e96ee3a562c19ed79e9f36f7563804d9e4ebb5d3ab89b482a34fe321ce9c967",
+    "before": "fe71281771806b6ebf7c7e7ca726ca0d365477dde6dc5c618b941f5e417916b8"
+  },
+  "modules/spyder-communication/src/messaging.rs": {
+    "after": "6928f4e31bde332ad48abae4b11584ea3f7ab0862967cba098a9d78152921aa9",
+    "before": "b257787db95b8b44ed1ac41988a105bacf84a351a3efbd8d92f323acc8792cf1"
+  },
+  "modules/spyder-communication/src/messaging_transport.rs": {
+    "after": "d52ad515a5b8e53408333a7ac784bc97e6cf43985dc0e6ca6100f5dff4855465",
+    "before": "6d5e67757541441cf19f50cf1dea2e2eb397f27cc818e61bfc997641441affa2"
+  },
+  "modules/spyder-communication/src/native_host.rs": {
+    "after": "212461b0fbafe0e53fbe758e17ad9490daa9ffceba4dc57ec542437731b15031",
+    "before": "16523ca6b69917c6b36df42af182279af8b5fa4080e8ff3e05f5b6ea59eaee7f"
+  },
+  "modules/spyder-communication/src/runtime.rs": {
+    "after": "ef151abd49bc216676ed511f54c0fdbbcad0a468b018b799521478fc8fd8fc1d",
+    "before": "b7ab2b18681f0425eec8aedb60c0364ecddd7eb3b4006aed5ac9651b7e53ba8a"
+  },
+  "modules/spyder-communication/tests/apple/NativeWalletBackendTests.swift": {
+    "after": "8474cfdd94af2ab5032a088a5637829e3e7c49db24b3d73c0e3ddd7fd9da07e8",
+    "before": "08badff0ca9bd28b38cb4bfb14ae1373a18d2ffa6d91c0dc6a859d55474a6eed"
+  },
+  "modules/spyder-communication/tests/mailbox_plan.rs": {
+    "after": "0a04d571aa18d758fe0faadfaae7f5aef04436d15260b77b1023cf14c29f5bca",
+    "before": null
+  },
+  "modules/spyder-communication/tools/mailbox_plan.py": {
+    "after": "e4b6fa36aedd3ac046932b440418ea3e3fc8a032b6e68d9820e14b79aa5a5a45",
+    "before": null
+  },
+  "modules/spyder-communication/tools/test_mailbox_plan.py": {
+    "after": "57882e227f0435e2c57775c8a3dfb8d58370a4e36dc45db1aaf9f66e2b859e91",
+    "before": null
+  },
+  "modules/spyder-communication/tools/verify_block10.sh": {
+    "after": "54dc3e7030c601753551b7f957836e7832cd0cbfe11cf9cda35711ed55150238",
+    "before": "5427a0b7581fe8b9cfec9b0d053745d4719736481200a0e6d9dd4a106f2fb9ad"
+  }
+}

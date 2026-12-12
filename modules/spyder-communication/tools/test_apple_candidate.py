@@ -91,6 +91,7 @@ void spyder_comm_host_close_v1(SpyderNativeHost *a){}
             'proof_origins':['https://proof-a.example','https://proof-b.example'],
             'directory_origins':['https://directory-a.example','https://directory-b.example'],
             'identity_submit_origin':'https://proof-a.example','listen_addresses':['/ip4/0.0.0.0/tcp/0'],
+            'relay_addresses':['/ip4/127.0.0.1/tcp/4001/p2p/12D3KooWDpJ7As7BWAwRMfu1VU2WCqNjvq387JEYKDBj4kx6nXTN'],
             'max_age_ms':300000,'max_future_ms':10000,'minimum_height':0}
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'config.json'

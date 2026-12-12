@@ -5,6 +5,10 @@ pub mod wire;
 pub mod ffi;
 #[cfg(feature = "transport")]
 pub mod transport;
+#[cfg(feature = "transport")]
+pub mod direct_network;
+#[cfg(feature = "transport")]
+pub mod relay_node;
 #[cfg(feature = "signal-lab")]
 pub mod signal_lab;
 

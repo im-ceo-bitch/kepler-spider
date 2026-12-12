@@ -3,7 +3,9 @@
 use crate::{binding::VerifiedBinding,mailbox::{self,Digest32,Packet,Request,Response},messaging::{Incoming,Messenger,TransactionalSession},transport::Behaviour,wire::CipherFrame};
 use libp2p::{request_response::{self,OutboundRequestId},PeerId,StreamProtocol,Swarm};
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration,Instant};
+use serde::{Deserialize,Serialize};
+use zeroize::Zeroize;
 use zeroize::Zeroizing;
 pub type BehaviourType=request_response::cbor::Behaviour<Request,Response>;
 pub fn behaviour(support:request_response::ProtocolSupport)->BehaviourType{
@@ -14,17 +16,59 @@ pub fn behaviour(support:request_response::ProtocolSupport)->BehaviourType{
 pub struct WriteRoute{pub relay:PeerId,pub mailbox:Digest32,pub write:Zeroizing<Digest32>}
 #[derive(Clone)]
 pub struct ReadRoute{pub relay:PeerId,pub read:Zeroizing<Digest32>,pub conversation:String}
+/// Private import format. Only trusted local provisioning may supply it; never
+/// expose this through a public peer directory or a public configuration file.
+#[derive(Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RouteRecord {pub owner:String,pub peer:String,pub read:Vec<ReadRecord>,pub write:Vec<WriteRecord>,pub addresses:Vec<AddressRecord>}
+#[derive(Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadRecord {pub relay:String,pub read:String}
+#[derive(Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WriteRecord {pub relay:String,pub mailbox:String,pub write:String}
+#[derive(Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AddressRecord {pub relay:String,pub address:String}
+impl Drop for ReadRecord {fn drop(&mut self){self.read.zeroize();}}
+impl Drop for WriteRecord {fn drop(&mut self){self.write.zeroize();}}
+impl RouteRecord {
+    pub fn decode_routes(&self,own:PeerId,expected:PeerId,scope:&str)->Result<(Vec<ReadRoute>,Vec<WriteRoute>,Vec<(PeerId,libp2p::Multiaddr)>),String>{
+        use std::collections::HashSet;
+        fn peer(s:&str)->Result<PeerId,String>{s.parse().map_err(|_|"invalid mailbox peer".into())}
+        fn secret(s:&str)->Result<Zeroizing<Digest32>,String>{
+            if s.len()!=64{return Err("invalid mailbox token".into())}
+            let mut v=Zeroizing::new([0;32]);hex::decode_to_slice(s,&mut v[..]).map_err(|_|"invalid mailbox token")?;
+            if v.iter().all(|b|*b==0){return Err("zero mailbox token".into())}Ok(v)
+        }
+        if peer(&self.owner)?!=own||peer(&self.peer)?!=expected||own==expected||self.read.len()>3||self.write.len()>3||self.addresses.len()>6{return Err("invalid mailbox record scope or limit".into())}
+        let mut reads=Vec::new();let mut writes=Vec::new();let mut addresses=Vec::new();let mut read_nodes=HashSet::new();let mut write_nodes=HashSet::new();let mut all=HashSet::new();
+        for r in &self.read {let relay=peer(&r.relay)?;if relay==own||relay==expected||!read_nodes.insert(relay){return Err("duplicate or invalid read relay".into())}all.insert(relay);reads.push(ReadRoute{relay,read:secret(&r.read)?,conversation:scope.into()});}
+        for r in &self.write {let relay=peer(&r.relay)?;if relay==own||relay==expected||!write_nodes.insert(relay){return Err("duplicate or invalid write relay".into())}all.insert(relay);writes.push(WriteRoute{relay,mailbox:*secret(&r.mailbox)?,write:secret(&r.write)?});}
+        let mut seen=HashSet::new();
+        for a in &self.addresses {let relay=peer(&a.relay)?;if !all.contains(&relay)||!seen.insert(relay){return Err("unexpected mailbox address".into())}
+            let addr:libp2p::Multiaddr=a.address.parse().map_err(|_|"invalid mailbox address")?;
+            if !matches!(addr.iter().last(),Some(libp2p::multiaddr::Protocol::P2p(id)) if id==relay){return Err("mailbox address pin missing".into())}
+            addresses.push((relay,crate::direct_network::checked_peer_address(addr,relay)?));
+        }
+        if seen!=all{return Err("missing mailbox address".into())}
+        Ok((reads,writes,addresses))
+    }
+}
+const STORED_CACHE_LIMIT:usize=8192;
+const STORED_RETRY:Duration=Duration::from_secs(600);
 #[derive(Default)]
-pub struct Uploads{pending:HashMap<OutboundRequestId,(PeerId,Digest32)>}
+pub struct Uploads{pending:HashMap<OutboundRequestId,(PeerId,Digest32)>,stored:HashMap<(PeerId,Digest32),Instant>}
 impl Uploads{
     /// Host invokes on the SAME durable Dispatch frame used for direct delivery.
     /// Up to three independently configured nodes; no plaintext or re-encryption.
-    pub fn fanout(&mut self,swarm:&mut Swarm<Behaviour>,routes:&[WriteRoute],frame:&CipherFrame)->Result<usize,String>{frame.validate()?;if routes.is_empty()||routes.len()>3{return Err("invalid relay route count".into())}let mut n=0;let mut unique=std::collections::HashSet::new();for route in routes{if !unique.insert(route.relay){return Err("duplicate relay".into())}}
-        for route in routes{if self.pending.len()>=32{break}let packet=mailbox::packet_id(&route.mailbox,frame);if self.pending.values().any(|(p,id)|*p==route.relay&&*id==packet){continue}let req=swarm.behaviour_mut().mailboxes.send_request(&route.relay,Request::Put{mailbox:route.mailbox,write:*route.write,frame:frame.clone()});self.pending.insert(req,(route.relay,packet));n+=1;}Ok(n)
+    pub fn fanout(&mut self,swarm:&mut Swarm<Behaviour>,routes:&[WriteRoute],frame:&CipherFrame)->Result<usize,String>{frame.validate()?;if routes.is_empty()||routes.len()>3{return Err("invalid relay route count".into())}let mut n=0;let now=Instant::now();self.stored.retain(|_,until|*until>now);let mut unique=std::collections::HashSet::new();for route in routes{if !unique.insert(route.relay){return Err("duplicate relay".into())}}
+        for route in routes{if self.pending.len()>=32{break}let packet=mailbox::packet_id(&route.mailbox,frame);if self.stored.contains_key(&(route.relay,packet))||self.pending.values().any(|(p,id)|*p==route.relay&&*id==packet){continue}let req=swarm.behaviour_mut().mailboxes.send_request(&route.relay,Request::Put{mailbox:route.mailbox,write:*route.write,frame:frame.clone()});self.pending.insert(req,(route.relay,packet));n+=1;}Ok(n)
     }
     /// True means only that the expected relay reported storage. It is not proof
     /// of retention, availability, or recipient delivery. Never clear outbox here.
-    pub fn response(&mut self,remote:PeerId,id:OutboundRequestId,response:Response)->bool{let Some((peer,packet))=self.pending.remove(&id)else{return false};peer==remote&&matches!(response,Response::Stored{packet:p} if p==packet)}
+    pub fn response(&mut self,remote:PeerId,id:OutboundRequestId,response:Response)->bool{let Some((peer,packet))=self.pending.remove(&id)else{return false};let ok=peer==remote&&matches!(response,Response::Stored{packet:p} if p==packet);
+        if ok&&self.stored.len()<STORED_CACHE_LIMIT{self.stored.insert((peer,packet),Instant::now()+STORED_RETRY);}ok}
     pub fn failure(&mut self,id:OutboundRequestId){self.pending.remove(&id);}
 }
 /// Call only on the authenticated, expected relay response corresponding to a
@@ -42,17 +86,45 @@ pub async fn accept<S:TransactionalSession>(messenger:&mut Messenger,engine:&S,l
 /// At most one in-flight fetch per relay/mailbox. The scheduler calls on
 /// reconnect and while foreground/active; no permanent global API dependency.
 #[derive(Default)]
-pub struct Fetches{pending:HashMap<OutboundRequestId,(PeerId,Digest32,String)>}
+pub struct Fetches{pending:HashMap<OutboundRequestId,(PeerId,Digest32,String)>,schedule:HashMap<(PeerId,Digest32),Instant>}
+const FETCH_IDLE:Duration=Duration::from_secs(30);
+const FETCH_BUSY:Duration=Duration::from_secs(5);
+const FETCH_FAILURE:Duration=Duration::from_secs(60);
 impl Fetches{
     pub(crate) fn context(&self,id:OutboundRequestId)->Option<(PeerId,Digest32,String)>{self.pending.get(&id).cloned()}
 
     pub fn fetch(&mut self,swarm:&mut Swarm<Behaviour>,route:&ReadRoute)->bool{
-        let id=mailbox::mailbox_id(&route.read);if self.pending.len()>=32||self.pending.values().any(|(p,m,_)|*p==route.relay&&*m==id){return false}
+        let id=mailbox::mailbox_id(&route.read);let key=(route.relay,id);let now=Instant::now();self.schedule.retain(|_,until|*until>now);if self.schedule.contains_key(&key)||self.pending.len()>=32||self.pending.values().any(|(p,m,_)|*p==route.relay&&*m==id){return false}
         let request=swarm.behaviour_mut().mailboxes.send_request(&route.relay,Request::Fetch{read:*route.read,limit:mailbox::FETCH_LIMIT});self.pending.insert(request,(route.relay,id,route.conversation.clone()));true
     }
     pub fn response(&mut self,remote:PeerId,request:OutboundRequestId,route:&ReadRoute,response:Response)->Result<Vec<Packet>,String>{
-        let Some((peer,id,scope))=self.pending.remove(&request)else{return Err("unexpected fetch response".into())};if peer!=remote||peer!=route.relay||id!=mailbox::mailbox_id(&route.read)||scope!=route.conversation{return Err("fetch context mismatch".into())}
-        let Response::Packets{items}=response else{return Err("fetch rejected".into())};if items.len()>mailbox::FETCH_LIMIT as usize{return Err("oversized fetch response".into())}for p in &items{p.frame.validate()?;if mailbox::packet_id(&id,&p.frame)!=p.id{return Err("invalid packet id".into())}}Ok(items)
+        let Some((peer,id,scope))=self.pending.remove(&request)else{return Err("unexpected fetch response".into())};self.schedule.insert((peer,id),Instant::now()+FETCH_FAILURE);if peer!=remote||peer!=route.relay||id!=mailbox::mailbox_id(&route.read)||scope!=route.conversation{return Err("fetch context mismatch".into())}
+        let Response::Packets{items}=response else{return Err("fetch rejected".into())};if items.len()>mailbox::FETCH_LIMIT as usize{return Err("oversized fetch response".into())}for p in &items{p.frame.validate()?;if mailbox::packet_id(&id,&p.frame)!=p.id{return Err("invalid packet id".into())}}self.schedule.insert((peer,id),Instant::now()+if items.is_empty(){FETCH_IDLE}else{FETCH_BUSY});Ok(items)
     }
-    pub fn failure(&mut self,id:OutboundRequestId){self.pending.remove(&id);}
+    pub fn failure(&mut self,id:OutboundRequestId){if let Some((peer,box_id,_))=self.pending.remove(&id){self.schedule.insert((peer,box_id),Instant::now()+FETCH_FAILURE);}}
+    pub fn slow_down(&mut self,route:&ReadRoute){self.schedule.insert((route.relay,mailbox::mailbox_id(&route.read)),Instant::now()+FETCH_FAILURE);}
+
+}
+
+#[cfg(test)]
+mod scheduling_tests {
+    use super::*;
+    use libp2p::identity;
+    fn peer()->PeerId {identity::Keypair::generate_ed25519().public().to_peer_id()}
+    #[tokio::test]
+    async fn empty_fetch_is_throttled_and_failure_backs_off(){
+        let mut swarm=crate::transport::build(identity::Keypair::generate_ed25519()).unwrap();
+        let relay=peer();let route=ReadRoute{relay,read:Zeroizing::new([7;32]),conversation:"scope".into()};
+        let mut fetches=Fetches::default();assert!(fetches.fetch(&mut swarm,&route));assert!(!fetches.fetch(&mut swarm,&route));
+        let id=*fetches.pending.keys().next().unwrap();assert!(fetches.response(relay,id,&route,Response::Packets{items:vec![]}).unwrap().is_empty());assert!(!fetches.fetch(&mut swarm,&route));
+        fetches.schedule.clear();assert!(fetches.fetch(&mut swarm,&route));let id=*fetches.pending.keys().next().unwrap();fetches.failure(id);assert!(!fetches.fetch(&mut swarm,&route));
+    }
+    #[tokio::test]
+    async fn stored_ack_suppresses_redundant_upload_but_wrong_ack_does_not(){
+        let mut swarm=crate::transport::build(identity::Keypair::generate_ed25519()).unwrap();let relay=peer();
+        let routes=[WriteRoute{relay,mailbox:[1;32],write:Zeroizing::new([2;32])}];let frame=CipherFrame{version:1,kind:3,ciphertext:vec![3;32]};
+        let mut uploads=Uploads::default();assert_eq!(uploads.fanout(&mut swarm,&routes,&frame).unwrap(),1);let id=*uploads.pending.keys().next().unwrap();
+        let packet=mailbox::packet_id(&routes[0].mailbox,&frame);assert!(!uploads.response(peer(),id,Response::Stored{packet}));
+        assert_eq!(uploads.fanout(&mut swarm,&routes,&frame).unwrap(),1);let id=*uploads.pending.keys().next().unwrap();assert!(uploads.response(relay,id,Response::Stored{packet}));assert_eq!(uploads.fanout(&mut swarm,&routes,&frame).unwrap(),0);
+    }
 }

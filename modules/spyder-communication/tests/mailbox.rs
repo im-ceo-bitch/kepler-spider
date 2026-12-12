@@ -16,3 +16,15 @@ fn fetch(s:&mut MailboxStore,c:&Capabilities,now:u64)->Vec<Packet>{match s.handl
 }
 #[test]fn independent_relay_survives_other_failure(){let c=Capabilities::generate().unwrap();let b=Capabilities::generate().unwrap();let mut a=MailboxStore::open(std::path::Path::new(":memory:"),&[9;32]).unwrap();let mut second=MailboxStore::open(std::path::Path::new(":memory:"),&[9;32]).unwrap();register(&mut a,&c,1);register(&mut second,&b,1);put(&mut a,&c,1,7);put(&mut second,&b,1,7);drop(a);assert_eq!(fetch(&mut second,&b,2)[0].frame.ciphertext,frame(7).ciphertext);}
 #[test]fn rejects_invalid_admission_and_limits(){let c=Capabilities::generate().unwrap();let mut s=MailboxStore::open(std::path::Path::new(":memory:"),&[9;32]).unwrap();assert!(matches!(s.handle(Register{read:*c.read,write_commitment:write_hash(&c.write),admission:[8;32]},1).unwrap(),Rejected));register(&mut s,&c,1);assert!(matches!(s.handle(Fetch{read:*c.read,limit:5},1).unwrap(),Rejected));assert!(matches!(s.handle(Put{mailbox:c.id(),write:*c.write,frame:CipherFrame{version:1,kind:3,ciphertext:vec![]}},1).unwrap(),Rejected));}
+
+#[test]fn network_registration_and_revocation(){
+ let c=Capabilities::generate().unwrap();let mut s=MailboxStore::open(std::path::Path::new(":memory:"),&[9;32]).unwrap();
+ assert!(matches!(s.handle_network(Register{read:*c.read,write_commitment:write_hash(&c.write),admission:[9;32]},1).unwrap(),Rejected));
+ register(&mut s,&c,1);assert!(matches!(put(&mut s,&c,2,1),Stored{..}));assert!(s.revoke_local(&c.read).unwrap());
+ assert!(!s.revoke_local(&c.read).unwrap());assert!(matches!(put(&mut s,&c,3,2),Rejected));
+ assert!(matches!(s.handle_network(Fetch{read:*c.read,limit:4},3).unwrap(),Rejected));
+}
+#[test]fn byte_quota_limits_before_packet_count(){
+ let c=Capabilities::generate().unwrap();let mut s=MailboxStore::open(std::path::Path::new(":memory:"),&[9;32]).unwrap();register(&mut s,&c,1);
+ for n in 0u16..=256 {let mut payload=vec![0;64*1024];payload[..2].copy_from_slice(&n.to_be_bytes());let response=s.handle(Put{mailbox:c.id(),write:*c.write,frame:CipherFrame{version:1,kind:3,ciphertext:payload}},2).unwrap();if n<256{assert!(matches!(response,Stored{..}));}else{assert!(matches!(response,Rejected));}}
+}

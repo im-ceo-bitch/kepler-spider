@@ -10,6 +10,8 @@ use zeroize::{Zeroize,Zeroizing};
 type R<T>=Result<T,String>;
 pub const CHUNK_SIZE:usize=32*1024;
 pub const MAX_BYTES:u64=256*1024*1024;
+/// Pilot ABI limit; keep history and bridge memory bounded.
+pub const PILOT_BYTES:usize=1024*1024;
 const NS:&str="media-chunk-v1";
 #[derive(Clone,Copy,Debug,Serialize,Deserialize,PartialEq,Eq)]
 #[serde(rename_all="snake_case")]
@@ -35,10 +37,33 @@ impl Manifest{
  pub fn accept(&self,store:&mut Store,index:u32,wire:&[u8])->R<()> {let plain=self.open(index,wire)?;let addr=self.address(index);if let Some(old)=store.get(NS,&addr)?{if self.open(index,&old)?.as_slice()!=plain.as_slice(){return Err("conflicting chunk".into())}return Ok(())}store.put_batch(&[(NS,&addr,wire)])}
  pub fn missing(&self,store:&Store,start:u32,limit:usize)->R<(Vec<u32>,Option<u32>)>{self.validate()?;if limit==0||limit>256||start>self.chunks(){return Err("invalid cursor".into())}let mut out=vec![];let mut i=start;let end=start.saturating_add(256).min(self.chunks());while i<end&&out.len()<limit{if store.get(NS,&self.address(i))?.is_none(){out.push(i);}i+=1;}Ok((out,if i<self.chunks(){Some(i)}else{None}))}
 
+ /// Stage all pilot chunks and the retry manifest in one transaction. No partial
+ /// media can become visible on successful staging. Caller supplies a scoped key.
+ pub(crate) fn stage_pilot(&self,store:&mut Store,stage:&str,data:&[u8])->R<()> {
+    let digest:[u8;32]=Sha256::digest(data).into();
+    if data.is_empty()||data.len()>PILOT_BYTES||self.bytes!=data.len() as u64||self.sha256!=digest{return Err("invalid pilot attachment".into())}
+    let mut chunks=Vec::new();for(index,plain)in data.chunks(CHUNK_SIZE).enumerate(){chunks.push((self.address(index as u32),self.seal(index as u32,plain)?));}
+    let manifest=Zeroizing::new(serde_json::to_vec(self).map_err(|_|"manifest encoding")?);
+    let mut rows:Vec<(&str,&str,&[u8])>=chunks.iter().map(|(id,wire)|(NS,id.as_str(),wire.as_slice())).collect();
+    rows.push(("media-stage-v1",stage,manifest.as_slice()));store.put_batch(&rows)
+ }
  /// Only ciphertext is served; caller must not log the capability. Authenticated
  /// transport and request quotas are required at the network boundary.
  pub fn fetch(&self,store:&Store,index:u32,cap:&[u8;32])->R<Option<Zeroizing<Vec<u8>>>>{self.expected(index)?;use subtle::ConstantTimeEq;if !bool::from(self.read_cap.ct_eq(cap)){return Err("access denied".into())}store.get(NS,&self.address(index))}
  /// Verify the entire object before emitting any plaintext. Host writes into a
  /// private temporary file and atomically publishes only after success.
  pub fn assemble(&self,store:&Store,out:&mut impl Write)->R<()> {self.validate()?;let mut h=Sha256::new();for i in 0..self.chunks(){let v=store.get(NS,&self.address(i))?.ok_or("missing chunk")?;h.update(&self.open(i,&v)?[..]);}let actual:[u8;32]=h.finalize().into();if actual!=self.sha256{return Err("file digest mismatch".into())}for i in 0..self.chunks(){let v=store.get(NS,&self.address(i))?.ok_or("missing chunk")?;out.write_all(&self.open(i,&v)?[..]).map_err(|_|"output write failed")?;}Ok(())}
+}
+
+#[cfg(test)]
+mod pilot_tests {
+    use super::*;
+    #[test] fn stage_is_complete_and_sealed(){
+        let data=vec![7u8;CHUNK_SIZE+1];let mut store=Store::open(std::path::Path::new(":memory:"),Zeroizing::new([3;32])).unwrap();
+        let m=Manifest::from_reader(&mut std::io::Cursor::new(&data),MediaKind::Voice,"voice.m4a".into(),"audio/mp4".into()).unwrap();
+        assert!(m.stage_pilot(&mut store,"scope",&data[..1]).is_err());assert!(store.get("media-stage-v1","scope").unwrap().is_none());
+        m.stage_pilot(&mut store,"scope",&data).unwrap();assert!(m.missing(&store,0,32).unwrap().0.is_empty());
+        let record=store.get("media-stage-v1","scope").unwrap().unwrap();let restored:Manifest=serde_json::from_slice(&record).unwrap();assert_eq!(m,restored);
+        let mut out=Vec::new();restored.assemble(&store,&mut out).unwrap();assert_eq!(out,data);
+    }
 }

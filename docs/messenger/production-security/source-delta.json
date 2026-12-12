@@ -1,0 +1,82 @@
+{
+  "ci/tests/test_chat_wallet_overlay_compat.py": {
+    "before": "d600595ca46064b764e49579e13cbe89e7f309c818a6293e150a38db4915aa52",
+    "after": "f25abdde1f4d9f10f14a40a61c024feae01ab8757fb421e9ad9c1782f50f316c"
+  },
+  "ci/tests/test_spyder_live_release.py": {
+    "before": "beebbc763509c1878fd1e21c0674795d496f5ea42b071884d7830000db94bd9e",
+    "after": "543fda6e5e3cf36512572d7a2953c37ae2133dec651e5126d505fdf5fc74fcb9"
+  },
+  "ci/verify_messenger_block09.py": {
+    "before": "110efb540e0bfc9fd790b19e8af35287da51a1cbb659ff034f85196e990df3ff",
+    "after": "2982f54d8d54f427656c68f8954d54297a260bbd522dad7f0fe4023e59da9b4b"
+  },
+  "docs/messenger/block10/release-status.json": {
+    "before": "c7f45f40ba9b64a6fea6acd5405b153dc8ad60eee1dda5fa47e33a1260469e2a",
+    "after": "6721da9e149b3f92e2c4098d7723150a2a3716fe2c043f5ef04ebf537d0db961"
+  },
+  "docs/messenger/production-security/README_RU.md": {
+    "before": null,
+    "after": "5e10bd20dd8598e0198806473b633272ed877c1dbf138bbd53264e4f384696b1"
+  },
+  "docs/messenger/production-security/mailbox-byte-quota.sql": {
+    "before": null,
+    "after": "bbaa98984d1b3c231ab305fc1e8ff2fa85bfac3602485ae3d8a8c385a9ae0c8e"
+  },
+  "docs/messenger/production-security/push-prune.sql": {
+    "before": null,
+    "after": "e16e0946327e25b5d336b41c6fda107be5dfcef48765bfe83acae30aa3e436f6"
+  },
+  "modules/spyder-communication/src/bin/spyder-mailbox.rs": {
+    "before": "5a0e14ea269b4cf2b3f31a9128055d9bac2203c77ce6e14ac71fcab51538f274",
+    "after": "07597094c446331873455995fc2c59b8f132628693803a97478d8e6435eac088"
+  },
+  "modules/spyder-communication/src/bin/spyder-push.rs": {
+    "before": "ee054df636d9765f663e181a8656cc6b4f063cf46bd07963ccef79bb35a471e4",
+    "after": "6762da5c61262bf0f1523ca05ef03adabb0d346b7e8736a174c7eb4ac860bd66"
+  },
+  "modules/spyder-communication/src/bin/spyder-relay.rs": {
+    "before": "d06dbe8866f91b1abbac3a3913f01019e31a18275ca9e193b6d4f3ad11bb0ae3",
+    "after": "509e6000078ca2c016f9f106ab6f6260817ee0989508244abfda3c86871ee5eb"
+  },
+  "modules/spyder-communication/src/mailbox.rs": {
+    "before": "ab75cf37b49d0be0c506fe094a14cc0e40c174755b57632a7df024b08cfa64b3",
+    "after": "cb3af884ac184914e4de33959cd0c2ab263ed4897af5904c3eee2a4d13e5e926"
+  },
+  "modules/spyder-communication/tests/mailbox.rs": {
+    "before": "5fb590c9b5929e0b9501f4436cbd69d7756c96c50875f205c1d35ae8df1324c9",
+    "after": "20407ddadffcb1d0a2e8b11f263d81ea0a7d576a7d8c65b1dfef2d450531086d"
+  },
+  "modules/spyder-communication/tools/push_routes.py": {
+    "before": null,
+    "after": "04a040a9a601765031ef4f0fdecab8b51399c91f11bf9289e98a63f324104bde"
+  },
+  "modules/spyder-communication/tools/test_production_security.py": {
+    "before": null,
+    "after": "d0ce6a1ef91bcd65add9bd5b8e7245521c7abfa301f46605ecb1ffe5cfb2c928"
+  },
+  "modules/spyder-communication/tools/verify_block10.sh": {
+    "before": "f86919f1b58f57a421770c22e9ccd291feba50ca98bfeece490304dd990a5116",
+    "after": "1664399ad2e83d8ae2311972b69f9d2415106da4802e5d80d99ff51c8b9fa2ed"
+  },
+  "server/src/index.mjs": {
+    "before": "e51fe22bb93f664aa2df69e91d7bf2dbd0c560e5e51f101aa9ad3062b35ff144",
+    "after": "3e1baa062aeb33fa8de632db1dd27ea18051d37dfa858cdcf7d21cdbaacc9270"
+  },
+  "server/test/apns.test.mjs": {
+    "before": "94af646d6bb32c1a0229866026f68679ab9bc1d86ce673103365446fb03e79f8",
+    "after": "f3ec5a4c223e6ddcd259e23fac319ba3d10e530b666eb3bb8d3073c86e553f43"
+  },
+  "server/test/chat.test.mjs": {
+    "before": "86d0178e19490c1ddcceb24283fde6edc716921132987b22d5502a671a3c8aaa",
+    "after": "c50bb84c6100ecee00bf7d366081fddf901a86970a0f2e50fb3defba3724d791"
+  },
+  "server/test/personas.test.mjs": {
+    "before": "820d902e629bf8d177f5ab75714ada2f74c413d75fd74d0e40447a740190f5c9",
+    "after": "298783188a92ed356995678022c52fb03d111c040658ae21b9b54587f8e2a580"
+  },
+  "server/test/unified.test.mjs": {
+    "before": "591c343cfb79a19ceb0b74372d69bea4138d13ac9934eee7942bc3082d44cdbf",
+    "after": "7dfedcd577287a9e2c3f0d3798cb5034e2a46f3d1a18646d3f9b4edd3d53766c"
+  }
+}

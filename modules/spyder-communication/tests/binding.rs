@@ -277,17 +277,20 @@ mod instant_messaging {
     async fn durable_retry_receipt_order_and_reopen(){
         let scratch=Scratch::new();let(a,b)=bindings(&scratch);let ap=scratch.0.join("a.db");let bp=scratch.0.join("b.db");let mut alice=open(&ap,7);let mut bob=open(&bp,8);let s=TestOnlySession;let ah=Messenger::conversation_handle(&a,&b,14).unwrap();let bh=Messenger::conversation_handle(&b,&a,14).unwrap();
         let e=alice.send(&s,&a,&b,15,text("message survives restart")).await.unwrap();assert_eq!(alice.history_local(&ah,None,10).unwrap().0[0].status,Status::Queued);
-        assert!(alice.direct_ack(&a,&b,15,&e.id).is_err());let first=alice.due(&a,&b,15,1).unwrap().remove(0);assert_eq!(first.attempt,1);drop(alice);let mut alice=open(&ap,7);
-        assert!(alice.due(&a,&b,500,1).unwrap().is_empty());let retry=alice.due(&a,&b,1015,1).unwrap().remove(0);assert_eq!(retry.frame.ciphertext,first.frame.ciphertext);assert_eq!(retry.attempt,2);
+        assert!(alice.direct_ack(&a,&b,15,&e.id).is_err());let first=alice.due(&a,&b,15,1).unwrap().remove(0);assert_eq!(first.attempt,1);assert!(!first.direct_accepted);drop(alice);let mut alice=open(&ap,7);
+        assert!(alice.due(&a,&b,500,1).unwrap().is_empty());let retry=alice.due(&a,&b,1015,1).unwrap().remove(0);assert_eq!(retry.frame.ciphertext,first.frame.ciphertext);assert_eq!(retry.attempt,2);assert!(!retry.direct_accepted);
         assert!(matches!(bob.receive(&s,&b,&a,1015,&retry.frame).await.unwrap(),Incoming::Content{..}));drop(bob);let mut bob=open(&bp,8);assert!(matches!(bob.receive(&s,&b,&a,1016,&retry.frame).await.unwrap(),Incoming::Duplicate));assert_eq!(bob.history_local(&bh,None,10).unwrap().0.len(),1);
         alice.direct_ack(&a,&b,1016,&e.id).unwrap();assert_eq!(alice.history_local(&ah,None,10).unwrap().0[0].status,Status::Sent);
-        bob.mark_read_local(&bh,&e.id).unwrap();bob.mark_read(&s,&b,&a,1017,&e.id).await.unwrap();let receipts=bob.due(&b,&a,1017,10).unwrap();assert_eq!(receipts.len(),2);
+        drop(alice);let mut alice=open(&ap,7);
+        // Direct acknowledgement survives restart; retries need not replicate to mailbox.
+        let again=alice.due(&a,&b,3015,1).unwrap().remove(0);assert!(again.direct_accepted);assert_eq!(again.frame.ciphertext,first.frame.ciphertext);
+        bob.mark_read_local(&bh,&e.id).unwrap();bob.mark_read(&s,&b,&a,3017,&e.id).await.unwrap();let receipts=bob.due(&b,&a,3017,10).unwrap();assert_eq!(receipts.len(),2);
         // Read arrives before Delivered; subsequent old receipt cannot regress.
-        assert!(matches!(alice.receive(&s,&a,&b,1018,&receipts[1].frame).await.unwrap(),Incoming::Receipt{level:ReceiptLevel::Read,..}));
-        assert!(matches!(alice.receive(&s,&a,&b,1019,&receipts[0].frame).await.unwrap(),Incoming::Receipt{level:ReceiptLevel::Delivered,..}));
+        assert!(matches!(alice.receive(&s,&a,&b,3018,&receipts[1].frame).await.unwrap(),Incoming::Receipt{level:ReceiptLevel::Read,..}));
+        assert!(matches!(alice.receive(&s,&a,&b,3019,&receipts[0].frame).await.unwrap(),Incoming::Receipt{level:ReceiptLevel::Delivered,..}));
         assert_eq!(alice.history_local(&ah,None,10).unwrap().0[0].status,Status::Read);assert!(alice.due(&a,&b,5000,10).unwrap().is_empty());
         // Recipient only drops receipt queue after authenticated direct ACK.
-        for r in receipts{bob.direct_ack(&b,&a,1020,&r.event_id).unwrap();}assert!(bob.due(&b,&a,5000,10).unwrap().is_empty());
+        for r in receipts{bob.direct_ack(&b,&a,3020,&r.event_id).unwrap();}assert!(bob.due(&b,&a,5000,10).unwrap().is_empty());
         // Local history remains available without a current chain proof.
         assert!(alice.history(&a,&b,60001,None,10).is_err());assert_eq!(alice.history_local(&ah,None,10).unwrap().0.len(),1);
     }

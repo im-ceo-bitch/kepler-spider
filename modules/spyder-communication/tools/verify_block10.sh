@@ -9,18 +9,31 @@ python3 - <<'PYVERIFY'
 import hashlib, json
 from pathlib import Path
 manifest = json.loads(Path('docs/messenger/block10/ci-recovery-sha256.json').read_text())
-errors = []
-for name, expected in manifest.items():
-    path = Path(name)
-    actual = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else 'MISSING'
-    if actual != expected:
-        errors.append(name + ' expected=' + expected + ' actual=' + actual)
-    else:
-        print('Verified source:', name, actual)
+snapshot = json.loads(Path('docs/messenger/native-cutover/supplied-snapshot.json').read_text())['recovery_overrides']
+assert set(snapshot) <= set(manifest)
+blocks = [json.loads(Path(f'docs/messenger/{stage}/source-delta.json').read_text()) for stage in ('direct-network','mailbox-network','push-media','production-security')]
+errors=[]
+expected=dict(manifest)
+for name,row in snapshot.items():
+    if row['previous_expected']!=expected[name]: errors.append(name+' wrong supplied snapshot baseline')
+    expected[name]=row['supplied_sha256']
+for index,block in enumerate(blocks,2):
+    for name,row in block.items():
+        if name in expected and expected[name]!=row['before']: errors.append(f'{name} wrong Block {index:02} baseline')
+        expected[name]=row['after']
+for name,digest in expected.items():
+    path=Path(name)
+    actual=hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() and not path.is_symlink() else None
+    if actual!=digest: errors.append(f'{name} expected={digest} actual={actual}')
+    else: print('Verified source:',name,actual)
 if errors:
     raise SystemExit('PATCH NOT APPLIED TO EXPECTED PATHS:\n' + '\n'.join(errors))
 PYVERIFY
 python3 ci/verify_messenger_block09.py
+python3 modules/spyder-communication/tools/test_mailbox_plan.py
+python3 modules/spyder-communication/tools/test_push_sql.py
+python3 modules/spyder-communication/tools/test_production_security.py
+python3 modules/spyder-communication/tools/verify_media_vector.py
 python3 ci/verify_repo.py
 for suite in test_wallet_installation_session.py test_wallet_authentication_cleanup.py test_spyder_onboarding_v2.py test_spyder_personal_binding.py test_spyder_design_rules_p1.py test_spyder_pass_account.py test_spyder_pass_block01.py test_spyder_messenger_session.py; do
   python3 -m unittest discover -s ci/tests -p "$suite"
@@ -57,6 +70,8 @@ swiftc -warnings-as-errors -swift-version 6 -D SPYDER_MESSENGER_V2 -I modules/sp
 swiftc -warnings-as-errors -swift-version 6 -D SPYDER_MESSENGER_V2 "${provider_sources[@]}" modules/spyder-communication/tests/apple/NativeWalletBackendTests.swift -o "$tmp/wallet-provider"
 swiftc -warnings-as-errors -swift-version 6 -D SPYDER_MESSENGER_V2 "${provider_sources[@]}" modules/spyder-communication/tests/apple/ProvisioningLifecycleTests.swift -o "$tmp/provisioning-lifecycle"
 "$tmp/provisioning-lifecycle"
+swiftc -warnings-as-errors -swift-version 6 "${provider_sources[@]}" modules/spyder-communication/tests/apple/ProvisioningLifecycleTests.swift -o "$tmp/provisioning-disabled"
+"$tmp/provisioning-disabled"
 python3 modules/spyder-communication/tools/test_apple_candidate.py
 "$tmp/wallet-provider"
 swiftc -warnings-as-errors -swift-version 6 "${provider_sources[@]}" modules/spyder-communication/tests/apple/PeerDirectoryTests.swift -o "$tmp/peer-directory"

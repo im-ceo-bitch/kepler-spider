@@ -22,8 +22,11 @@ private actor Mirror {
         let bytes = try encode(good)
         let plan = try SpyderPeerDirectory.decode(bytes,identity:id)
         precondition(plan.addresses.count == 1)
+        var relayOnly = good; relayOnly["addresses"] = [] as [String]
+        let relayPlan = try SpyderPeerDirectory.decode(JSONSerialization.data(withJSONObject: relayOnly), identity: id)
+        precondition(relayPlan.addresses.isEmpty)
         var rejected=0
-        for field: (String,Any) in [("version",true),("version",2),("addresses",[] as [String]),("addresses",["/a","/a"]),("addresses",["http://example.org"]),("prekey", "no"),("signed",["binding":b,"signature":"bad"])] {
+        for field: (String,Any) in [("version",true),("version",2),("addresses",["/a","/a"]),("addresses",["http://example.org"]),("prekey", "no"),("signed",["binding":b,"signature":"bad"])] {
             var bad=good;bad[field.0]=field.1
             do { _ = try SpyderPeerDirectory.decode(encode(bad),identity:id);preconditionFailure("invalid profile accepted") } catch { rejected += 1 }
         }

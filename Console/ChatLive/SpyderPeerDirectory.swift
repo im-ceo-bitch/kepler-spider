@@ -35,7 +35,7 @@ struct SpyderPeerDirectory: Sendable {
               let binding = signed["binding"] as? [String: Any],
               Set(binding.keys) == ["chain_id", "genesis_hash", "identity_id", "device_key", "transport_public_key", "signal_identity", "issued_ms", "expires_ms", "suite"],
               binding["identity_id"] as? String == identity,
-              let addresses = object["addresses"] as? [String], (1...16).contains(addresses.count),
+              let addresses = object["addresses"] as? [String], addresses.count <= 16,
               Set(addresses).count == addresses.count,
               addresses.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 512 && $0.hasPrefix("/") && $0.utf8.allSatisfy { (33...126).contains($0) } }) else { throw failure }
         return .init(signedBinding: try JSONSerialization.data(withJSONObject: signed), addresses: addresses)

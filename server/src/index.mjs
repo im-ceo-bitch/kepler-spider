@@ -1,35 +1,30 @@
-/**
- * Unified Spyder Worker entry point.
- * Retains legacy MessageChain routing and MESSAGE_ROOMS state, while adding
- * Chat v2 (@username, contacts, E2EE envelopes, APNs) via separate CHAT_HUB.
- *
- * The existing /health endpoint is intentionally unchanged.
- * This file does NOT migrate or move MessageChain data.
+/** Wallet notification service only. Legacy messenger DO classes are retained
+ * solely to preserve existing storage and migration history. No public route
+ * can invoke them. Do not delete bindings or deploy before migration sign-off.
  */
-import messageChainWorker, { SpyderMessageRoom } from '../../MessageChain/relay/src/index.mjs';
-import chatWorker, { ChatHub } from './chat.mjs';
-
 import { WalletPushHub, walletPushFetch } from './wallet-push.mjs';
+const retired = () => Response.json({error:'legacy_messenger_retired'}, {status:410,headers:{'cache-control':'no-store'}});
+// Keep class names/migrations but not legacy runtime, including hibernating sockets.
+// Do not access storage: existing history must remain available for operator backup.
+class RetiredMessengerObject {
+  async fetch() { return retired(); }
+  async alarm() { /* Do not purge legacy history before migration. */ }
+  async webSocketMessage(ws) { try { ws.close(1008,'Legacy messenger retired'); } catch {} }
+  async webSocketClose() {}
+  async webSocketError(ws) { try { ws.close(1011,'Legacy messenger retired'); } catch {} }
+}
+class SpyderMessageRoom extends RetiredMessengerObject {}
+class ChatHub extends RetiredMessengerObject {}
 export { SpyderMessageRoom, ChatHub };
 export { WalletPushHub };
 
 export default {
-  async fetch(request, env, ctx) {
-    const url = new URL(request.url);
-    if (url.pathname.startsWith('/wallet-push/v1/')) return walletPushFetch(request,env);
-    // Preserve old health shape for all existing MessageChain consumers.
-    if (url.pathname === '/health') {
-      return messageChainWorker.fetch(request, env, ctx);
+  async fetch(request, env) {
+    const { pathname } = new URL(request.url);
+    if (pathname.startsWith('/wallet-push/v1/')) return walletPushFetch(request, env);
+    if (pathname === '/health' && request.method === 'GET') {
+      return Response.json({status:'ok',service:'spyder-wallet-push',messenger:'retired'}, {headers:{'cache-control':'no-store'}});
     }
-    // Never redirect legacy requests into ChatHub, even if CHAT_HUB is missing.
-    if (url.pathname.startsWith('/v1/conversations/')) {
-      return messageChainWorker.fetch(request, env, ctx);
-    }
-    // Chat v2 health lives at a distinct path to avoid changing /health.
-    if (request.method === 'GET' && url.pathname === '/chat/health') {
-      url.pathname = '/health';
-      return chatWorker.fetch(new Request(url, request), env, ctx);
-    }
-    return chatWorker.fetch(request, env, ctx);
+    return retired();
   }
 };

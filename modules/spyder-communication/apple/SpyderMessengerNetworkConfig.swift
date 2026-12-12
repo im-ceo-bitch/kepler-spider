@@ -12,6 +12,7 @@ struct SpyderMessengerNetworkConfig: Codable, Sendable {
     let directory_origins: [URL]
     var identity_submit_origin: URL? = nil
     let listen_addresses: [String]
+    var relay_addresses: [String]? = nil
     let max_age_ms: UInt64
     let max_future_ms: UInt64
     let minimum_height: UInt64
@@ -26,7 +27,12 @@ struct SpyderMessengerNetworkConfig: Codable, Sendable {
                   c.scheme == "https", let host = c.host, !host.isEmpty,
                   c.user == nil, c.password == nil, c.query == nil, c.fragment == nil,
                   c.path.isEmpty || c.path == "/" else { return false }
-            return hosts.insert(host.lowercased()).inserted
+            let canonical = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            // Prevent accidentally pointing the new identity/directory client
+            // at the retired Worker or another workers.dev endpoint. Custom
+            // domain hosting still requires independent operator review.
+            guard canonical != "workers.dev", !canonical.hasSuffix(".workers.dev") else { return false }
+            return hosts.insert(canonical).inserted
         }
     }
     static func decode(_ data: Data) throws -> Self {
@@ -46,7 +52,25 @@ struct SpyderMessengerNetworkConfig: Codable, Sendable {
               (1...8).contains(listen_addresses.count), Set(listen_addresses).count == listen_addresses.count,
               listen_addresses.allSatisfy({ $0.hasPrefix("/") && $0.utf8.count <= 512 && $0.utf8.allSatisfy { (33...126).contains($0) } }),
               (1...86_400_000).contains(max_age_ms), max_future_ms <= 60_000 else { throw Failure.invalid }
+        let relays = relay_addresses ?? []
+        guard relays.count <= 4, Set(relays).count == relays.count,
+              relays.allSatisfy(Self.relayAddress) else { throw Failure.invalid }
         // The exact validator-set hash and signatures are verified independently in Rust.
+    }
+    private static func relayAddress(_ value: String) -> Bool {
+        guard value.hasPrefix("/"), value.utf8.count <= 512,
+              value.utf8.allSatisfy({ (33...126).contains($0) }) else { return false }
+        let p = value.dropFirst().split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard p.count == 6 || p.count == 7,
+              ["ip4", "ip6", "dns", "dns4", "dns6"].contains(p[0]), !p[1].isEmpty,
+              let port = UInt16(p[3]), port > 0 else { return false }
+        let host = p[1].lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        guard host != "workers.dev", !host.hasSuffix(".workers.dev") else { return false }
+        let i = p.count - 2
+        guard (p.count == 6 && p[2] == "tcp") || (p.count == 7 && p[2] == "udp" && p[4] == "quic-v1"),
+              p[i] == "p2p", (32...128).contains(p[i+1].utf8.count),
+              p[i+1].utf8.allSatisfy({ "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz".utf8.contains($0) }) else { return false }
+        return true // Rust parses the exact Multiaddr and cryptographic PeerId.
     }
     /// Fresh-device acceptance requires a public submission endpoint and an
     /// initial checkpoint obtainable by this revision. A read-only proof
@@ -58,7 +82,7 @@ struct SpyderMessengerNetworkConfig: Codable, Sendable {
     private struct HostConfig: Encodable {
         let anchor: SpyderCheckpointAnchor; let validators: Validators
         let checkpoint: SpyderCheckpointRecord?; let database: String
-        let max_age_ms: UInt64; let max_future_ms: UInt64; let min_height: UInt64
+        let max_age_ms: UInt64; let max_future_ms: UInt64; let min_height: UInt64; let relay_addresses: [String]
     }
     func hostConfig(database: URL, checkpoint: SpyderCheckpointRecord?, databaseExists: Bool) throws -> Data {
         try validate()
@@ -66,7 +90,7 @@ struct SpyderMessengerNetworkConfig: Codable, Sendable {
         if let checkpoint { try SpyderCheckpointPolicy.validate(checkpoint, anchor: anchor, floor: minimum_height) }
         else if databaseExists || minimum_height > 0 { throw Failure.missingCheckpoint }
         let config = HostConfig(anchor: anchor, validators: validators, checkpoint: checkpoint, database: database.path,
-            max_age_ms: max_age_ms, max_future_ms: max_future_ms, min_height: max(minimum_height, checkpoint?.height ?? 0))
+            max_age_ms: max_age_ms, max_future_ms: max_future_ms, min_height: max(minimum_height, checkpoint?.height ?? 0), relay_addresses: relay_addresses ?? [])
         return try JSONEncoder().encode(config)
     }
 }
