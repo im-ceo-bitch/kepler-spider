@@ -1,9 +1,6 @@
 "English" = "English";
 "Адрес ещё не создан" = "Address not generated yet";
-"Адрес получателя" = "Recipient address";
-"Адрес получения" = "Receive address";
 "Актив" = "Asset";
-"Актив и сеть" = "Asset and network";
 "Активность" = "Activity";
 "Ваш кошелёк заблокирован" = "Your wallet is locked";
 "Ваши адреса" = "Your addresses";
@@ -19,7 +16,6 @@
 "Вставь 12 или 24 английских слова BIP-39 в исходном порядке." = "Enter your 12 or 24 BIP-39 English words in the original order.";
 "Готово" = "Done";
 "Для разработчиков" = "For developers";
-"Для реальной отправки нужны проверенные комиссии, подпись на устройстве и надёжная отправка в сеть. Эти компоненты пока не готовы." = "Real transfers require verified network fees, on-device signing and reliable broadcasting. These components are not ready yet.";
 "Доступные сети" = "Available networks";
 "Другие приложения могут прочитать буфер обмена. Предпочтительнее записать слова офлайн." = "Other apps may read the clipboard. Writing your words offline is safer.";
 "Закрыть" = "Close";
@@ -37,13 +33,10 @@
 "Название видно только на этом устройстве." = "This name is only visible on this device.";
 "Не удалось создать адреса" = "Unable to derive addresses";
 "Никогда не вставляй сюда сид-фразу или приватный ключ. Требуется только публичный адрес получателя." = "Never enter your recovery phrase or private key here. Only the recipient's public address is needed.";
-"Никому не отправляй фразу. Скриншоты и обычные заметки не защищают твои средства." = "Never share your phrase. Screenshots and ordinary notes do not protect your funds.";
 "Никому не показывай её. Запиши на бумаге. Не делай скриншот и не копируй в облако." = "Never share your recovery phrase. Write it on paper; avoid screenshots or ordinary cloud notes.";
 "Обновить" = "Refresh";
-"Операции" = "Transactions";
 "Отдельная фраза BIP-39" = "Separate BIP-39 phrase";
 "Открыть адреса" = "Open addresses";
-"Открыть в обозревателе" = "Open in explorer";
 "Отмена" = "Cancel";
 "Отправить" = "Send";
 "Отправка ещё не включена" = "Sending is not enabled yet";
@@ -51,13 +44,10 @@
 "Показать 12/24 слова" = "Show 12/24 words";
 "Показать слова" = "Show words";
 "Показать фразу восстановления" = "Show recovery phrase";
-"Полная история Mainnet для этой сети ещё не подключена. Данные операций доступны в обозревателе блокчейна." = "Mainnet activity history for this network is not yet available. View transactions in a blockchain explorer.";
 "Получить" = "Receive";
 "Понятно" = "OK";
 "Последние операции" = "Recent activity";
 "Проверим запись" = "Verify your backup";
-"Проверить перевод" = "Review transfer";
-"Проверка перевода" = "Transfer review";
 "Проверь адрес и выбранную сеть" = "Check the address and selected network";
 "Проверь написание слов на английском. Spyder не получает и не сохраняет их на сервере." = "Check the English spelling. Spyder never sends your phrase to its servers.";
 "Проверяем iCloud Keychain…" = "Checking iCloud Keychain…";
@@ -67,7 +57,6 @@
 "Резервная копия в iCloud Keychain" = "iCloud Keychain backup";
 "Русский" = "Russian";
 "Светлая" = "Light";
-"Сетевая комиссия не рассчитана" = "Network fee not estimated";
 "Сеть" = "Network";
 "Системная" = "System";
 "Скопировать на 45 секунд" = "Copy for 45 seconds";
@@ -105,9 +94,6 @@
 "По умолчанию профиль скрыт. Даже при выключенном поиске Вы можете приглашать контакты по личному коду." = "Your profile is hidden by default. You can still invite contacts using your personal code.";
 "E2EE v2 · CryptoKit · одно устройство. Проверяйте отпечатки ключей вручную. Нет мультиустройств и Double Ratchet." = "E2EE v2 · CryptoKit · one device. Verify key fingerprints manually. No multi-device or Double Ratchet support.";
 "Сообщения требуют сервер Chat v2 и проверки ключей контактов. Никогда не отправляйте сид-фразы, пароли или приватные ключи." = "Messages require a Chat v2 server and peer key verification. Never send recovery phrases, passwords or private keys.";
-"История операций" = "Transaction history";
-"Получаем операции…" = "Loading transactions…";
-"Нет операций в загруженной истории." = "No transactions in loaded history.";
 "История недоступна. Проверьте сеть." = "History unavailable. Check your connection.";
 "Ожидает подтверждения" = "Pending confirmation";
 "Подтверждено" = "Confirmed";
@@ -117,18 +103,13 @@
 "Операция" = "Transaction";
 "Последняя проверка" = "Last checked";
 "Обновлено" = "Updated";
-"Нет записей в доступном диапазоне" = "No transactions in the available range";
 "Данные могут быть устаревшими" = "Data may be out of date";
-"История Mainnet загружается отдельно. При ошибке обновления данные не заменяются вымышленными операциями." = "Mainnet activity loads separately. Network errors never produce fabricated transactions.";
-"Операций пока нет" = "No transactions yet";
-"Тестовые подтверждённые операции отсутствуют." = "No confirmed devnet transactions.";
 "Подтверждено:" = "Confirmed:";
 "Изменение в mempool:" = "Mempool adjustment:";
 "Защищённый сервер сообщений недоступен" = "Secure messaging server unavailable";
 "Отпечаток ключей" = "Key fingerprint";
 "Загрузка…" = "Loading…";
 "Дата неизвестна" = "Unknown date";
-"Нет операций" = "No transactions";
 
 /* Spyder Motion Kit */
 "Твоя сеть. Твой характер." = "Your network. Your signature.";
@@ -169,14 +150,11 @@
 "Адрес недоступен" = "Address unavailable";
 "Возврат" = "Back";
 "Выбери сеть для адреса" = "Choose the receiving network";
-"Главная сеть" = "Mainnet";
 "Данные обновляются" = "Updating data";
 "Иcтория" = "History";
 "История" = "History";
 "Курс USD недоступен" = "USD price unavailable";
 "Не удалось загрузить историю" = "Unable to load history";
-"Нет загруженных операций" = "No loaded transactions";
-"Обновляем историю…" = "Refreshing transactions…";
 "Ожидаем данные из сетей" = "Waiting for network data";
 "Открываем…" = "Unlocking…";
 "Получаем последние подтверждения из сетей." = "Loading recent confirmations from the networks.";
@@ -185,7 +163,6 @@
 "Сеть получения" = "Receiving network";
 "Самостоятельное хранение" = "Self-custody";
 "Открой историю для проверки сетей и статуса загрузки." = "Open activity to review network and loading status.";
-"5 активов · 3 сети" = "5 assets · 3 networks";
 "Проверено" = "Checked";
 
 "Рынок" = "Market";
@@ -218,7 +195,6 @@
 "LIVE недоступен · данные с задержкой" = "LIVE unavailable · delayed data";
 "История: Coinbase · сделки: Coinbase WebSocket" = "History: Coinbase · Trades: Coinbase WebSocket";
 "История: CoinGecko · сделки: Coinbase WebSocket" = "History: CoinGecko · Trades: Coinbase WebSocket";
-"Для этого актива нет потока Coinbase USD" = "Coinbase USD live feed unavailable for this asset";
 "Ожидаем реальные рыночные точки…" = "Waiting for real market data…";
 "Закрыть график" = "Close chart";
 "Тема оформления" = "Appearance";
@@ -258,7 +234,6 @@
 "Создание, импорт и переключение" = "Create, import and switch";
 "Безопасность" = "Security";
 "Keychain, блокировка, резервная копия" = "Keychain, locking and backup";
-"Переводы и статусы сетей" = "Transfers and network status";
 "Spyder Network ID" = "Spyder Network ID";
 "Профиль ещё не создан" = "Profile not created";
 "Подключено" = "Connected";
@@ -289,7 +264,6 @@
 "Адресная книга хранится только в Keychain этого iPhone. Адрес может быть корректным, но принадлежать мошеннику — проверяйте получателя перед отправкой." = "The address book is stored only in this iPhone Keychain. A valid address might still belong to a scammer: verify the recipient before sending.";
 "Удалить получателя?" = "Delete recipient?";
 "Удалить" = "Delete";
-"Удаление адреса не влияет на блокчейн и средства." = "Removing a saved address does not affect the blockchain or your funds.";
 "Не удалось изменить адресную книгу" = "Could not update address book";
 "Добавить получателя" = "Add recipient";
 "Новый получатель" = "New recipient";
@@ -303,33 +277,22 @@
 "Фильтры" = "Filters";
 "Все сети" = "All networks";
 "Статус" = "Status";
-"Все операции" = "All transactions";
 "Ожидание" = "Pending";
 "По выбранному статусу операций нет" = "No operations match the selected status";
 "Этот адрес уже сохранён в выбранной сети." = "This address is already saved for the selected network.";
 "Введите имя получателя (1–48 символов)." = "Enter a recipient name (1–48 characters).";
 "Не удалось прочитать адресную книгу. Данные не изменены." = "Cannot read the address book. No data was changed.";
-"Макс. комиссия:" = "Max fee:";
 "Адрес проверен по формату, но EIP-55 checksum пока не проверяется. Перед отправкой сверяйте его с получателем." = "Address syntax only: EIP-55 checksum is not yet verified. Confirm the address with the recipient.";
 "Проверка сети…" = "Checking network…";
-"Никогда не вставляйте сюда seed-фразу или приватный ключ. Нужен только публичный адрес получателя." = "Never enter your recovery phrase or private key here. Only a public recipient address is needed.";
-"Не удалось надёжно оценить gas для перевода." = "Unable to reliably estimate transaction gas.";
-"Сетевая комиссия выходит за безопасные пределы расчёта." = "Network fee exceeds safe calculation bounds.";
 
-"Выберите актив и точную сеть перевода" = "Select the asset and exact transfer network";
-"Я проверил сеть и тип актива. Понимаю, что перевод из другой сети может привести к потере средств." = "I verified the network and asset type. A transfer over the wrong network may result in loss of funds.";
 "Проверить адрес через Face ID или код iPhone" = "Verify address using Face ID or your iPhone passcode";
 "Проверить адрес" = "Verify address";
 "Адрес скопирован" = "Address copied";
 "Скопировать адрес" = "Copy address";
 "Обновлено: " = "Updated: ";
 "Ошибка сети: " = "Network error: ";
-"Последние входящие операции" = "Recent incoming transactions";
-"Нет обнаруженных зачислений. Сведения провайдера могут поступать с задержкой." = "No deposits detected. Network providers may report transactions with a delay.";
-"Обновить зачисления" = "Refresh deposits";
 "Тестовая сеть Spider Chain" = "Spider Chain test network";
 "Ошибка получения адресов" = "Unable to retrieve addresses";
-"Тестовая сеть Spider Chain. Не отправляйте реальные средства." = "Spider Chain test network. Do not send real funds.";
 
 /* Native interface refresh */
 "Архив" = "Archive";
@@ -339,17 +302,12 @@
 "Включить уведомления" = "Enable notifications";
 "Владение адресом подтверждено подписью" = "Address ownership verified by signature";
 "Все переписки" = "All conversations";
-"Входящий перевод" = "Incoming transfer";
-"Выбрать сумму и комиссию" = "Choose amount and review fee";
 "Выключить уведомления" = "Disable notifications";
-"Детали перевода" = "Transfer details";
 "Закрепить" = "Pin";
 "Запрос от" = "Requested by";
-"Запроси адрес у собеседника. После его ответа можно будет выбрать сумму и проверить комиссию." = "Request your contact’s address. Once they reply, you can choose an amount and review the fee.";
 "Защищённый чат" = "Encrypted chat";
 "Звук" = "Unmute";
 "Здесь появятся архивированные чаты." = "Archived conversations will appear here.";
-"Исходящий перевод" = "Outgoing transfer";
 "Код подключения" = "Pairing code";
 "Контакты" = "Contacts";
 "Контакты не найдены" = "No contacts found";
@@ -378,7 +336,6 @@
 "Показать скрытые" = "Show hidden";
 "Показать чат" = "Show chat";
 "Попробуй другое имя или username." = "Try another name or username.";
-"Последние переводы" = "Recent transfers";
 "Пригласи контакт, чтобы начать общение." = "Invite a contact to start chatting.";
 "Пригласить" = "Invite";
 "Проверьте подключение и попробуйте снова." = "Check the connection and try again.";
@@ -418,7 +375,6 @@
 "Ожидает включения в блок" = "Waiting for block inclusion";
 "Результат отправки пока неизвестен" = "Transfer outcome is still unknown";
 "Проверка сети недоступна" = "Network check unavailable";
-"Не повторяй перевод, пока не выяснен результат этой попытки." = "Wait for this attempt to resolve before sending again.";
 "Поделиться адресом" = "Share address";
 "Собеседник сможет связать этот публичный адрес с твоей личностью чата и посмотреть его операции в блокчейне." = "Your contact will be able to link this public address to your chat identity and view its on-chain activity.";
 "Поиск остановлен. Вернувшись, нажми «Повторить поиск»." = "Search stopped. Tap “Search again” when you return.";
@@ -434,34 +390,23 @@
 
 // Network portfolio and route preview
 "Networks & Routes" = "Networks & Routes";
-"Network balances · Swap & Bridge preview" = "Network balances · Swap & Bridge preview";
-"EVM native assets · USD estimate" = "EVM native assets · USD estimate";
 "Partial or stale valuation" = "Partial or stale valuation";
-"All six native balances valued" = "All six native balances valued";
 "Chain ID" = "Chain ID";
 "Unavailable" = "Unavailable";
-"Refresh balances" = "Refresh balances";
-"Network balances" = "Network balances";
 "Preview only. LI.FI receives your public address and requested amount. No transaction is signed or sent." = "Preview only. LI.FI receives your public address and requested amount. No transaction is signed or sent.";
 "From" = "From";
 "To" = "To";
 "Amount (decimal point)" = "Amount (decimal point)";
-"Get swap quote" = "Get swap quote";
-"Get bridge quote" = "Get bridge quote";
 "Quote unavailable or invalid. Check the amount and try again." = "Quote unavailable or invalid. Check the amount and try again.";
 "Estimated output" = "Estimated output";
 "Minimum" = "Minimum";
 "Route" = "Route";
-"Slippage tolerance: 0.5% · Fees not independently verified" = "Slippage tolerance: 0.5% · Fees not independently verified";
 "Quote expired. Request a new quote." = "Quote expired. Request a new quote.";
-"Swap & Bridge · Preview" = "Swap & Bridge · Preview";
 "Done" = "Done";
 
-"Фиат · UZS" = "Fiat · UZS";
 "Тестовая среда · UZS" = "Sandbox · UZS";
 "Возможности после подключения тестового контура" = "Available after connecting the sandbox";
 "Сумовый счёт и история проводок" = "UZS account and ledger activity";
-"QR-счёт, MFA и восстановление чека" = "QR invoice, MFA and receipt recovery";
 "Регистрация и отзыв тестовой Spider Card" = "Register and revoke a test Spider Card";
 "Войти безопасно" = "Sign in securely";
 "Активен" = "Active";
@@ -473,11 +418,9 @@
 "История ещё не загружена." = "Activity not loaded yet.";
 "Все последние операции" = "View recent activity";
 "Сумовый счёт ещё не создан" = "No UZS account yet";
-"Получить тестовый перевод" = "Receive a sandbox transfer";
 "Скопировать ID счёта" = "Copy account ID";
 "Скопировано" = "Copied";
 "Обновить данные" = "Refresh";
-"Переводы" = "Transfers";
 "Сканировать камерой" = "Scan with camera";
 "QR из фотографии" = "QR from photo";
 "Проверить счёт" = "Verify invoice";
@@ -485,29 +428,17 @@
 "Получатель (ID счёта продавца)" = "Recipient (merchant account ID)";
 "Счёт списания" = "Debit account";
 "Проводка подтверждена" = "Ledger posting confirmed";
-"Возврат подтверждён" = "Refund confirmed";
-"Тестовый чек. Не подтверждает движение реальных средств." = "Sandbox receipt. No real funds were moved.";
 "Проверить результат" = "Check result";
 "Не оплачивайте повторно, пока сервер не подтвердит итог." = "Do not pay again until the server confirms the outcome.";
-"Неопределённый перевод" = "Transfer outcome unknown";
 "Отменить исходный запрос" = "Cancel original request";
-"Подтвердить тестовый перевод?" = "Confirm sandbox transfer?";
 "Отозвать тестовую карту?" = "Revoke test card?";
-"Отменить неопределённый перевод?" = "Cancel unresolved transfer?";
 "Подтвердить и пройти MFA" = "Confirm and complete MFA";
-"Отменить исходный перевод" = "Cancel original transfer";
 "Отозвать карту" = "Revoke card";
-"Перевод подтверждён" = "Transfer confirmed";
-"Перевод отменён" = "Transfer cancelled";
-"ID счёта получателя" = "Recipient account ID";
 "UUID счёта" = "Account UUID";
 "Сумма в UZS" = "Amount in UZS";
 "Проверить и подтвердить" = "Review and confirm";
-"Операций нет." = "No transactions.";
 "Обновить историю" = "Refresh history";
-"Бухгалтерская проводка" = "Ledger entry";
 "Тестовое пополнение" = "Sandbox credit";
-"Резерв средств" = "Funds reserved";
 "Освобождение резерва" = "Reservation released";
 "Нет зарегистрированных карт." = "No registered cards.";
 "Привязать тестовую NFC-карту" = "Register a test NFC card";
@@ -515,61 +446,30 @@
 "Зарегистрирована" = "Registered";
 "Отозвана" = "Revoked";
 "Выполняется защищённый запрос…" = "Secure request in progress…";
-"Только тестовые средства." = "Sandbox funds only.";
 
 /* Restore matching source-language keys from existing translations. */
-"All tracked assets valued" = "All tracked assets valued";
-"Allowance unavailable or RPC providers disagree." = "Allowance unavailable or RPC providers disagree.";
 "Asset" = "Asset";
-"Asset inventory" = "Asset inventory";
-"Authorize test transfer" = "Authorize test transfer";
-"Check allowance" = "Check allowance";
-"Check test transfer" = "Check test transfer";
-"Check the full recipient address and maximum fee. This operation cannot be reversed." = "Check the full recipient address and maximum fee. This operation cannot be reversed.";
-"Confirm test transfer" = "Confirm test transfer";
-"Confirmed UTXO value" = "Confirmed UTXO value";
-"Estimated network fee" = "Estimated network fee";
 "Finalized" = "Finalized";
 "Finalized · reverted" = "Finalized · reverted";
-"Gas limit" = "Gas limit";
-"Isolated testnet transfers. No mainnet execution." = "Isolated testnet transfers. No mainnet execution.";
 "Loading…" = "Loading…";
-"Maximum network fee" = "Maximum network fee";
 "Outputs" = "Outputs";
-"Pending UTXO value" = "Pending UTXO value";
 "Pending nonce" = "Pending nonce";
 "Pending or uncertain transaction. Further sends are blocked until finalization." = "Pending or uncertain transaction. Further sends are blocked until finalization.";
-"Possible collectible · not verified as NFT" = "Possible collectible · not verified as NFT";
 "Publication uncertain" = "Publication uncertain";
-"Recipient address" = "Recipient address";
 "Recipient resembles a saved address but is not identical. Recheck the complete address." = "Recipient resembles a saved address but is not identical. Recheck the complete address.";
-"Refresh inventory" = "Refresh inventory";
 "Refresh transaction status" = "Refresh transaction status";
-"Simulate transfer" = "Simulate transfer";
-"Simulation only. No transaction is signed or sent. Rollup L1 fees are not included." = "Simulation only. No transaction is signed or sent. Rollup L1 fees are not included.";
 "Simulation succeeded" = "Simulation succeeded";
-"Spender contract address" = "Spender contract address";
 "Submitted · awaiting finality" = "Submitted · awaiting finality";
-"Testnet request failed. Refresh transaction status before trying again." = "Testnet request failed. Refresh transaction status before trying again.";
-"Testnet transaction history" = "Testnet transaction history";
-"Tracked EVM assets · USD estimate" = "Tracked EVM assets · USD estimate";
-"Transfer simulation" = "Transfer simulation";
-"Transfer simulation failed. Verify address, funds and network." = "Transfer simulation failed. Verify address, funds and network.";
 
 "Spyder Network" = "Spyder Network";
 "Открываем адрес…" = "Opening address…";
 "Не настроено" = "Not configured";
 "Не проверено" = "Not verified";
-"Выбрать актив для перевода" = "Choose asset to send";
 "Настройки сети" = "Network settings";
 "Открыть адрес" = "Open address";
-"Есть перевод в ожидании" = "Transfer pending";
 "Нет свежего подтверждения" = "No recent confirmation";
 "История может быть устаревшей." = "History may be stale.";
-"Подтверждённых переводов пока нет" = "No confirmed transfers yet";
 "Подключи сеть и обнови данные" = "Connect the network and refresh";
-"Перевод ожидает финализации сети" = "Transfer awaiting network finality";
-"Сначала подключи тестовую сеть Spyder Network." = "Connect the Spyder Network testnet first.";
 "1. Адрес сети" = "1. Network address";
 "2. Данные из Root" = "2. Details from Root";
 "64 символа" = "64 characters";
@@ -611,9 +511,6 @@
 "Слово №%lld" = "Word #%lld";
 "Заполнено %lld из %lld" = "%lld of %lld filled";
 
-"Обмен · расчёт" = "Swap · quote";
-"Только расчёт маршрута, без отправки средств" = "Route quote only, no transfer";
-"Открыть тестовый актив Spyder Network" = "Open Spyder Network test asset";
 "Источники и полнота истории" = "History sources and coverage";
 "Часть истории может быть устаревшей" = "Some history may be outdated";
 "Основные сети" = "Main networks";
@@ -647,7 +544,6 @@
 "Управление тестовыми картами" = "Manage test cards";
 "Virtual Card" = "Virtual Card";
 "Выпуск пока недоступен" = "Issuance not available yet";
-"Мои активы" = "My assets";
 "Все чаты" = "All chats";
 "Действия с чатами" = "Chat actions";
 "Прочитать" = "Mark as read";
@@ -660,8 +556,6 @@
 "Восстановить из Keychain" = "Restore from Keychain";
 "Восстановить по QR-коду" = "Restore using a QR code";
 "Другие способы восстановления" = "Other recovery methods";
-"Предрелизная версия. Не переводите реальные средства до аудита безопасности." = "Pre-release build. Do not transfer real funds until a security audit is complete.";
-"Подтверждаю: не использую фразу с реальными средствами" = "I confirm I am not using a recovery phrase holding real funds";
 
 /* Unified account — local onboarding */
 "Создать Spyder ID" = "Create Spyder ID";
@@ -676,37 +570,25 @@
 "Открыть Spyder ID" = "Open Spyder ID";
 "Сначала подтвердите локальный Spyder ID. При несовпадении данных восстановите исходную личность; существующие ключи не удалены." = "First confirm your local Spyder ID. If the data does not match, recover the original identity; existing keys have not been deleted.";
 
-"Проверяется история…" = "Checking transaction history…";
 "Сканировать QR" = "Scan QR";
 "Подготовлено, не отправлено" = "Prepared, not sent";
 "Результат отправки неизвестен" = "Submission outcome unknown";
 "Принято RPC или обнаружено в сети · ожидание финализации" = "Acknowledged by RPC or observed on-chain · awaiting finality";
 "Ошибка в блоке · ожидание финализации" = "Execution failed in block · awaiting finality";
-"Не повторяйте перевод, пока результат не подтверждён." = "Do not repeat the transfer until its outcome is confirmed.";
 "Записи могут также отображаться в истории провайдера." = "Entries may also appear in the provider history.";
 "Проверяем статус…" = "Checking status…";
 "Обновить статус" = "Refresh status";
 
-"Перевод необратим. Сверьте полный адрес, сеть и сумму. Расчёт ограничен по времени." = "Transfers are irreversible. Check the full address, network and amount. The quote expires shortly.";
 "Сдача возвращается на текущий адрес отправителя." = "Change returns to the current sender address.";
-"Подтвердить перевод" = "Confirm transfer";
 "Изменить" = "Edit";
 "Сканировать адрес" = "Scan address";
 "Сумма" = "Amount";
-"Рассчитать комиссию" = "Calculate fee";
-"Исходящие переводы" = "Outgoing transfers";
 "Проверить статусы" = "Check statuses";
 "Нет локальных записей." = "No local records.";
-"Только подтверждённые UTXO. Адреса Legacy, SegWit и Taproot. Не Lightning." = "Confirmed UTXOs only. Legacy, SegWit and Taproot addresses. No Lightning.";
-"Предыдущая операция не подтверждена. Новый перевод заблокирован." = "Previous transfer is not confirmed. New transfers are blocked.";
-"Отправить в основной сети?" = "Send on mainnet?";
 "Подтвердить через Face ID / код" = "Confirm with Face ID / passcode";
 "Проверка…" = "Checking…";
 
-"Диагностика восстановления и переводов" = "Recovery and transfer diagnostics";
 "Проверка восстановления" = "Recovery check";
-"Адреса вычисляются локально из защищённой фразы. Это не проверка восстановления на другом устройстве и не гарантия сохранности средств." = "Addresses are derived locally from the protected phrase. This does not verify restoration on another device or guarantee the safety of funds.";
-"Незавершённые переводы" = "Unresolved transfers";
 "В локальном журнале нет незавершённых записей" = "No unresolved entries in the local journal";
 "Проверить журнал и статусы" = "Check journal and statuses";
 "Проверить адреса через Face ID / код" = "Verify addresses with Face ID / passcode";

@@ -1,12 +1,7 @@
-> New Apple ID / TestFlight: see [SPYDER_NEW_APPLE_V060_README_RU.md](SPYDER_NEW_APPLE_V060_README_RU.md). This app is now `com.spyder.wallet`. Old Console signing guidance is obsolete.
+# Spider Messenger — source candidate
 
-# Spyder Wallet — v0.5 devnet
+The iOS application uses three tabs: Chats, Spider Pass and Spider ID. The former Wallet UI, payment SDKs and financial app modules are excluded from the active iOS target. This update archives unused legacy material under `DELETE ME`.
 
-Cumulative SwiftUI iOS wallet update, Bundle ID `com.spyder.wallet`, Console scheme kept for TestFlight.
+The existing bundle identifier `com.spyder.wallet`, identity Keychain, BIP-39 recovery and shared blockchain verification remain unchanged for compatibility. The shared research chain still contains financial primitives; it is not a standalone identity-only library. The Messenger network candidate remains blocked for production; see `SPLIT_STATUS_RU.md` and `docs/messenger/block10/release-status.json`.
 
-- Wallet/Core: Premium UI, native launch and onboarding, BIP-39 encrypted Keychain vault, Wallet Core read-only ETH/SOL/BTC address previews.
-- Spider Chain: a test-only BIP-39/SLIP-0010-derived Bech32m `spider1…` address with an independent reference vector. No network transactions until actual Spider Chain RPC.
-- Chats: Cloudflare Worker/SQLite Durable Object backend with separate device identity, invitation requests/acceptance and near-realtime polling. NO E2EE yet. No cryptocurrency key transmitted by chat.
-- No fake coins, fake transactions, or default demo contacts in real Chats. Touch remains a labeled local UI prototype.
-
-See `PATCH_README_RU.md`, `server/README.md`, `contracts/SPIDER_CHAIN_RPC_HANDOFF.md`.
+Run `python3 ci/verify_repo.py` for the host static checks. Xcode/device tests and actual network acceptance are still required. Historical candidate checks are not release attestations.
