@@ -12,9 +12,14 @@ path = "src/lib.rs"
 [[bin]]
 name = "spider-node"
 path = "src/main.rs"
+required-features = ["full-node"]
+
+[features]
+default = ["full-node"]
+full-node = ["dep:bech32"]
 
 [dependencies]
-bech32 = "0.9.1"
+bech32 = { version = "0.9.1", optional = true }
 ed25519-dalek = "2.2.0"
 hex = "0.4.3"
 serde = { version = "1.0", features = ["derive"] }
@@ -25,3 +30,38 @@ sha2 = "0.10.8"
 overflow-checks = true
 lto = true
 codegen-units = 1
+
+[[bin]]
+name = "spider-bft-evidence"
+path = "src/bin/spider-bft-evidence.rs"
+required-features = ["full-node"]
+
+[[bin]]
+name = "spider-bft-lab"
+path = "src/bin/spider-bft-lab.rs"
+required-features = ["full-node"]
+
+[[bin]]
+name = "spider-bft-phase2-peer"
+path = "src/bin/spider-bft-phase2-peer.rs"
+required-features = ["full-node"]
+
+[[bin]]
+name = "spider-certified-daemon"
+path = "src/bin/spider-certified-daemon.rs"
+required-features = ["full-node"]
+
+[[bin]]
+name = "spider-certified-node"
+path = "src/bin/spider-certified-node.rs"
+required-features = ["full-node"]
+
+[[bin]]
+name = "spider-certified-peer"
+path = "src/bin/spider-certified-peer.rs"
+required-features = ["full-node"]
+
+[[bin]]
+name = "spider-validator"
+path = "src/bin/spider-validator.rs"
+required-features = ["full-node"]

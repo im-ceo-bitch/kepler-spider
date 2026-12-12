@@ -1,8 +1,11 @@
 //! A native SPD or registered-asset transfer with Ed25519 authorization.
+#[cfg(feature = "full-node")]
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
 
-use crate::{address, codec, crypto};
+use crate::codec;
+#[cfg(feature = "full-node")]
+use crate::{address, crypto};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Transfer {
@@ -33,6 +36,7 @@ impl Transfer {
         b
     }
 
+    #[cfg(feature = "full-node")]
     pub fn sign(self, key: &SigningKey) -> SignedTransfer {
         let signature = crypto::sign(key, &self.signing_bytes());
         SignedTransfer {
@@ -59,6 +63,7 @@ impl SignedTransfer {
         codec::hex_hash(&b)
     }
 
+    #[cfg(feature = "full-node")]
     pub fn verify_signature(&self) -> bool {
         let Ok(pk) = hex::decode(&self.public_key) else {
             return false;

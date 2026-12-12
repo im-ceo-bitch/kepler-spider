@@ -39,7 +39,7 @@ end
 console.fetch('dependencies') << { 'framework' => Pathname.new(framework).relative_path_from(Pathname.new(root)).to_s, 'embed' => false }
 base = console.fetch('settings').fetch('base')
 # This is a compile/link candidate, not a distribution build.
-base['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) SPYDER_MESSENGER_V2 SPYDER_MESSENGER_CALLS'
+base['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) SPYDER_MESSENGER_V2'
 base['SWIFT_INCLUDE_PATHS'] = '$(inherited) $(SRCROOT)/modules/spyder-communication/include'
 base['CODE_SIGNING_ALLOWED'] = 'NO'
 base['CODE_SIGNING_REQUIRED'] = 'NO'

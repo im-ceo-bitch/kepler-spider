@@ -1,6 +1,7 @@
 //! SpiderBFT v0.4.3: authenticated *research* proposals, not finality.
 //! Signatures bind the complete block commitment, network, validator set,
 //! height, round and nominated leader. Full ledger verification is separate.
+#[cfg(feature = "full-node")]
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
 
@@ -8,10 +9,12 @@ use crate::{
     bft_rounds,
     block::{transaction_root, Block},
     codec,
-    consensus::{ConsensusError, ValidatorSet, VoteGuard, MAX_VOTE_ROUND},
+    consensus::{ConsensusError, ValidatorSet, MAX_VOTE_ROUND},
     crypto,
-    ledger::Ledger,
 };
+
+#[cfg(feature = "full-node")]
+use crate::{consensus::VoteGuard, ledger::Ledger};
 
 fn invalid(message: impl Into<String>) -> ConsensusError {
     ConsensusError::Invalid(message.into())
@@ -45,6 +48,7 @@ impl SignedProposal {
 
     /// The durable height lock is written before a proposer signs a block.
     /// This conservative policy favors fail-closed behavior over liveness.
+    #[cfg(feature = "full-node")]
     pub fn sign(
         set: &ValidatorSet,
         key: &SigningKey,
@@ -138,6 +142,7 @@ impl SignedProposal {
 
     /// Independently execute the proposal against the current ledger snapshot.
     /// This NEVER commits it and NEVER declares it finalized.
+    #[cfg(feature = "full-node")]
     pub fn verify_candidate(
         &self,
         set: &ValidatorSet,

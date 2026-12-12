@@ -44,7 +44,7 @@ struct SpyderMessengerNetworkConfig: Codable, Sendable {
         guard version == 1, anchor.chain_id == "spider-names-devnet-1",
               Self.hash(anchor.genesis_hash), Self.hash(anchor.validator_set_hash),
               validators.chain_id == anchor.chain_id, validators.genesis_hash == anchor.genesis_hash,
-              (1...256).contains(validators.members.count),
+              (1...128).contains(validators.members.count),
               Set(validators.members.map(\.public_key)).count == validators.members.count,
               validators.members.allSatisfy({ Self.hash($0.public_key) && $0.power > 0 }),
               Self.origins(proof_origins), Self.origins(directory_origins),

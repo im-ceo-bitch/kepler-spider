@@ -12,3 +12,6 @@ DerivedData/
 *.mobileprovision
 *.pem
 .env*
+
+.messenger-testflight.yml
+ConsoleMessengerCandidate.xcodeproj/

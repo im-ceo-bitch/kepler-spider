@@ -4,14 +4,18 @@
 //! messages are delivered through an in-memory fault model, and no blocks are
 //! durably committed by this module. Nil votes, proper locks/unlock rules,
 //! asynchronous delivery and Byzantine live-network safety are NOT proven.
+#[cfg(feature = "full-node")]
 use std::collections::BTreeSet;
 
+#[cfg(feature = "full-node")]
 use ed25519_dalek::SigningKey;
 
+use crate::consensus::{ConsensusError, ValidatorSet};
+#[cfg(feature = "full-node")]
 use crate::{
     block::Block,
     consensus::{
-        Certificate, ConsensusError, SignedTimeout, TimeoutCertificate, ValidatorSet, VoteGuard,
+        Certificate, SignedTimeout, TimeoutCertificate, VoteGuard,
         VoteStep,
     },
     ledger::Ledger,
@@ -22,11 +26,13 @@ fn invalid(msg: impl Into<String>) -> ConsensusError {
 }
 
 /// Testing-only signer. Never initialize with real validator keys.
+#[cfg(feature = "full-node")]
 pub struct ResearchValidator {
     pub key: SigningKey,
     pub guard: VoteGuard,
 }
 
+#[cfg(feature = "full-node")]
 impl ResearchValidator {
     pub fn key_id(&self) -> String {
         hex::encode(self.key.verifying_key().to_bytes())
@@ -34,6 +40,7 @@ impl ResearchValidator {
 }
 
 /// Deterministic message loss. This models some failures but not a real P2P network.
+#[cfg(feature = "full-node")]
 #[derive(Clone, Debug, Default)]
 pub struct DeliveryFaults {
     pub offline: BTreeSet<String>,
@@ -42,6 +49,7 @@ pub struct DeliveryFaults {
     pub drop_timeouts: BTreeSet<String>,
 }
 
+#[cfg(feature = "full-node")]
 pub enum RoundOutcome {
     /// Offline certificate only. This is NOT a finalized on-chain block.
     CandidateCertified {
@@ -53,6 +61,7 @@ pub enum RoundOutcome {
     },
 }
 
+#[cfg(feature = "full-node")]
 pub struct RoundReport {
     pub height: u64,
     pub round: u32,
@@ -70,6 +79,7 @@ pub fn proposer(set: &ValidatorSet, height: u64, round: u32) -> Result<String, C
     Ok(set.members[index as usize].public_key.clone())
 }
 
+#[cfg(feature = "full-node")]
 fn all_participants_are_valid(
     set: &ValidatorSet,
     actors: &[ResearchValidator],
@@ -88,6 +98,7 @@ fn all_participants_are_valid(
     Ok(())
 }
 
+#[cfg(feature = "full-node")]
 fn timed_out(
     set: &ValidatorSet,
     actors: &[ResearchValidator],
@@ -123,6 +134,7 @@ fn timed_out(
 /// `candidate` comes from the deterministic elected leader *in the simulation*;
 /// real P2P proposal authentication is deliberately not claimed here.
 #[allow(clippy::too_many_arguments)] // Existing explicit research simulator API.
+#[cfg(feature = "full-node")]
 pub fn simulate_round(
     ledger: &Ledger,
     set: &ValidatorSet,

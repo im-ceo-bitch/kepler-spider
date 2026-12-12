@@ -1,3 +1,4 @@
+#![cfg(feature = "server-fixtures")]
 use ed25519_dalek::{SigningKey,Signer};
 use spyder_communication::binding::{self,Binding,SignedBinding,SUITE};
 use spider_chain::{

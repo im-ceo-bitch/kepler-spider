@@ -7,6 +7,14 @@ on:
         description: 'Validate signing certificate, profile and Apple API (no archive or upload)'
         type: boolean
         default: false
+      compile_only:
+        description: 'Unsigned native engine compile/link check (no Apple credentials or network config required)'
+        type: boolean
+        default: true
+      upload_internal_pilot:
+        description: 'Upload only for internal TestFlight testing (not App Store approval)'
+        type: boolean
+        default: false
       use_intel:
         description: 'Use Intel runner only for compatibility troubleshooting'
         type: boolean
@@ -26,7 +34,38 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  native_compile:
+    name: Compile and verify native Messenger engine (unsigned)
+    if: ${{ inputs.compile_only && !inputs.preflight_only }}
+    runs-on: ${{ inputs.use_intel && 'macos-26-intel' || 'macos-26' }}
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode and install build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          XCODE_APP=/Applications/Xcode_26.6.app
+          test -d "$XCODE_APP/Contents/Developer"
+          export DEVELOPER_DIR="$XCODE_APP/Contents/Developer"
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          xcodebuild -version
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          for dep in protobuf cmake ninja xcodegen libsodium; do
+            brew list --versions "$dep" >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install "$dep"
+          done
+      - name: Current source and Rust tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s ci/tests -v
+          bash ci/verify_messenger_testflight.sh local
+          bash ci/verify_messenger_testflight.sh rust
+      - name: Native iPhone compile and ABI link
+        run: python3 modules/spyder-communication/tools/build_apple_candidate.py --platform device
   testflight:
+    if: ${{ !inputs.compile_only || inputs.preflight_only }}
     name: Archive and upload Spider Messenger to TestFlight
     runs-on: ${{ inputs.use_intel && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 110
@@ -287,9 +326,10 @@ jobs:
           set -euo pipefail
           test -s project.yml
           test -s Config/Console-Info.plist
+          brew list --versions libsodium >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install libsodium
           python3 ci/verify_repo.py
           python3 -m unittest discover -s ci/tests -v
-          python3 ci/messenger_release_status.py
+          bash ci/verify_messenger_testflight.sh local
           # Existing Node tests are independent of iOS signing.
           if [[ -f MessageChain/tests/messagechain.test.mjs ]]; then
             node --test MessageChain/tests/*.test.mjs
@@ -314,12 +354,32 @@ jobs:
           restore-keys: |
             spyder-cas-v2-${{ runner.arch }}-${{ steps.toolchain.outputs.cache_id }}-${{ hashFiles('project.yml', 'Packages/**/Package.swift', '**/Package.resolved') }}-
 
+      - name: Install native Messenger build tools
+        if: ${{ !inputs.preflight_only }}
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          for dep in protobuf cmake ninja xcodegen libsodium; do
+            brew list --versions "$dep" >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install "$dep"
+          done
+          bash ci/verify_messenger_testflight.sh rust
+
       - name: Generate Xcode project
         if: ${{ !inputs.preflight_only }}
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          SPYDER_MESSENGER_NETWORK_JSON: ${{ secrets.SPYDER_MESSENGER_NETWORK_JSON }}
+          SPYDER_SIGNAL_DISTRIBUTION_APPROVED: ${{ vars.SPYDER_SIGNAL_DISTRIBUTION_APPROVED }}
+          UPLOAD_INTERNAL_PILOT: ${{ inputs.upload_internal_pilot }}
         run: |
           set -euo pipefail
+          if [[ "$UPLOAD_INTERNAL_PILOT" == true && "$SPYDER_SIGNAL_DISTRIBUTION_APPROVED" != true ]]; then
+            echo '::error::libsignal distribution license review required before TestFlight upload'; exit 1
+          fi
+          if [[ -z "$SPYDER_MESSENGER_NETWORK_JSON" ]]; then
+            echo '::error::Missing SPYDER_MESSENGER_NETWORK_JSON: supply reviewed real network config'; exit 1
+          fi
           if ! command -v xcodegen >/dev/null 2>&1; then
             HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
           fi
@@ -337,7 +397,12 @@ jobs:
           replacement = '\n'.join(['        CODE_SIGN_STYLE: Manual', f'        DEVELOPMENT_TEAM: "{team}"', f'        CODE_SIGN_IDENTITY: "{cert}"', f'        PROVISIONING_PROFILE_SPECIFIER: "{profile}"', '        CODE_SIGN_ENTITLEMENTS: Config/Console.entitlements'])
           p.write_text(s.replace(anchor, replacement))
           PYTARGET
-          xcodegen generate --spec project.yml
+          umask 077
+          NETWORK_CONFIG="$RUNNER_TEMP/SpyderMessengerNetwork.json"
+          printf '%s' "$SPYDER_MESSENGER_NETWORK_JSON" > "$NETWORK_CONFIG"
+          unset SPYDER_MESSENGER_NETWORK_JSON
+          python3 modules/spyder-communication/tools/build_apple_candidate.py --platform device --prepare-testflight --network-config "$NETWORK_CONFIG"
+          xcodegen generate --spec .messenger-testflight.yml
           test -d "$PROJECT"
           # Archive resolves packages itself; no separate xcodebuild -list pass.
 
@@ -347,20 +412,9 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-          SPYDER_CHAT_SERVER_URL: ${{ secrets.SPYDER_CHAT_SERVER_URL }}
           SPYDER_COMPILATION_CACHE: ${{ inputs.clean_build && 'NO' || 'YES' }}
         run: |
           set -euo pipefail
-          # Chat server URL is public. It is injected into Info.plist at build time,
-          # so users never need to type it on each iPhone after the Worker is deployed.
-          if [[ -n "${SPYDER_CHAT_SERVER_URL:-}" ]]; then
-            python3 - <<'PYVALIDATE'
-          import os, urllib.parse
-          url = urllib.parse.urlsplit(os.environ['SPYDER_CHAT_SERVER_URL'])
-          if url.scheme != 'https' or not url.hostname or url.username or url.password or url.query or url.fragment:
-              raise SystemExit('SPYDER_CHAT_SERVER_URL must be a plain HTTPS endpoint')
-          PYVALIDATE
-          fi
           # Sign the archive using the already verified local distribution identity.
           xcodebuild -project "$PROJECT" -scheme "$SCHEME" \
             -configuration Release -destination 'generic/platform=iOS' \
@@ -373,7 +427,6 @@ jobs:
             COMPILER_INDEX_STORE_ENABLE=NO \
             MARKETING_VERSION="$APP_VERSION" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
-            SPYDER_CHAT_SERVER_URL="${SPYDER_CHAT_SERVER_URL:-}" \
             SUPPORTS_MACCATALYST=NO \
             CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES \
             archive
@@ -384,15 +437,8 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$PLIST")" = "$DISPLAY_NAME"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")" = "$APP_VERSION"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST")" = "$BUILD_NUMBER"
-          if [[ -n "${SPYDER_CHAT_SERVER_URL:-}" ]]; then
-            REAL_CHAT_URL="$(/usr/libexec/PlistBuddy -c 'Print :SpyderChatServerURL' "$PLIST")"
-            test "$REAL_CHAT_URL" = "$SPYDER_CHAT_SERVER_URL" || {
-              echo '::error::Spyder Chat server URL was not included in app Info.plist'; exit 1;
-            }
-            echo 'Spyder Chat HTTPS endpoint embedded in the app.' >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo '::warning::SPYDER_CHAT_SERVER_URL is not set; Chats will request the Worker URL at runtime.'
-          fi
+          test -s "$APP/SpyderMessengerNetwork.json" || { echo '::error::Missing native network config in signed app'; exit 1; }
+          cmp "$APP/SpyderMessengerNetwork.json" "$RUNNER_TEMP/SpyderMessengerNetwork.json"
           echo "iOS Release compiled and archived: $APP_VERSION ($BUILD_NUMBER)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Validate archive before Apple upload
@@ -465,8 +511,8 @@ jobs:
           [[ ${#files[@]} -eq 1 ]] || { echo '::error::Expected exactly one exported IPA'; exit 1; }
           echo "SPYDER_IPA=${files[0]}" >> "$GITHUB_ENV"
 
-      - name: Upload signed IPA to App Store Connect
-        if: ${{ !inputs.preflight_only }}
+      - name: Upload signed IPA to App Store Connect (internal pilot only)
+        if: ${{ !inputs.preflight_only && inputs.upload_internal_pilot }}
         env:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
@@ -477,7 +523,7 @@ jobs:
           mkdir -m 700 private_keys
           ln -s "$ASC_KEY_PATH" "private_keys/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8"
           xcrun altool --upload-app --type ios --file "$SPYDER_IPA" --apiKey "$APP_STORE_CONNECT_KEY_ID" --apiIssuer "$APP_STORE_CONNECT_ISSUER_ID"
-          echo "Uploaded Spider Messenger $APP_VERSION ($BUILD_NUMBER); awaiting Apple processing." >> "$GITHUB_STEP_SUMMARY"
+          echo "Uploaded INTERNAL PILOT Spider Messenger $APP_VERSION ($BUILD_NUMBER); awaiting Apple processing." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Remove temporary signing assets
         if: always()
@@ -487,4 +533,4 @@ jobs:
             rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
           fi
           rm -rf "$RUNNER_TEMP/spyder-private"
-          rm -f "$RUNNER_TEMP/SpyderExportOptions.plist"
+          rm -f "$RUNNER_TEMP/SpyderExportOptions.plist" "$RUNNER_TEMP/SpyderMessengerNetwork.json"

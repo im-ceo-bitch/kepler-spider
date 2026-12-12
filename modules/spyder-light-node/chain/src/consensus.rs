@@ -4,20 +4,25 @@
 //! THIS IS NOT A LIVE CONSENSUS PROTOCOL. There is no leader election, pacemaker,
 //! validator reconfiguration, gossip of votes or independently proven liveness.
 //! A certificate here is an offline research artifact, NOT mainnet finality.
+#[cfg(feature = "full-node")]
 use std::{
-    collections::BTreeSet,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
 };
 
+use std::collections::BTreeSet;
+#[cfg(feature = "full-node")]
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
 
-use crate::{block::Block, codec, crypto, ledger::Ledger};
+use crate::{codec, crypto};
+#[cfg(feature = "full-node")]
+use crate::{block::Block, ledger::Ledger};
 
 pub const MAX_VALIDATORS: usize = 128;
 pub const MAX_VOTE_ROUND: u32 = 1_000_000;
+#[cfg(feature = "full-node")]
 const LOCK_FILE_CAP: u64 = 4096;
 
 #[derive(Debug)]
@@ -261,6 +266,7 @@ impl Certificate {
     }
 }
 
+#[cfg(feature = "full-node")]
 #[derive(Serialize, Deserialize)]
 struct SignedHeightLock {
     chain_id: String,
@@ -271,9 +277,11 @@ struct SignedHeightLock {
     block_hash: String,
 }
 
+#[cfg(feature = "full-node")]
 pub struct VoteGuard {
     directory: PathBuf,
 }
+#[cfg(feature = "full-node")]
 impl VoteGuard {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, ConsensusError> {
         fs::create_dir_all(path.as_ref())?;
@@ -426,6 +434,7 @@ impl VoteGuard {
 
 /// Research-only candidate verification. Does not change Ledger or certify
 /// availability, validator set governance, pacemaker safety or finality.
+#[cfg(feature = "full-node")]
 pub fn verify_candidate(
     current: &Ledger,
     proposed: &Block,
@@ -539,6 +548,7 @@ impl TimeoutCertificate {
     }
 }
 
+#[cfg(feature = "full-node")]
 impl VoteGuard {
     /// Persist a canonical timeout record before signing. Distinct file names
     /// bind height and round; corrupted or mismatched records fail closed.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile/link the isolated Wallet candidate; never sign, archive or publish.
+"""Compile/link the native Messenger candidate or prepare its internal pilot spec; never sign or publish.
 No fake libraries, no dependency upgrades, no change to project.yml.
 """
 import argparse
@@ -13,6 +13,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import struct
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -125,10 +126,31 @@ def network_preflight(path):
         run([executable, path.resolve()])
 
 
+def verify_validator_commitment(path):
+    # The same length-prefixed SHA-256 commitment as consensus::ValidatorSet::hash.
+    # The Rust host still checks the actual keys, signatures and proofs.
+    data = json.loads(path.read_bytes())
+    anchor, validators = data['anchor'], data['validators']
+    members = validators['members']
+    keys = [m['public_key'] for m in members]
+    if not 1 <= len(keys) <= 128 or keys != sorted(set(keys)):
+        raise RuntimeError('Validator members must be canonical, sorted and unique')
+    def text(value):
+        raw = value.encode('utf-8')
+        return struct.pack('>I', len(raw)) + raw
+    encoded = bytearray(b'SPIDER/BFT/VALIDATORS/V1\0')
+    encoded += text(validators['chain_id']) + text(validators['genesis_hash']) + struct.pack('>Q', len(members))
+    for member in members:
+        encoded += text(member['public_key']) + struct.pack('>Q', member['power'])
+    if hashlib.sha256(encoded).hexdigest() != anchor['validator_set_hash']:
+        raise RuntimeError('Pinned validator set hash mismatch')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--platform', choices=['all', *MATRIX], default='all')
     parser.add_argument('--network-config', type=Path, help='Independently reviewed public network configuration (optional for compile only)')
+    parser.add_argument('--prepare-testflight', action='store_true', help='Prepare native iOS pilot spec; no signing or upload')
     parser.add_argument('--plan', action='store_true', help='Print targets without running any build tools')
     parser.add_argument('--network-preflight', action='store_true', help='Check supplied config using actual app policy; does not build or contact network')
     args = parser.parse_args()
@@ -139,12 +161,15 @@ def main():
     if args.plan:
         print(json.dumps({n: {'rust_targets': MATRIX[n][1], 'architectures': MATRIX[n][2], 'destination': MATRIX[n][3]} for n in selected}, indent=2))
         return
+    if args.prepare_testflight and (selected != ['device'] or not args.network_config):
+        parser.error('--prepare-testflight requires --platform device and --network-config')
     config_digest = None
     if args.network_config:
         if not args.network_config.is_file() or not 0 < args.network_config.stat().st_size <= 128 * 1024:
             raise RuntimeError('Network configuration missing or too large')
         config_digest = sha(args.network_config)
         network_preflight(args.network_config)
+        if args.prepare_testflight: verify_validator_commitment(args.network_config)
         if sha(args.network_config) != config_digest: raise RuntimeError('Network configuration changed during preflight')
     if platform.system() != 'Darwin':
         raise SystemExit('BLOCKED: Apple candidate requires macOS/Xcode; no build was performed')
@@ -171,7 +196,12 @@ def main():
             target_env = env.copy(); target_env['SDKROOT'] = run(['xcrun', '--sdk', sdk, '--show-sdk-path'], capture=True).strip()
             libs = []; link_sets = []
             for target in ts:
-                cmd = ['cargo','rustc','--locked','--release','--lib','--all-features','--target',target,'--','--print','native-static-libs']
+                cmd = ['cargo','rustc','--locked','--release','--lib','--no-default-features','--features','transport,signal-lab','--target',target,'--','--print','native-static-libs']
+                tree = run(['cargo','tree','--locked','--target',target,'--no-default-features','--features','transport,signal-lab','--edges','normal,build','--format','{p} [{f}]'], cwd=MODULE, env=target_env, capture=True)
+                chain = [line for line in tree.splitlines() if 'spider-chain v' in line]
+                if not chain or any('full-node' in line for line in chain):
+                    raise RuntimeError('Mobile dependency graph contains server/financial features or lacks identity verifier')
+                (output / (target + '-dependencies.txt')).write_text(tree)
                 log_file = output / (target + '.log')
                 print('+', shlex.join(cmd), flush=True)
                 with log_file.open('w') as out:
@@ -204,6 +234,13 @@ def main():
             config.write_bytes(data)
             spec_args.append(config)
         run(spec_args)
+        if args.prepare_testflight:
+            release = ROOT / '.messenger-testflight.yml'
+            if release.exists() or release.is_symlink():
+                raise RuntimeError('Refusing to overwrite existing pilot spec')
+            run(['ruby', MODULE/'tools/apple_testflight_spec.rb', spec, release, *flags_by_platform['device']])
+            print('PASS native library and ABI linked; pilot spec prepared:', release, flush=True)
+            return
         shutil.copyfile(spec,output/'candidate-project.yml')
         run(['xcodegen','generate','--spec',spec,'--project',ROOT])
         if not PROJECT.is_dir(): raise RuntimeError('Candidate project not generated')

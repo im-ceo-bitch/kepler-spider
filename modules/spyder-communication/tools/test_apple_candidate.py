@@ -103,6 +103,26 @@ void spyder_comm_host_close_v1(SpyderNativeHost *a){}
             path.write_bytes(b' '*131073)
             self.assertNotEqual(subprocess.run(cmd,capture_output=True).returncode,0)
 
+    def test_validator_commitment(self):
+        fixture=json.loads((build.ROOT/'modules/spyder-light-node/chain/test-vectors/messenger-light-v1.json').read_text())
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'config.json'
+            data={'anchor':fixture['anchor'],'validators':fixture['validators']}
+            path.write_text(json.dumps(data)); build.verify_validator_commitment(path)
+            data['validators']['members'][0]['power'] += 1
+            path.write_text(json.dumps(data))
+            with self.assertRaises(RuntimeError): build.verify_validator_commitment(path)
+
+    def test_pilot_spec(self):
+        root=build.ROOT; (root/'.build').mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=root/'.build') as tmp:
+            framework=Path(tmp)/'Fake.xcframework'; framework.mkdir()
+            config=Path(tmp)/'SpyderMessengerNetwork.json'; config.write_text('{}')
+            with tempfile.NamedTemporaryFile(suffix='.yml',dir=root) as source, tempfile.NamedTemporaryFile(suffix='.yml',dir=root) as out:
+                subprocess.run(['ruby',str(build.MODULE/'tools/apple_candidate_spec.rb'),str(root),str(framework),source.name,str(config)],check=True)
+                subprocess.run(['ruby',str(build.MODULE/'tools/apple_testflight_spec.rb'),source.name,out.name,'-lc','-framework','Security'],check=True)
+                subprocess.run(['ruby','-ryaml','-e', "s=YAML.safe_load(File.read(ARGV[0])); b=s['targets']['Console']['settings']['base']; abort unless s['name']=='Console' && b['SWIFT_ACTIVE_COMPILATION_CONDITIONS']=='$(inherited) SPYDER_MESSENGER_V2' && !b.key?('SKIP_INSTALL') && !b.key?('CODE_SIGNING_ALLOWED') && b['OTHER_LDFLAGS'].include?('Security') && b['PRODUCT_BUNDLE_IDENTIFIER']=='com.spyder.wallet'",out.name],check=True)
+
     def test_spec(self):
         # Fake filesystem only, never a linkable library or an app build.
         root=build.ROOT; base=root/'project.yml'; before=hashlib.sha256(base.read_bytes()).digest()

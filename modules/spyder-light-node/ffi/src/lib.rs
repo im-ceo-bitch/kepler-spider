@@ -45,10 +45,6 @@ enum Query {
     SearchNames { prefix: String, limit: usize },
     PrepareNameClaim { name: String, identity_id: String },
     AccountSetup { identity_id: String, device_key: String, controller_key: Option<String>, name: Option<String> },
-    Balance {
-        address: String,
-        asset: String,
-    },
 }
 
 /// Read/prepare from an authenticated registry. A payload is never submitted here.
@@ -145,15 +141,6 @@ fn run(trusted: &[u8], untrusted: &[u8]) -> Result<Value, String> {
             node.require_recent(policy)?;
             let registry = node.verify_identity_snapshot(snapshot.as_bytes())?;
             account_setup(&registry, identity_id, device_key, controller_key, name)?
-        }
-        Some(Query::Balance { address, asset }) => {
-            let snapshot = proof.snapshot.ok_or("missing balance snapshot")?;
-            node.require_recent(policy)?;
-            let balances = node.verify_balance_snapshot(snapshot.as_bytes())?;
-            let amount = balances.balance(&address, &asset)?;
-            // Decimal string prevents accidental truncation by JavaScript/JSON hosts.
-            json!({"kind": "balance", "address": address, "asset": asset,
-                   "amount_atomic": amount.to_string(), "height": balances.height()})
         }
     };
     Ok(json!({"ok": true, "checkpoint": checkpoint, "within_freshness_policy": recent,
@@ -258,6 +245,13 @@ mod fixture_tests {
         let mut injected = proof.clone();
         injected["query"] = json!({"kind":"balance", "address":"fake", "asset":"SPD"});
         assert_eq!(execute(&injected)["ok"], false);
+        let mut financial_host = host.clone();
+        financial_host["query"] = json!({"kind":"balance", "address":"fake", "asset":"SPD"});
+        let denied: Value = serde_json::from_slice(&verify_json(
+            &serde_json::to_vec(&financial_host).unwrap(), &serde_json::to_vec(&proof).unwrap()
+        )).unwrap();
+        assert_eq!(denied["ok"], false);
+        assert!(denied.get("checkpoint").is_none());
     }
 }
 

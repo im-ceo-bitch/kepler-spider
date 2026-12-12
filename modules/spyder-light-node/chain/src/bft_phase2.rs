@@ -4,21 +4,26 @@
 //! permanent lock. NIL votes have an unambiguous, domain-separated signature.
 //! Lock changes require an independently verified, higher-round prevote QC.
 //! This is one component of a BFT protocol, NOT a complete safety proof.
+use std::collections::BTreeSet;
+#[cfg(feature = "full-node")]
 use std::{
-    collections::BTreeSet,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
 };
 
+#[cfg(feature = "full-node")]
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
 
 use crate::{
     codec,
-    consensus::{ConsensusError, TimeoutCertificate, ValidatorSet, VoteStep, MAX_VOTE_ROUND},
+    consensus::{ConsensusError, ValidatorSet, VoteStep, MAX_VOTE_ROUND},
     crypto,
 };
+
+#[cfg(feature = "full-node")]
+use crate::consensus::TimeoutCertificate;
 
 fn invalid(reason: &str) -> ConsensusError {
     ConsensusError::Invalid(reason.to_owned())
@@ -95,6 +100,7 @@ impl Phase2Vote {
         bytes
     }
 
+    #[cfg(feature = "full-node")]
     fn unsigned(
         set: &ValidatorSet,
         key: &SigningKey,
@@ -152,10 +158,12 @@ impl Phase2Vote {
 /// on disk BEFORE signature creation. A partial write fails closed on restart.
 /// No shared network filesystem, symlinks, manual deletion or concurrent owner
 /// guarantees are provided; production key custody needs an external audit.
+#[cfg(feature = "full-node")]
 pub struct Phase2VoteGuard {
     directory: PathBuf,
 }
 
+#[cfg(feature = "full-node")]
 impl Phase2VoteGuard {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, ConsensusError> {
         fs::create_dir_all(path.as_ref())?;
@@ -286,6 +294,7 @@ impl Phase2Quorum {
 
 /// An isolated, non-finalizing rules engine for one height. Does not create
 /// blocks, control an RPC node, or prove distributed safety/liveness.
+#[cfg(feature = "full-node")]
 pub struct Phase2Round {
     pub height: u64,
     pub round: u32,
@@ -293,6 +302,7 @@ pub struct Phase2Round {
     valid: Option<(u32, String)>,
 }
 
+#[cfg(feature = "full-node")]
 impl Phase2Round {
     pub fn new(height: u64) -> Result<Self, ConsensusError> {
         if height == 0 {

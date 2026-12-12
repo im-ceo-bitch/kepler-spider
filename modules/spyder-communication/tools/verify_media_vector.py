@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Independent libsodium interoperability fixture; not a Rust test."""
-import ctypes as c, ctypes.util, hashlib, json, struct
+import ctypes as c, ctypes.util, hashlib, json, struct, os
 from pathlib import Path
-lib=c.CDLL(ctypes.util.find_library('sodium') or 'libsodium.so.23'); assert lib.sodium_init()>=0
+lib=c.CDLL(os.environ.get('SPYDER_SODIUM_LIBRARY') or ctypes.util.find_library('sodium') or 'libsodium.so.23'); assert lib.sodium_init()>=0
 enc=lib.crypto_aead_xchacha20poly1305_ietf_encrypt; dec=lib.crypto_aead_xchacha20poly1305_ietf_decrypt
 enc.argtypes=[c.c_void_p,c.POINTER(c.c_ulonglong),c.c_void_p,c.c_ulonglong,c.c_void_p,c.c_ulonglong,c.c_void_p,c.c_void_p,c.c_void_p]
 dec.argtypes=[c.c_void_p,c.POINTER(c.c_ulonglong),c.c_void_p,c.c_void_p,c.c_ulonglong,c.c_void_p,c.c_ulonglong,c.c_void_p,c.c_void_p]

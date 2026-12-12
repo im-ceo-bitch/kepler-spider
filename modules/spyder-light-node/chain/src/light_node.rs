@@ -2,7 +2,6 @@
 //! No network, signing keys, payments, storage or validator execution.
 //! All inputs except locally pinned anchors and protected checkpoints are untrusted.
 use crate::{
-    address,
     consensus::ValidatorSet,
     finality_gate::FinalityEvidence,
     identity::{
@@ -11,15 +10,18 @@ use crate::{
         registry::{DeviceRecord, IdentityRecord, IdentityRegistry},
         DeviceRole,
     },
-    ledger::{state_root, Account, Asset, Ledger},
-    DEVNET_CHAIN_ID, SPD,
+    DEVNET_CHAIN_ID,
 };
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "full-node")]
 use std::collections::BTreeMap;
+#[cfg(feature = "full-node")]
+use crate::{address, ledger::{state_root, Account, Asset, Ledger}, SPD};
 
 pub const MAX_EVIDENCE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_BATCH_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_BATCH: usize = 128;
+#[cfg(feature = "full-node")]
 pub const MAX_BALANCE_SNAPSHOT_BYTES: usize = 1024 * 1024;
 
 fn hash_ok(s: &str) -> bool {
@@ -70,6 +72,8 @@ pub struct LightNode {
 }
 impl LightNode {
     pub fn new(anchor: TrustAnchor, set: ValidatorSet) -> Result<Self, String> {
+        #[cfg(not(feature = "full-node"))]
+        if !identity_enabled(&anchor.chain_id) { return Err("identity network required".into()); }
         set.ensure_valid().map_err(|e| e.to_string())?;
         if !(anchor.chain_id == DEVNET_CHAIN_ID || identity_enabled(&anchor.chain_id))
             || !hash_ok(&anchor.genesis_hash)
@@ -228,6 +232,7 @@ impl LightNode {
         self.require_recent(policy)?;
         self.verify_identity_snapshot(bytes)?.search_names(query, limit).map_err(|e| e.to_string())
     }
+    #[cfg(feature = "full-node")]
     pub fn verify_balance_snapshot(&self, bytes: &[u8]) -> Result<VerifiedBalances, String> {
         let c = self.checkpoint.as_ref().ok_or("no verified checkpoint")?;
         if bytes.is_empty() || bytes.len() > MAX_BALANCE_SNAPSHOT_BYTES {
@@ -250,6 +255,7 @@ impl LightNode {
 
 /// The current chain commits the full sorted map, not a Merkle tree. The snapshot
 /// carries that exact preimage; no invented compact proof or consensus change.
+#[cfg(feature = "full-node")]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BalanceSnapshot {
@@ -261,6 +267,7 @@ pub struct BalanceSnapshot {
     accounts: BTreeMap<String, Account>,
     fee_pool_spd: u64,
 }
+#[cfg(feature = "full-node")]
 impl BalanceSnapshot {
     fn validate(&self) -> Result<(), String> {
         if !self.assets.contains_key(SPD)
@@ -295,9 +302,11 @@ impl BalanceSnapshot {
 }
 
 /// Not deserializable: only the verifier can construct it.
+#[cfg(feature = "full-node")]
 pub struct VerifiedBalances {
     snapshot: BalanceSnapshot,
 }
+#[cfg(feature = "full-node")]
 impl VerifiedBalances {
     pub fn height(&self) -> u64 { self.snapshot.height }
     pub fn balance(&self, address: &str, asset: &str) -> Result<u64, String> {

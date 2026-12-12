@@ -4,15 +4,18 @@ use crate::{
     bft_phase2::{Ballot, Phase2Quorum},
     bft_proposal::SignedProposal,
     consensus::{TimeoutCertificate, ValidatorSet, VoteStep},
-    ledger::{Genesis, Ledger},
 };
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "full-node")]
+use crate::ledger::{Genesis, Ledger};
+#[cfg(feature = "full-node")]
 use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
 };
+#[cfg(feature = "full-node")]
 const CAP: u64 = 4 * 1024 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -28,6 +31,7 @@ pub struct FinalityEvidence {
 }
 impl FinalityEvidence {
     /// Independently authenticate all signatures and execute the proposal.
+    #[cfg(feature = "full-node")]
     pub fn verify(&self, set: &ValidatorSet, ledger: &Ledger) -> Result<Ledger, String> {
         self.verify_certificate(set)?;
         self.proposal
@@ -50,7 +54,7 @@ impl FinalityEvidence {
         // independently authenticated permission to leave EACH earlier round.
         // This is necessary, not sufficient, for a complete BFT view-change
         // protocol (the bundle does not transfer conflicting valid-round locks).
-        if round > view_change::MAX_VIEW_CHANGE_ROUND || self.view_changes.len() != round as usize {
+        if round > crate::consensus::MAX_VOTE_ROUND || self.view_changes.len() != round as usize {
             return Err("missing, excess or unsupported signed view-change evidence".into());
         }
         for (expected, tc) in self.view_changes.iter().enumerate() {
@@ -68,6 +72,7 @@ impl FinalityEvidence {
     }
 }
 
+#[cfg(feature = "full-node")]
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
@@ -76,6 +81,7 @@ struct Manifest {
     set_hash: String,
 }
 
+#[cfg(feature = "full-node")]
 fn read_bounded(path: &Path, max: u64) -> Result<Vec<u8>, String> {
     let meta = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     if !meta.is_file() || meta.file_type().is_symlink() || meta.len() > max {
@@ -95,6 +101,7 @@ fn read_bounded(path: &Path, max: u64) -> Result<Vec<u8>, String> {
     }
     Ok(bytes)
 }
+#[cfg(feature = "full-node")]
 fn write_new(path: &Path, data: &[u8]) -> Result<(), String> {
     let mut file = OpenOptions::new()
         .write(true)
@@ -104,11 +111,13 @@ fn write_new(path: &Path, data: &[u8]) -> Result<(), String> {
     file.write_all(data).map_err(|e| e.to_string())?;
     file.sync_all().map_err(|e| e.to_string())
 }
+#[cfg(feature = "full-node")]
 fn sync_directory(path: &Path) -> Result<(), String> {
     File::open(path)
         .and_then(|x| x.sync_all())
         .map_err(|e| e.to_string())
 }
+#[cfg(feature = "full-node")]
 fn record_name(height: u64) -> String {
     format!("{height:020}.json")
 }
@@ -118,6 +127,7 @@ fn record_name(height: u64) -> String {
 /// The stable LOCK inode is never removed, preventing concurrent owners from
 /// racing on a replacement inode. Filesystem deletion or duplicated keys still
 /// require external checkpointing/key custody controls.
+#[cfg(feature = "full-node")]
 pub struct FinalityJournal {
     root: PathBuf,
     _owner: File,
@@ -126,6 +136,7 @@ pub struct FinalityJournal {
     // Digests are recorded only AFTER replaying authenticated evidence.
     verified_records: BTreeMap<u64, String>,
 }
+#[cfg(feature = "full-node")]
 impl FinalityJournal {
     pub fn open(
         path: impl AsRef<Path>,
@@ -277,6 +288,7 @@ impl FinalityJournal {
 }
 
 // Kept within the Block 2-owned module so Block 1 immutable checksums remain intact.
+#[cfg(feature = "full-node")]
 pub mod timeouts {
     //! Durable, single-owner journal for signed SpiderBFT research timeout QCs.
     //!
@@ -453,9 +465,11 @@ pub mod timeouts {
         }
     }
 }
+#[cfg(feature = "full-node")]
 pub use timeouts::TimeoutQcJournal;
 
 // Block 2 additive, independent view-change proof validator.
+#[cfg(feature = "full-node")]
 pub mod view_change {
     //! Authenticated view-change and competing-proposal intake for SpiderBFT.
     //!
@@ -575,6 +589,7 @@ pub mod view_change {
 }
 
 // Block 2 additive, authenticated state application boundary.
+#[cfg(feature = "full-node")]
 pub mod certified_node {
     //! Explicit certified-ledger node: signed BFT evidence is required for ANY
     //! append. It does not expose the legacy unfinalized LocalNode::produce_block.
