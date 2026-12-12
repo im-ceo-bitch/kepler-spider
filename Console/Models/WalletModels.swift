@@ -11,7 +11,7 @@ struct WalletContact: Identifiable, Hashable {
 
     static let samples: [WalletContact] = [
         .init(id: "alex", name: "Alex", handle: "@alex", letter: "A", preview: "Получил, спасибо!", time: "9:38"),
-        .init(id: "maya", name: "Maya", handle: "@maya", letter: "M", preview: "Отправишь 25 SPD?", time: "Вчера")
+        .init(id: "maya", name: "Maya", handle: "@maya", letter: "M", preview: "Привет!", time: "Вчера")
     ]
 }
 
@@ -21,9 +21,4 @@ struct WalletChatMessage: Identifiable {
     let outgoing: Bool
 }
 
-enum WalletTab: Hashable { case wallet, chats, vault, identity }
-enum WalletRoute: Hashable { case chat(WalletContact), activity, asset(SpyderChain) }
-enum WalletModal: String, Identifiable {
-    case send, receive, touch, profile, request, accounts, security, addressBook, devnetTransfer
-    var id: String { rawValue }
-}
+enum WalletTab: Hashable { case chats, vault, identity }

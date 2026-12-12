@@ -4,8 +4,27 @@ import LocalAuthentication
 
 /// Wallet-derived identity, separate from existing messaging credentials.
 struct SpyderUnifiedIdentityView: View {
+    @EnvironmentObject private var access: WalletAccess
+    @AppStorage("spyder.wallet.appearance") private var appearance = WalletAppearance.system.rawValue
     var body: some View {
-        ScrollView { SpyderWalletIdentityContent().padding(WalletTheme.pageInset).frame(maxWidth: 620).frame(maxWidth: .infinity) }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                SpyderWalletIdentityContent()
+                WalletCard {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Toggle("Блокировка приложения", isOn: Binding(get: { access.appLockEnabled }, set: { access.setAppLockEnabled($0) }))
+                        Picker("Внешний вид", selection: $appearance) {
+                            Text("Системный").tag(WalletAppearance.system.rawValue)
+                            Text("Светлый").tag(WalletAppearance.light.rawValue)
+                            Text("Тёмный").tag(WalletAppearance.dark.rawValue)
+                        }
+                        NavigationLink("Уведомления и звуки") { SpyderNotificationSettingsView() }
+                        NavigationLink("Spyder Storage") { SpyderStorageStatusView() }
+                        NavigationLink("Подключённые аккаунты") { SpyderConnectedAccountsView() }
+                    }
+                }
+            }.padding(WalletTheme.pageInset).frame(maxWidth: 620).frame(maxWidth: .infinity)
+        }
             .background(WalletTheme.canvas).navigationTitle("Spyder ID").navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -46,7 +65,7 @@ struct SpyderWalletIdentityContent: View {
                     }
                     #else
                     if !pairingDeviceKey.isEmpty {
-                        DisclosureGroup("Identity Devnet · 0 SPD") {
+                        DisclosureGroup("Identity Devnet") {
                             Text("Test identities only. Compare the network genesis and controller key directly with your trusted Root device. This creates a signed request, not a confirmed registration.").font(.footnote)
                             Text(pairingDeviceKey).font(.footnote.monospaced()).textSelection(.enabled)
                             TextField("Trusted genesis hash", text: $pairingGenesis).textInputAutocapitalization(.never).autocorrectionDisabled()

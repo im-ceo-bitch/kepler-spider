@@ -4,7 +4,6 @@ import UserNotifications
 
 extension Notification.Name {
     static let spyderChatDeviceToken = Notification.Name("spyder.chat.apns.registered")
-    static let spyderWalletPushOpenRequested = Notification.Name("spyder.wallet.push.open")
     static let spyderChatOpenRequested = Notification.Name("spyder.chat.push.open")
 }
 
@@ -33,15 +32,6 @@ final class SpyderPushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotifi
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         let payload = response.notification.request.content.userInfo
-        if ["wallet_test", "pay_test", "pay"].contains(payload["spyder_event"] as? String ?? "") { completionHandler(); return }
-        if payload["spyder_event"] as? String == "wallet" {
-            if let event = payload["spyder_wallet_event"] as? String, UUID(uuidString: event) != nil {
-                UserDefaults.standard.set(event, forKey: "spyder.wallet.push.open.pending")
-                NotificationCenter.default.post(name: .spyderWalletPushOpenRequested, object: nil)
-            }
-            completionHandler()
-            return
-        }
         // Native messenger accepts only its own generic wake hint. Old chat
         // events must not re-open the retired transport.
         guard payload["spyder_event"] as? String == "messenger_v2" else { completionHandler(); return }

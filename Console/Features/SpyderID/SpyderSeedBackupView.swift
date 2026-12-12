@@ -19,7 +19,7 @@ struct SpyderSeedBackupView: View {
         Form {
             Section("Spyder ID") {
                 Label("Spyder ID", systemImage: "fingerprint")
-                Text(sidText("Копия защищена 24 словами вашего Spyder ID, независимо от выбранного финансового кошелька. Никому не передавайте эти слова.", "The backup is protected by your Spyder ID’s 24 words, regardless of the selected financial account. Never share these words."))
+                Text(sidText("Копия защищена 24 словами вашего Spyder ID. Никому не передавайте эти слова.", "The backup is protected by your Spyder ID’s 24 words. Never share these words."))
                 Text(sidText("Нужны и файл, и seed-фраза. Автоматическая синхронизация со Storage Nodes пока недоступна.", "Both the file and seed phrase are required. Automatic Storage Node sync is not available yet."))
             }
             Section(sidText("Экспорт", "Export")) {

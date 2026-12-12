@@ -16,7 +16,7 @@ def require(condition: bool, message: str) -> None:
 
 def main() -> None:
     plist = plistlib.loads((ROOT / "Config/Console-Info.plist").read_bytes())
-    require(plist.get("CFBundleDisplayName") == "Spyder Wallet", "wrong app display name")
+    require(plist.get("CFBundleDisplayName") == "Spider Messenger", "wrong app display name")
     require(plist.get("NSFaceIDUsageDescription"), "missing Face ID usage description")
     require((ROOT / "project.yml").exists(), "missing XcodeGen spec")
     project = (ROOT / "project.yml").read_text(encoding="utf-8")
@@ -32,11 +32,13 @@ def main() -> None:
         require("\x00" not in data, f"NUL byte in {source.relative_to(ROOT)}")
         require('SecureField("12 или 24 слова, через пробел", text: $importText, axis:' not in data,
                 f"unsupported SecureField multiline initializer in {source.relative_to(ROOT)}")
-    # Regression: in a `catch` block, implicit `error` is the immutable caught
-    # exception, not SpiderDevnetStore.error. This previously broke TestFlight.
-    devnet_store = (ROOT / "Console/SpiderDevnet/SpiderDevnetStore.swift").read_text(encoding="utf-8")
-    require(re.search(r"(?<![.\w])error\s*=\s*error\.localizedDescription\b", devnet_store) is None,
-            "SpiderDevnetStore catch shadowing: assign to self.error")
+    root = (ROOT / "Console/Features/Onboarding/SpyderIdentityOnlyRootView.swift").read_text()
+    require(root.count(".tabItem") == 3, "expected exactly three tabs")
+    require("WalletTab.wallet" not in root, "financial tab present")
+    for rel in ("Console/Features/Wallet", "Console/WalletCore", "Console/SpyderPay", "Console/SpiderDevnet", "Packages/WalletCore", "Packages/SpyderPayKit", "server"):
+        require(not (ROOT / rel).exists(), "financial component remains: " + rel)
+    require(not re.search(r"(?m)^\s*- package: (WalletCore|SpyderPayKit)\b", project), "financial package linked")
+    require(not any(k.startswith("SpyderPay") for k in plist), "payment settings remain")
     # Host-only release: preserve existing vault storage and APNs, without extension targets.
     group = "group.com.spyder.wallet.id"
     key_group = "$(AppIdentifierPrefix)com.spyder.wallet.id"
@@ -63,9 +65,7 @@ def main() -> None:
         for record in content.get("colors", []):
             require("color" in record, f"invalid color asset in {json_path}")
     require(count > 0, "missing asset catalog")
-    server_package = json.loads((ROOT / "server/package.json").read_text(encoding="utf-8"))
-    require("scripts" in server_package, "server/package.json has no scripts")
-    print(f"Static integrity checks passed: {len(swift_files)} Swift files, {count} asset manifests, app plist and server package.")
+    print(f"Static integrity checks passed: {len(swift_files)} Swift files, {count} asset manifests, app plist and non-financial target.")
 
 
 if __name__ == "__main__":

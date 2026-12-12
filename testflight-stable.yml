@@ -1,4 +1,4 @@
-name: Spyder Wallet - TestFlight Manual Signing
+name: Spider Messenger - TestFlight Manual Signing
 
 on:
   workflow_dispatch:
@@ -27,7 +27,7 @@ concurrency:
 
 jobs:
   testflight:
-    name: Archive and upload Spyder Wallet to TestFlight
+    name: Archive and upload Spider Messenger to TestFlight
     runs-on: ${{ inputs.use_intel && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 110
     defaults:
@@ -37,11 +37,11 @@ jobs:
       PROJECT: Console.xcodeproj
       SCHEME: Console
       BUNDLE_ID: com.spyder.wallet
-      DISPLAY_NAME: Spyder Wallet
+      DISPLAY_NAME: Spider Messenger
       # The app version is read from project.yml. BUILD_NUMBER comes from Apple.
 
     steps:
-      - name: Check out Spyder Wallet
+      - name: Check out Spider Messenger
         uses: actions/checkout@v4
 
       - name: Select Xcode 26.6 and identify cache toolchain
@@ -289,6 +289,7 @@ jobs:
           test -s Config/Console-Info.plist
           python3 ci/verify_repo.py
           python3 -m unittest discover -s ci/tests -v
+          python3 ci/messenger_release_status.py
           # Existing Node tests are independent of iOS signing.
           if [[ -f MessageChain/tests/messagechain.test.mjs ]]; then
             node --test MessageChain/tests/*.test.mjs
@@ -476,7 +477,7 @@ jobs:
           mkdir -m 700 private_keys
           ln -s "$ASC_KEY_PATH" "private_keys/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8"
           xcrun altool --upload-app --type ios --file "$SPYDER_IPA" --apiKey "$APP_STORE_CONNECT_KEY_ID" --apiIssuer "$APP_STORE_CONNECT_ISSUER_ID"
-          echo "Uploaded Spyder Wallet $APP_VERSION ($BUILD_NUMBER); awaiting Apple processing." >> "$GITHUB_STEP_SUMMARY"
+          echo "Uploaded Spider Messenger $APP_VERSION ($BUILD_NUMBER); awaiting Apple processing." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Remove temporary signing assets
         if: always()

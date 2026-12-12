@@ -29,25 +29,6 @@ enum WalletSessionPolicy {
     }
 }
 
-/// A deferred financial service is an installation-local choice, not a separate
-/// secret or an authorization credential. An invalid marker disables finance.
-enum SpyderAccountServicePolicy {
-    static let deferredRootKey = "spyder.account.financial-deferred-root.v1"
-
-    static func financeEnabled(marker: Any?) -> Bool { marker == nil }
-
-    static func canDefer(authorizedIDs: [String], rootID: String?, finishing: Bool, unlocked: Bool) -> Bool {
-        guard finishing, unlocked, let rootID, !rootID.isEmpty else { return false }
-        return authorizedIDs == [rootID]
-    }
-
-    static func canActivate(marker: Any?, authorizedIDs: [String], rootID: String?, ready: Bool, unlocked: Bool) -> Bool {
-        guard ready, unlocked, let rootID, !rootID.isEmpty,
-              let saved = marker as? String, saved == rootID else { return false }
-        return authorizedIDs == [rootID]
-    }
-}
-
 /// A long-running identity operation belongs to one authenticated session,
 /// never to the currently selected financial account.
 struct SpyderIdentitySessionTicket: Equatable, Hashable {

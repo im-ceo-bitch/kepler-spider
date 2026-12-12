@@ -115,7 +115,7 @@ private enum SpyFileIO {
             if protection == .identity {
                 if opening {
                     Text(sidText("Открытие ключом привязанного Spyder ID. Требуется подтверждение владельца устройства.", "Open with your bound Spyder ID key. Device owner authentication is required.")).font(.footnote)
-                    if identityBinding == nil { Text(sidText("Разблокируйте Wallet с привязанным Spyder ID и повторно откройте файл.", "Unlock Wallet with a bound Spyder ID, then reopen the file.")).font(.footnote) }
+                    if identityBinding == nil { Text(sidText("Разблокируйте приложение с привязанным Spyder ID и повторно откройте файл.", "Unlock the app with a bound Spyder ID, then reopen the file.")).font(.footnote) }
                 } else {
                     TextField(sidText("Подписанная карточка получателя", "Signed recipient card"), text: $recipientCard)
                         .textInputAutocapitalization(.never).autocorrectionDisabled().padding(14).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius)).disabled(busy)

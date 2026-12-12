@@ -20,7 +20,7 @@ class PassAccountTests(unittest.TestCase):
         self.assertLess(store.index('guard accept(result.1)'),store.index('unlocked = true'))
         self.assertIn('wallet.canPublishPass(ticket, binding: binding, foreground:', view)
         self.assertIn('if store.unlocked && store.binding != binding { reset() }', view)
-        policy=wallet.split('func passOpenTicket()',1)[1].split('func finishIdentityOnlySetup()',1)[0]
+        policy=wallet.split('func passOpenTicket()',1)[1].split('    init() {',1)[0]
         self.assertIn('try SpyderPersonalBinding.read()',policy)
         self.assertNotIn('activeWalletID',policy)
     def test_backup_file_callback_checks(self):
@@ -33,7 +33,7 @@ class PassAccountTests(unittest.TestCase):
         self.assertNotIn('wallet.activeWalletID',seed)
         portable=read(BASE+'SpyderPassTransferView.swift').split('private func prepare()',1)[1]
         self.assertIn('session == store.passSession',portable)
-    def test_shortcuts_in_both_service_modes(self):
+    def test_shortcuts_in_messenger(self):
         local=read('Console/Features/Onboarding/SpyderIdentityOnlyRootView.swift')
         self.assertIn('guard access.sessionReady, access.unlocked, let request = passRouter.take()',local)
         self.assertIn('quickRequest: passRequest, store: passStore',local)

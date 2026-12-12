@@ -22,12 +22,8 @@ packages:
   BIP39MnemonicKit:
     url: https://github.com/devdasx/bip39-mnemonic-kit.git
     exactVersion: 2.0.1
-  WalletCore:
-    path: Packages/WalletCore
   SpyderNativeCollection:
     path: Packages/SpyderNativeCollection
-  SpyderPayKit:
-    path: Packages/SpyderPayKit
 
 targets:
   Console:
@@ -36,11 +32,6 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: Console
-        excludes:
-          - Features/Chats/SpyderOriginals.swift
-          - Features/Chats/SpyderChatTerminalView.swift
-          - Features/Chats/SpyderGlobalTerminalView.swift
-          - Features/Chats/SpyderTerminalChatContainer.swift
       - path: Shared/SpyderID
     dependencies:
       - package: PassLocalLLM
@@ -54,14 +45,8 @@ targets:
       - package: SpyderCore
         product: SpyderCore
       - package: BIP39MnemonicKit
-      - package: WalletCore
-        product: WalletCore
-      - package: WalletCore
-        product: WalletCoreSwiftProtobuf
       - package: SpyderNativeCollection
         product: SpyderNativeCollection
-      - package: SpyderPayKit
-        product: SpyderPayKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.spyder.wallet
@@ -95,10 +80,6 @@ targets:
       - target: Console
       - package: SpyderNativeCollection
         product: SpyderNativeCollection
-      - package: WalletCore
-        product: WalletCore
-      - package: SpyderPayKit
-        product: SpyderPayKit
     settings:
       base:
         SWIFT_VERSION: 5.10

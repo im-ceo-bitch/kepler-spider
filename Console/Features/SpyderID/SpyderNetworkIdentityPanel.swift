@@ -23,7 +23,7 @@ struct SpyderNetworkIdentityPanel: View {
         VStack(alignment: .leading, spacing: 12) {
             Divider()
             Label(sidText("Сетевой Spyder ID", "Network Spyder ID"), systemImage: "network").font(.headline)
-            Text(sidText("Экспериментальная сеть · 0 SPD", "Experimental network · 0 SPD")).font(.footnote).foregroundStyle(WalletTheme.secondary)
+            Text(sidText("Экспериментальная сеть", "Experimental network")).font(.footnote).foregroundStyle(WalletTheme.secondary)
             if let status {
                 Text(stageTitle(status.stage)).font(.subheadline.weight(.medium))
                 Text(sidText("Проверено на высоте \(status.height)", "Verified at height \(status.height)")).font(.footnote).foregroundStyle(WalletTheme.secondary)

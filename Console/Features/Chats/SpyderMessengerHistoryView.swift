@@ -46,9 +46,7 @@ struct SpyderMessengerHistoryView: View {
     }
     static func safePreview(_ message: SpyderServerMessage) -> String {
         guard message.verified else { return "" }
-        // A verified sender is not proof that a payment was actually settled.
-        if message.text.hasPrefix(SpyderTransferEnvelope.prefix) { return "Перевод · данные требуют проверки" }
-        return SpyderPaymentEnvelope.preview(message.text)
+        return message.text
     }
 
     var body: some View {

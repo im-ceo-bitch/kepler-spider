@@ -21,10 +21,10 @@ enum WalletVault {
         var errorDescription: String? {
             switch self {
             case .devicePasscodeRequired: return "Установите код-пароль iPhone для защиты ключей."
-            case .alreadyExists: return "Этот кошелёк уже сохранён."
+            case .alreadyExists: return "Этот ключ уже сохранён."
             case .invalidPhrase: return "Неверная BIP-39 фраза. Проверьте 12/24 слова и их порядок."
-            case .notFound: return "Защищённая копия кошелька не найдена. Используйте фразу восстановления."
-            case .invalidAccountIndex: return "Индекс кошельков повреждён. Создание новых кошельков остановлено до восстановления."
+            case .notFound: return "Защищённая копия Spider ID не найдена. Используйте фразу восстановления."
+            case .invalidAccountIndex: return "Индекс ключей повреждён. Создание новых ключей остановлено до восстановления."
             case .failed(let status): return "Ошибка защищённого хранилища (\(status))."
             }
         }
@@ -153,7 +153,7 @@ enum WalletVault {
     }
 
     static func revealForBackup(id: String = legacyID) throws -> [String] {
-        try readWords(id: id, reason: "Подтвердите доступ к секретной фразе Spyder Wallet", context: LAContext())
+        try readWords(id: id, reason: "Подтвердите доступ к секретной фразе Spider ID", context: LAContext())
     }
 
     static func revealForSigning(id: String, reason: String, context: LAContext) throws -> [String] {
@@ -178,71 +178,6 @@ enum WalletVault {
         guard status == errSecSuccess, let data = result as? Data,
               let phrase = String(data: data, encoding: .utf8) else { throw VaultError.failed(status) }
         return try canonicalPhrase(phrase).split(separator: " ").map(String.init)
-    }
-}
-
-/// Explicit user-opt-in. iCloud Keychain uses a different, synchronizable Keychain item.
-/// This is NOT an app server backup and propagation between devices is not guaranteed.
-enum WalletICloudRecovery {
-    private static let service = "com.spyder.wallet.backup.icloud.v1"
-    private static let account = "bip39-recovery"
-
-    static func exists() -> Bool {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecAttrSynchronizable as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-            kSecReturnAttributes as String: true,
-            kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail
-        ]
-        let status = SecItemCopyMatching(query as CFDictionary, nil)
-        return status == errSecSuccess || status == errSecInteractionNotAllowed
-    }
-
-    static func saveWithConsent(_ phrase: String) throws {
-        let canonical = try WalletVault.canonicalPhrase(phrase)
-        var securityError: Unmanaged<CFError>?
-        guard let access = SecAccessControlCreateWithFlags(nil,
-            kSecAttrAccessibleWhenUnlocked, .userPresence, &securityError) else {
-            throw WalletVault.VaultError.devicePasscodeRequired
-        }
-        let attrs: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecAttrSynchronizable as String: true,
-            kSecAttrAccessControl as String: access,
-            kSecValueData as String: Data(canonical.utf8)
-        ]
-        // Never silently overwrite an existing backup of another seed.
-        guard !exists() else { throw WalletVault.VaultError.alreadyExists }
-        let status = SecItemAdd(attrs as CFDictionary, nil)
-        guard status == errSecSuccess else { throw WalletVault.VaultError.failed(status) }
-    }
-
-    static func restore() throws -> String {
-        let context = LAContext()
-        context.localizedReason = "Восстановить кошелёк из iCloud Keychain"
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecAttrSynchronizable as String: true,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-            kSecUseAuthenticationContext as String: context,
-            kSecUseOperationPrompt as String: "Восстановить фразу"
-        ]
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound { throw WalletVault.VaultError.notFound }
-        guard status == errSecSuccess, let bytes = result as? Data,
-              let phrase = String(data: bytes, encoding: .utf8) else {
-            throw WalletVault.VaultError.failed(status)
-        }
-        return try WalletVault.canonicalPhrase(phrase)
     }
 }
 
@@ -275,13 +210,8 @@ final class WalletAccess: ObservableObject {
 
     @Published private(set) var identitySessionEpoch = UUID()
     @Published private(set) var identityBinding: SpyderPersonalBinding?
-    @Published private(set) var financialServiceEnabled = SpyderAccountServicePolicy.financeEnabled(marker: UserDefaults.standard.object(forKey: SpyderAccountServicePolicy.deferredRootKey))
-    @Published private(set) var activatingFinancialService = false
-    private var financialActivationContext: LAContext?
-    private var financialActivationAttempt: UUID?
 
     var sessionReady: Bool { hasWallet && !finishingSetup }
-    var financialServiceReady: Bool { sessionReady && financialServiceEnabled }
     var identityTicket: SpyderIdentitySessionTicket? {
         guard sessionReady, unlocked, let binding = identityBinding,
               accounts.contains(where: { $0.id == binding.accountID }),
@@ -290,7 +220,7 @@ final class WalletAccess: ObservableObject {
     }
     func refreshIdentityBinding() {
         let next = SpyderPersonalBinding.saved
-        if identityBinding != next { identityBinding = next; identitySessionEpoch = UUID(); cancelFinancialActivation() }
+        if identityBinding != next { identityBinding = next; identitySessionEpoch = UUID() }
     }
     func isCurrentIdentity(_ ticket: SpyderIdentitySessionTicket, active: Bool) -> Bool {
         guard let current = identityTicket else { return false }
@@ -311,34 +241,6 @@ final class WalletAccess: ObservableObject {
                 returned: binding, ready: sessionReady, unlocked: unlocked, foreground: foreground)
         } catch { return false }
     }
-    func finishIdentityOnlySetup() -> Bool {
-        guard let binding = SpyderPersonalBinding.saved, SpyderAccountServicePolicy.canDefer(authorizedIDs: accounts.map(\.id), rootID: binding.accountID, finishing: finishingSetup, unlocked: unlocked) else { return false }
-        UserDefaults.standard.set(binding.accountID, forKey: SpyderAccountServicePolicy.deferredRootKey)
-        financialServiceEnabled = false
-        finishSetup()
-        return sessionReady
-    }
-    var canActivateFinancialService: Bool {
-        SpyderAccountServicePolicy.canActivate(marker: UserDefaults.standard.object(forKey: SpyderAccountServicePolicy.deferredRootKey), authorizedIDs: accounts.map(\.id), rootID: identityTicket?.rootAccountID, ready: sessionReady, unlocked: unlocked)
-    }
-    func cancelFinancialActivation() {
-        financialActivationAttempt = nil; financialActivationContext?.invalidate(); financialActivationContext = nil
-        activatingFinancialService = false
-    }
-    func activateFinancialService() async {
-        guard !activatingFinancialService, canActivateFinancialService, let ticket = identityTicket else { return }
-        let epoch = identitySessionEpoch, attempt = UUID(), context = LAContext()
-        financialActivationAttempt = attempt; financialActivationContext = context; activatingFinancialService = true
-        defer { if financialActivationAttempt == attempt { cancelFinancialActivation() } }
-        do {
-            guard try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Activate Spyder Wallet"),
-                  epoch == identitySessionEpoch, financialActivationAttempt == attempt, !Task.isCancelled,
-                  isCurrentIdentity(ticket, active: true), canActivateFinancialService else { return }
-            UserDefaults.standard.removeObject(forKey: SpyderAccountServicePolicy.deferredRootKey)
-            financialServiceEnabled = true
-        } catch { if financialActivationAttempt == attempt, !Task.isCancelled { errorMessage = error.localizedDescription } }
-    }
-
     init() {
         let defaults = UserDefaults.standard
         let saved = defaults.data(forKey: Self.accountsKey).flatMap {
@@ -386,10 +288,11 @@ final class WalletAccess: ObservableObject {
         defer { if recoveryAttempt == attempt { cancelStoredRecovery() } }
         do {
             _ = try await Task.detached(priority: .userInitiated) {
-                try WalletVault.revealForSigning(id: id, reason: "Восстановить кошелёк из Keychain", context: context).count
+                let words = try WalletVault.revealForSigning(id: id, reason: "Восстановить Spider ID из Keychain", context: context)
+                guard words.count == 24 else { throw WalletVault.VaultError.invalidPhrase }; return words.count
             }.value
             guard !Task.isCancelled, recoveryAttempt == attempt, recoverableWalletIDs.contains(id) else { return false }
-            activateAccount(id, name: id == WalletVault.legacyID ? "Основной кошелёк" : "Восстановленный кошелёк")
+            activateAccount(id, name: id == WalletVault.legacyID ? "Основной Spider ID" : "Восстановленный Spider ID")
             return true
         } catch {
             if recoveryAttempt == attempt, !Task.isCancelled { errorMessage = error.localizedDescription }
@@ -437,8 +340,9 @@ final class WalletAccess: ObservableObject {
             // A fresh installation may still contain an old primary seed. Always allocate
             // a new ID rather than overwrite it or accidentally authorize it.
             let id = (!hasWallet && !WalletVault.exists(id: WalletVault.legacyID)) ? WalletVault.legacyID : UUID().uuidString
+            guard try WalletVault.canonicalPhrase(phrase).split(separator: " ").count == 24 else { throw WalletVault.VaultError.invalidPhrase }
             try WalletVault.save(phrase, id: id)
-            activateAccount(id, name: hasWallet ? "Кошелёк \(accounts.count + 1)" : "Основной кошелёк")
+            activateAccount(id, name: hasWallet ? "Spider ID \(accounts.count + 1)" : "Основной Spider ID")
             return true
         } catch {
             errorMessage = error.localizedDescription
@@ -448,16 +352,7 @@ final class WalletAccess: ObservableObject {
 
     /// Add-only restoration of a legacy account after explicit identity and duplicate checks.
     /// The selected root wallet is unchanged; the old wallet derivation is untouched.
-    func addMigratedLegacyPhrase(_ phrase: String, label: String) throws {
-        let canonical = try WalletVault.canonicalPhrase(phrase)
-        guard canonical.split(separator: " ").count == 12, unlocked, hasWallet else { throw WalletVault.VaultError.invalidPhrase }
-        let id = UUID().uuidString
-        try WalletVault.save(canonical, id: id)
-        accounts.append(.init(id: id, name: String(label.prefix(40))))
-        persistAccounts()
-    }
-
-    var activeAccountName: String { accounts.first(where: { $0.id == activeWalletID })?.name ?? "Кошелёк" }
+    var activeAccountName: String { accounts.first(where: { $0.id == activeWalletID })?.name ?? "Spider ID" }
 
     func switchAccount(_ id: String) {
         guard accounts.contains(where: { $0.id == id }) else { return }
@@ -485,7 +380,7 @@ final class WalletAccess: ObservableObject {
     func suspendForBackground() {
         // Preserve ordinary navigation for app-switcher snapshots with the optional
         // presentation lock off. Transaction and vault caches are cleared by their owners.
-        identitySessionEpoch = UUID(); cancelFinancialActivation()
+        identitySessionEpoch = UUID()
         if !finishingSetup, WalletAppLockPreference.canResumeWithoutPrompt(wasUnlocked: unlocked, enabled: appLockEnabled) {
             cancelStoredRecovery(); unlockGate.cancel(); unlockContext?.invalidate(); unlockContext = nil
             resumeWithoutPrompt = false
@@ -502,7 +397,7 @@ final class WalletAccess: ObservableObject {
 
     func lock() {
         resumeWithoutPrompt = false
-        identitySessionEpoch = UUID(); cancelFinancialActivation()
+        identitySessionEpoch = UUID()
         // A system-auth callback may arrive after the app has been backgrounded.
         cancelStoredRecovery()
         unlockGate.cancel()
@@ -515,8 +410,8 @@ final class WalletAccess: ObservableObject {
         guard hasWallet, !unlocked, let attempt = unlockGate.begin() else { return }
         let context = LAContext()
         unlockContext = context
-        context.localizedReason = "Разблокировать Spyder Wallet"
-        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Открыть Spyder Wallet") { success, error in
+        context.localizedReason = "Разблокировать Spider ID"
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Открыть Spider ID") { success, error in
             Task { @MainActor in
                 guard self.unlockGate.finish(attempt) else { return }
                 self.unlockContext?.invalidate()

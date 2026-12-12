@@ -1177,7 +1177,7 @@ final class SpyderChatStore: ObservableObject {
                     let keys = try await fetchPeerKeys(item.peer.id)
                     guard !Task.isCancelled, own.id == identity?.id, cacheEpoch == epoch else { return }
                     let text = try SpyderMessageCrypto.open(message, myID: own.id, peerKeys: keys, personaID: own.id)
-                    let displayed = SpyderPaymentEnvelope.preview(text)
+                    let displayed = text
                     preview = (message.sender_id == own.id ? "Ты: " : "") + displayed
                 } catch {
                     guard !Task.isCancelled else { return }

@@ -37,24 +37,6 @@ import Foundation
             }
         }
         print("PASS: 17 pending-setup and launch-route scenarios")
-        precondition(SpyderAccountServicePolicy.financeEnabled(marker: nil))
-        precondition(!SpyderAccountServicePolicy.financeEnabled(marker: "primary"))
-        precondition(!SpyderAccountServicePolicy.financeEnabled(marker: 1))
-        precondition(!SpyderAccountServicePolicy.financeEnabled(marker: ""))
-        for ids in [["primary"], ["primary", "other"], ["other"], []] {
-            for finishing in [true, false] { for unlocked in [true, false] {
-                precondition(SpyderAccountServicePolicy.canDefer(authorizedIDs: ids, rootID: "primary", finishing: finishing, unlocked: unlocked) == (ids == ["primary"] && finishing && unlocked))
-            }}
-            for ready in [true, false] { for unlocked in [true, false] {
-                precondition(SpyderAccountServicePolicy.canActivate(marker: "primary", authorizedIDs: ids, rootID: "primary", ready: ready, unlocked: unlocked) == (ids == ["primary"] && ready && unlocked))
-            }}
-        }
-        for invalid in [nil, "other", "", 1] as [Any?] {
-            precondition(!SpyderAccountServicePolicy.canActivate(marker: invalid, authorizedIDs: ["primary"], rootID: "primary", ready: true, unlocked: true))
-        }
-        precondition(!SpyderAccountServicePolicy.canDefer(authorizedIDs: ["primary"], rootID: nil, finishing: true, unlocked: true))
-        precondition(!SpyderAccountServicePolicy.canActivate(marker: "primary", authorizedIDs: ["primary"], rootID: nil, ready: true, unlocked: true))
-        print("PASS: 42 optional financial-service scenarios")
         let epoch = UUID()
         let ticket = SpyderIdentitySessionTicket(epoch: epoch, rootAccountID: "primary", identityID: "root-id")
         precondition(ticket.isCurrent(epoch: epoch, rootAccountID: "primary", identityID: "root-id", ready: true, unlocked: true, active: true))

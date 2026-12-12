@@ -14,30 +14,21 @@ private enum SpyderChatClock {
 /// Conversation is a financial contact context. Decorations never enter the message renderer.
 struct ChatDetailView: View {
     @EnvironmentObject private var chat: SpyderChatStore
-    @EnvironmentObject private var spider: SpiderDevnetStore
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.spyderChatSectionActive) private var sectionActive
     let contact: WalletContact
     let onBack: () -> Void
-    let onAction: (WalletModal) -> Void
-    let onOpenActivity: () -> Void
     var onOpenContact: () -> Void = {}
     var isVisible = true
-    var externalPaymentRequest: Binding<Bool> = .constant(false)
     @State private var pageVisible = false
     @State private var draft = ""
     @State private var sending = false
     @State private var candidateDraft = SpyderMessengerDraftRetry()
     @State private var choosingPersona = false
     @State private var changingPersona = false
-    @State private var showingPayment = false
-    @State private var paymentRequest: SpyderPaymentEnvelope?
-    @State private var paymentAsset = SpyderPaymentAsset.usdtEthereum
     @State private var showingSecurity = false
     @State private var showingSearch = false
     @State private var showingMediaComposer = false
-    @State private var showingSPDShare = false
-    @State private var spdRecipient: SpyderSPDChatAddress?
     @State private var mediaMessage: SpyderServerMessage?
     @State private var searchTarget: String?
     @State private var bottomFrame = CGRect.zero
@@ -60,7 +51,7 @@ struct ChatDetailView: View {
     private var canSend: Bool { (!chat.usesCandidateEvents || chat.candidateReady) && chat.encryptionReady && !sending && !changingPersona && !cleanDraft.isEmpty && draftFits }
     private var reactionScope: String? { SpyderMessengerFolderStore.key(persona: chat.activePersonaID, server: chat.serverAddress) }
     private var atBottom: Bool { !bottomFrame.isEmpty && !viewport.isEmpty && bottomFrame.minY <= viewport.maxY + 60 && bottomFrame.maxY >= viewport.minY - 60 }
-    private var readable: Bool { sectionActive && pageVisible && scenePhase == .active && isVisible && !showingPayment && !choosingPersona && !showingSecurity && !showingSearch && !showingMediaComposer && mediaMessage == nil && !showingSPDShare && spdRecipient == nil }
+    private var readable: Bool { sectionActive && pageVisible && scenePhase == .active && isVisible && !choosingPersona && !showingSecurity && !showingSearch && !showingMediaComposer && mediaMessage == nil }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -77,13 +68,7 @@ struct ChatDetailView: View {
                                     .font(.title2.weight(.medium)).frame(width: 56, height: 56)
                                     .background(WalletTheme.surface, in: Circle())
                                 Text("Переписка с \(contact.name)").font(.headline)
-                                Text(chat.usesCandidateEvents ? "Напиши первое сообщение." : "Напиши первое сообщение или начни оформление перевода.")
-                                    .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                                if !chat.usesCandidateEvents { Button { openPayment() } label: {
-                                    Label("Начать перевод", systemImage: "arrow.up.right")
-                                        .font(.subheadline.weight(.semibold)).padding(.horizontal, 18).frame(minHeight: 44)
-                                        .background(WalletTheme.ink, in: Capsule()).foregroundStyle(WalletTheme.canvas)
-                                }.buttonStyle(.plain) }
+                                Text("Напиши первое сообщение.").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                             }.padding(.vertical, 45).padding(.horizontal, 25)
                         }
                         ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
@@ -165,22 +150,6 @@ struct ChatDetailView: View {
                     Image(systemName: "magnifyingglass").frame(minWidth: 44, minHeight: 44)
                 }.accessibilityLabel("Поиск в переписке")
             }
-            ToolbarItem(placement: .topBarTrailing) {
-                if !chat.usesCandidateEvents { Button { openPayment() } label: {
-                    Image(systemName: "arrow.up.right").font(.subheadline.weight(.semibold))
-                        .foregroundStyle(WalletTheme.accentText)
-                        .frame(minWidth: 44, minHeight: 44)
-                }
-                    .accessibilityLabel("Начать перевод")
-                    .accessibilityIdentifier("spyder.chat.transfer") }
-            }
-        }
-        .sheet(isPresented: $showingPayment) {
-            SpyderChatPaymentView(contact: contact, incomingRequest: paymentRequest, initialAsset: paymentAsset)
-        }
-        .sheet(isPresented: $showingSPDShare) { SpyderSPDChatShare(peer: contact.id) }
-        .sheet(item: $spdRecipient) { item in
-            WalletTransferView(isRequest: false, contact: contact, initialRecipient: item.address, expectedGenesis: item.genesis)
         }
         .sheet(isPresented: $showingMediaComposer) { SpyderChatMediaComposer(peer: contact.id) }
         .sheet(item: $mediaMessage) { message in
@@ -226,21 +195,15 @@ struct ChatDetailView: View {
             }
         }
         .onChange(of: showingSearch) { _, active in if active { stopTyping() } }
-        .onChange(of: showingPayment) { _, active in
-            if active { Task { await chat.updateTyping(peer: contact.id, active: false) } }
-        }
-        .onAppear { pageVisible = true; reloadLocalReactions(); consumeExternalPaymentRequest() }
+        .onAppear { pageVisible = true; reloadLocalReactions() }
         .onChange(of: reactionScope) { _, _ in reloadLocalReactions() }
-        .onChange(of: externalPaymentRequest.wrappedValue) { _, _ in consumeExternalPaymentRequest() }
         .onDisappear { pageVisible = false; stopTyping() }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { stopTyping(); showingSearch = false; searchTarget = nil; localReactions = [:]; mediaMessage = nil; spdRecipient = nil }
+            if phase != .active { stopTyping(); showingSearch = false; searchTarget = nil; localReactions = [:]; mediaMessage = nil }
             else { reloadLocalReactions() }
         }
-        .onChange(of: sectionActive) { _, active in if !active { stopTyping(); mediaMessage = nil; spdRecipient = nil; showingMediaComposer = false; showingSPDShare = false } }
-        .onChange(of: isVisible) { _, active in
-            if !active { stopTyping() } else { consumeExternalPaymentRequest() }
-        }
+        .onChange(of: sectionActive) { _, active in if !active { stopTyping(); mediaMessage = nil; showingMediaComposer = false } }
+        .onChange(of: isVisible) { _, active in if !active { stopTyping() } }
         .alert("Spyder", isPresented: Binding(get: { chat.errorMessage != nil }, set: { if !$0 { chat.errorMessage = nil } })) {
             Button("Закрыть", role: .cancel) { chat.errorMessage = nil }
         } message: { Text(chat.errorMessage ?? "") }
@@ -262,10 +225,7 @@ struct ChatDetailView: View {
         HStack(alignment: .bottom, spacing: 9) {
             if !chat.usesCandidateEvents { Menu {
                 Button { composerFocused = false; showingMediaComposer = true } label: { Label("Фото, видео, голосовое, файл", systemImage: "paperclip") }.disabled(!chat.encryptionReady)
-                Button { composerFocused = false; showingSPDShare = true } label: { Label("Поделиться адресом SPD", systemImage: "wallet.bifold") }
-                Button { openPayment() } label: { Label("Перевод / запрос реквизитов", systemImage: "arrow.up.right") }
                 Button { openSearch() } label: { Label("Поиск в переписке", systemImage: "magnifyingglass") }
-                Button(action: onOpenActivity) { Label("История операций", systemImage: "clock") }
                 Button(action: onOpenContact) { Label("Профиль собеседника", systemImage: "person.crop.circle") }
                 Button { choosingPersona = true } label: { Label("Личность: " + chat.myName, systemImage: "person.crop.circle.badge.checkmark") }
                 Button { showingSecurity = true } label: { Label("Проверить ключи", systemImage: "lock.shield") }
@@ -326,10 +286,7 @@ struct ChatDetailView: View {
 
     private func messageRow(_ message: SpyderServerMessage) -> some View {
         let outgoing = chat.isOutgoing(message)
-        let payment = !chat.usesCandidateEvents && message.verified ? SpyderPaymentEnvelope.decode(message.text) : nil
-        let transfer = !chat.usesCandidateEvents && message.verified ? SpyderTransferEnvelope.decode(message.text) : nil
-        let invalidPayment = !chat.usesCandidateEvents && message.text.hasPrefix(SpyderPaymentEnvelope.prefix) && payment == nil
-        let darkBubble = outgoing && payment == nil && transfer == nil && !invalidPayment
+        let darkBubble = outgoing
         let bubbleShape = UnevenRoundedRectangle(topLeadingRadius: 19,
             bottomLeadingRadius: outgoing ? 19 : 6,
             bottomTrailingRadius: outgoing ? 6 : 19, topTrailingRadius: 19)
@@ -338,34 +295,6 @@ struct ChatDetailView: View {
             VStack(alignment: .leading, spacing: 7) {
                 if chat.usesCandidateEvents {
                     Text(message.verified ? message.text : "Сообщение не подтверждено").font(.body).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                } else if let transfer {
-                    if hasEarlierTransfer(transfer.txHash, before: message.id) {
-                        Text("Повторная ссылка на тот же перевод").font(.caption).foregroundStyle(.secondary)
-                    } else if transfer.matches(messages: messages, sender: message.sender_id, receiver: message.recipient_id, server: chat.serverAddress) {
-                        SpyderTransferStatusView(transfer: transfer, enabled: readable, outgoing: outgoing)
-                    } else {
-                        Text("Перевод требует проверки реквизитов").font(.subheadline)
-                        Text("Не удалось связать платёж с подтверждённым адресом этой переписки.").font(.caption).foregroundStyle(.secondary)
-                    }
-                } else if let payment {
-                    Label(payment.kind == .request ? "Запрос реквизитов" : "Реквизиты для перевода",
-                          systemImage: payment.kind == .request ? "arrow.down.left" : "wallet.bifold")
-                        .font(.subheadline.weight(.semibold))
-                    Text(payment.asset.ticker + " · " + payment.asset.network).font(.caption).foregroundStyle(.secondary)
-                    if !outgoing && payment.kind == .request {
-                        Button("Поделиться реквизитами") { openPayment(request: payment) }.font(.subheadline.weight(.medium))
-                    } else if !outgoing && payment.kind == .address {
-                        Button("Выбрать сумму") { openPayment(asset: payment.asset) }.font(.subheadline.weight(.medium))
-                    }
-                    Text("Средства не переводились").font(.caption2).foregroundStyle(.secondary)
-                } else if message.verified, let address = SpyderSPDChatAddress.decode(message.text) {
-                    Label("Тестовые SPD · Devnet", systemImage: "wallet.bifold").font(.subheadline.weight(.semibold))
-                    Text(address.address).font(.caption.monospaced()).textSelection(.enabled)
-                    Text("Адрес не является доказательством владения. Сверьте его с собеседником.").font(.caption2)
-                    if !outgoing {
-                        Button("Открыть перевод SPD") { guard readable, spider.configuration?.genesisHash.lowercased() == address.genesis else { return }; spdRecipient = address }
-                            .disabled(spider.configuration?.genesisHash.lowercased() != address.genesis)
-                    }
                 } else if message.verified, let attachment = SpyderChatAttachment.decode(message.text) {
                     Button { guard readable else { return }; mediaMessage = message } label: {
                         VStack(alignment: .leading, spacing: 5) {
@@ -374,12 +303,8 @@ struct ChatDetailView: View {
                             Text(ByteCountFormatter.string(fromByteCount: Int64(attachment.count), countStyle: .file)).font(.caption2)
                         }
                     }.buttonStyle(.plain).accessibilityLabel("Открыть вложение " + attachment.name)
-                } else if invalidPayment {
-                    Label("Платёжные реквизиты", systemImage: "wallet.bifold").font(.subheadline.weight(.semibold))
-                    Text("Срок истёк или данные не поддерживаются. Запросите новые реквизиты.").font(.caption).foregroundStyle(WalletTheme.secondary)
                 } else {
-                    Text(SpyderPaymentEnvelope.preview(message.text)).font(.body)
-                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    Text(message.verified ? message.text : "Сообщение не подтверждено").font(.body).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 }
                 if !chat.usesCandidateEvents, canMark(message), let emoji = localReactions[message.id] {
                     Text(emoji + " · Только у вас").font(.caption2)
@@ -401,7 +326,6 @@ struct ChatDetailView: View {
             .padding(.horizontal, 13).padding(.vertical, 9)
             .foregroundStyle(darkBubble ? Color.white : WalletTheme.ink)
             .background(darkBubble ? Color(red: 0.15, green: 0.15, blue: 0.16) : WalletTheme.surface, in: bubbleShape)
-            .overlay(bubbleShape.stroke(payment != nil || transfer != nil || invalidPayment ? WalletTheme.divider : Color.clear, lineWidth: 1))
             .contextMenu {
                 if !chat.usesCandidateEvents, message.verified, chat.activePersonaID != nil {
                     Menu("Реакция для обоих") {
@@ -434,17 +358,11 @@ struct ChatDetailView: View {
                 value: !outgoing && message.verified ? [message.id: geometry.frame(in: .global)] : [:])
         })
     }
-    private func hasEarlierTransfer(_ hash: String, before messageID: String) -> Bool {
-        messages.prefix(while: { $0.id != messageID }).contains { message in
-            guard message.verified, let transfer = SpyderTransferEnvelope.decode(message.text), transfer.txHash == hash else { return false }
-            return transfer.matches(messages: messages, sender: message.sender_id, receiver: message.recipient_id, server: chat.serverAddress)
-        }
-    }
 
     private var personaPicker: some View {
         NavigationStack {
             List {
-                Section { Text("Личности разделяют переписки. Кошелёк для переводов выбирается отдельно в разделе «Кошелёк».").font(.footnote) }
+                Section { Text("Личности разделяют переписки.").font(.footnote) }
                 ForEach(chat.personaIDs, id: \.self) { id in
                     if let person = chat.personaSummary(id) {
                         Button(person.name + (id == chat.activePersonaID ? " · текущая" : "")) {
@@ -461,20 +379,11 @@ struct ChatDetailView: View {
             List {
                 Text(chat.peerFingerprints[contact.id] ?? "Отпечаток будет доступен после получения ключей.")
                     .font(.footnote.monospaced()).textSelection(.enabled)
-                Text("Сравни отпечаток с собеседником через независимый канал. Шифрование чата не подтверждает личность человека или владение адресом кошелька.")
+                Text("Сравни отпечаток с собеседником через независимый канал. Шифрование чата не подтверждает личность человека.")
                     .font(.footnote).foregroundStyle(.secondary)
             }.navigationTitle("Ключи собеседника")
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showingSecurity = false } } }
         }
-    }
-    private func consumeExternalPaymentRequest() {
-        guard pageVisible, scenePhase == .active, sectionActive, isVisible, externalPaymentRequest.wrappedValue else { return }
-        externalPaymentRequest.wrappedValue = false
-        openPayment()
-    }
-    private func openPayment(request: SpyderPaymentEnvelope? = nil, asset: SpyderPaymentAsset = .usdtEthereum) {
-        guard !chat.usesCandidateEvents else { return }
-        composerFocused = false; paymentRequest = request; paymentAsset = asset; showingPayment = true
     }
     private func stopTyping() { Task { await chat.updateTyping(peer: contact.id, active: false) } }
     private func acknowledgeVisible() {

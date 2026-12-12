@@ -52,7 +52,7 @@ import SwiftUI
             }
             .navigationDestination(for: WalletContact.self) { contact in
                 if permits(contact.id) {
-                    ChatDetailView(contact: contact, onBack: { if !path.isEmpty { path.removeLast() } }, onAction: { _ in }, onOpenActivity: {})
+                    ChatDetailView(contact: contact, onBack: { if !path.isEmpty { path.removeLast() } })
                         .environment(\.spyderChatSectionActive, isActive && !directory)
                         .toolbar(.hidden, for: .tabBar)
                 } else {
