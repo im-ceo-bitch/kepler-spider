@@ -19,6 +19,9 @@ struct PassTransferView: View {
     @State private var busy = false
     @State private var confirmed = false
     @State private var job: Task<Void, Never>?
+    @State private var operationID = UUID()
+    @State private var importRequestSession: UUID?
+    @State private var exportRequestSession: UUID?
     @State private var selected: SpyderIDRecord?
     @Environment(\.scenePhase) private var phase
     private var type: UTType { UTType(exportedAs: "com.spyder.wallet.pass." + scope.rawValue, conformingTo: .data) }
@@ -37,7 +40,7 @@ struct PassTransferView: View {
                 Text(sidText("Сохрани ключ отдельно от файла. Без него восстановление невозможно.", "Keep this key separately from the file. Recovery is impossible without it.")).font(.headline)
                 Text(key).font(.body.monospaced()).textSelection(.disabled).privacySensitive()
                 Toggle(sidText("Ключ записан отдельно", "Key stored separately"), isOn: $confirmed)
-                Button(sidText("Сохранить в Файлы / USB", "Save to Files / USB")) { export = true }.buttonStyle(SpyderActionButtonStyle(.primary)).disabled(!confirmed)
+                Button(sidText("Сохранить в Файлы / USB", "Save to Files / USB")) { exportRequestSession = store.passSession; export = true }.buttonStyle(SpyderActionButtonStyle(.primary)).disabled(!confirmed || busy || !store.unlocked)
                 if let document, confirmed {
                     // Only the encrypted payload is shared, never its key.
                     PassShareArchive(data: document.data, suffix: scope.suffix)
@@ -46,7 +49,7 @@ struct PassTransferView: View {
             Divider()
             Text(sidText("Открыть резервную копию", "Open a backup")).font(.title2.bold())
             SecureField(sidText("Ключ копии", "Backup key"), text: $importKey).textInputAutocapitalization(.never).autocorrectionDisabled().padding(16).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 18)).disabled(busy)
-            Button(sidText("Выбрать файл", "Choose file")) { choose = true }.buttonStyle(SpyderActionButtonStyle(.secondary)).disabled(busy || (try? PassPortable.key(importKey)) == nil)
+            Button(sidText("Выбрать файл", "Choose file")) { importRequestSession = store.passSession; choose = true }.buttonStyle(SpyderActionButtonStyle(.secondary)).disabled(busy || !store.unlocked || (try? PassPortable.key(importKey)) == nil)
             if let preview {
                 Text(sidText("Только просмотр", "Read only") + " · \(preview.count)").font(.headline)
                 if verifiedFull { Label(sidText("Полная копия совпадала с локальным сейфом при проверке", "Full backup matched local vault at verification"), systemImage: "checkmark.shield").font(.footnote) }
@@ -61,15 +64,18 @@ struct PassTransferView: View {
             NavigationLink(sidText("Старые копии .spyderid", "Legacy .spyderid backups")) { SIDBackupView().environmentObject(store) }.frame(minHeight: 44)
         }.navigationTitle(sidText("Экспорт и импорт", "Export and import")).navigationBarTitleDisplayMode(.inline)
         .fileExporter(isPresented: $export, document: document, contentType: type, defaultFilename: "Spyder-Pass." + scope.suffix) { result in
+            let session = exportRequestSession; exportRequestSession = nil
+            guard store.unlocked, session == store.passSession, let document, !key.isEmpty else { return }
             do {
                 let url = try result.get(); let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
-                guard let document, try PassPortable.readFile(url) == document.data else { throw SpyderIDFailure.storage }
+                guard try PassPortable.readFile(url) == document.data else { throw SpyderIDFailure.storage }
                 _ = try PassPortable.readArchive(document.data, key: PassPortable.key(key))
                 message = sidText("Копия записана и расшифровка проверена. Храни ключ отдельно.", "Backup written and decryption verified. Keep the key separately.")
             } catch { message = sidText("Запись или проверка не завершена. Не удаляй исходный сейф.", "Write or verification incomplete. Keep the original vault.") }
         }
         .fileImporter(isPresented: $choose, allowedContentTypes: [.data]) { result in
-            guard store.unlocked else { return }; let session = store.passSession; let recovery = importKey
+            let requestedSession = importRequestSession; importRequestSession = nil
+            guard store.unlocked, requestedSession == store.passSession else { return }; let session = store.passSession; let recovery = importKey
             run {
                 try await store.authorizeSensitiveAccess()
                 let url = try result.get(); let access = url.startAccessingSecurityScopedResource(); defer { if access { url.stopAccessingSecurityScopedResource() } }
@@ -86,6 +92,7 @@ struct PassTransferView: View {
         }
         .sheet(item: $selected) { item in NavigationStack { PassBackupRecordView(item: item).environmentObject(store) } }
         .onChange(of: store.unlocked) { _, value in if !value { clear() } }
+        .onChange(of: store.passSession) { _, _ in clear() }
         .onChange(of: phase) { _, value in if value == .background { clear() } }
         .onDisappear { clear() }
         .privacySensitive().modifier(SIDPrivacyShield())
@@ -108,9 +115,26 @@ struct PassTransferView: View {
             preview = nil; verifiedFull = false
         }
     }
-    private func importPreview() { guard let preview else { return }; run { try await store.authorizeSensitiveAccess(); _ = try store.mergePortable(preview); message = sidText("Импорт завершён без замены существующих записей.", "Import completed without replacing existing records."); self.preview = nil } }
-    private func run(_ action: @escaping @MainActor () async throws -> Void) { guard !busy else { return }; busy = true; message = nil; job = Task { @MainActor in defer { busy = false }; do { try await action() } catch { if !Task.isCancelled { message = sidText("Операция не завершена. Проверь файл, ключ и доступ.", "Operation incomplete. Check the file, key and access.") } } } }
-    private func clear() { job?.cancel(); job = nil; busy = false; key = ""; importKey = ""; document = nil; preview = nil; verifiedFull = false; selected = nil; query = ""; confirmed = false; message = nil }
+    private func importPreview() {
+        guard let preview, store.unlocked else { return }
+        let session = store.passSession
+        run {
+            try await store.authorizeSensitiveAccess()
+            guard store.unlocked, session == store.passSession, !Task.isCancelled else { throw SpyderIDFailure.locked }
+            _ = try store.mergePortable(preview)
+            message = sidText("Импорт завершён без замены существующих записей.", "Import completed without replacing existing records."); self.preview = nil
+        }
+    }
+    private func run(_ action: @escaping @MainActor () async throws -> Void) {
+        guard !busy, store.unlocked else { return }
+        let token = UUID(); operationID = token; busy = true; message = nil
+        job = Task { @MainActor in
+            defer { if operationID == token { busy = false; job = nil } }
+            do { try await action() }
+            catch { if operationID == token, !Task.isCancelled { message = sidText("Операция не завершена. Проверь файл, ключ и доступ.", "Operation incomplete. Check the file, key and access.") } }
+        }
+    }
+    private func clear() { operationID = UUID(); importRequestSession = nil; exportRequestSession = nil; job?.cancel(); job = nil; busy = false; key = ""; importKey = ""; document = nil; preview = nil; verifiedFull = false; selected = nil; query = ""; confirmed = false; message = nil }
 }
 
 private struct PassShareArchive: View {
@@ -155,6 +179,7 @@ struct PassBackupRecordView: View {
             if item.passkey != nil { Label(sidText("Passkey — закрытый ключ не отображается", "Passkey — private key is not displayed"), systemImage: "key") }
         }.navigationTitle(sidText("Просмотр копии", "Backup preview")).privacySensitive().modifier(SIDPrivacyShield())
         .onChange(of: phase) { _, value in if value == .background { reveal = false; job?.cancel() } }
+        .onChange(of: store.passSession) { _, _ in reveal = false; job?.cancel() }
         .onDisappear { reveal = false; job?.cancel() }
     }
 }

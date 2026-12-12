@@ -81,6 +81,32 @@ impl MailboxStore{
         if matches!(&req,Request::Register{..}){return Ok(Response::Rejected)}
         self.handle(req,now)
     }
+    /// Trusted local operator batch. The entire set commits or rolls back.
+    /// Existing capabilities can be renewed but not silently reassigned.
+    /// Never expose this entry point over the network.
+    pub fn register_batch_local(&mut self, registrations:&[(Digest32,Digest32)], admission:&Digest32, now:u64)->R<()> {
+        if registrations.is_empty() || registrations.len()>128 || !valid(admission) || digest(b"SPYDER-MAILBOX-ADMISSION-V1",&[admission])!=self.admission_hash {return Err("registration rejected".into())}
+        let mut ids=std::collections::HashSet::new();
+        for (read,writer) in registrations {if !valid(read)||!valid(writer)||!ids.insert(mailbox_id(read)){return Err("invalid or duplicate registration".into())}}
+        let now=time(now)?;
+        let tx=self.conn.transaction().map_err(db_err)?;
+        tx.execute("DELETE FROM packets WHERE expires<=?1",[now]).map_err(db_err)?;
+        tx.execute("DELETE FROM mailboxes WHERE lease<=?1",[now]).map_err(db_err)?;
+        let mut count:i64=tx.query_row("SELECT COUNT(*) FROM mailboxes",[],|r|r.get(0)).map_err(db_err)?;
+        for (read,writer) in registrations {
+            let id=mailbox_id(read);
+            let existing:Option<Vec<u8>>=tx.query_row("SELECT writer FROM mailboxes WHERE id=?1",[&id[..]],|r|r.get(0)).optional().map_err(db_err)?;
+            if let Some(existing)=existing {
+                if existing.as_slice()!=&writer[..]{return Err("registration conflict".into())}
+                tx.execute("UPDATE mailboxes SET lease=?2 WHERE id=?1",params![&id[..],now+LEASE_MS as i64]).map_err(db_err)?;
+            }else{
+                if count>=MAX_MAILBOXES{return Err("mailbox quota reached".into())}
+                tx.execute("INSERT INTO mailboxes VALUES(?1,?2,?3)",params![&id[..],&writer[..],now+LEASE_MS as i64]).map_err(db_err)?;
+                count+=1;
+            }
+        }
+        tx.commit().map_err(db_err)
+    }
     /// Operator-only destructive revocation. Stop the daemon before calling.
     pub fn revoke_local(&mut self,read:&Digest32)->R<bool>{
         if !valid(read){return Err("invalid capability".into())}
@@ -141,5 +167,22 @@ mod request_debug_tests {
             assert_eq!(format!("{:?}", request), expected);
             assert_eq!(format!("{:#?}", request), expected);
         }
+    }
+}
+
+#[cfg(test)]
+mod batch_registration_tests {
+    use super::*;
+    #[test]
+    fn atomic_registration_and_renewal() {
+        let mut s=MailboxStore::open(Path::new(":memory:"),&[9;32]).unwrap();
+        assert!(s.register_batch_local(&[([1;32],[2;32]),([3;32],[4;32])],&[9;32],1).is_ok());
+        assert!(s.register_batch_local(&[([5;32],[6;32]),([1;32],[8;32])],&[9;32],2).is_err());
+        let count:i64=s.conn.query_row("SELECT COUNT(*) FROM mailboxes",[],|r|r.get(0)).unwrap();assert_eq!(count,2);
+        assert!(s.register_batch_local(&[([1;32],[2;32])],&[8;32],2).is_err());
+        assert!(s.register_batch_local(&[([1;32],[2;32]),([1;32],[2;32])],&[9;32],2).is_err());
+        assert!(s.register_batch_local(&[([1;32],[2;32])],&[9;32],2).is_ok());
+        let lease:i64=s.conn.query_row("SELECT lease FROM mailboxes WHERE id=?1",[&mailbox_id(&[1;32])[..]],|r|r.get(0)).unwrap();assert_eq!(lease,2+LEASE_MS as i64);
+        assert!(matches!(s.handle_network(Request::Register{read:[7;32],write_commitment:[6;32],admission:[9;32]},3).unwrap(),Response::Rejected));
     }
 }

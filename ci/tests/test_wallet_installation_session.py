@@ -36,7 +36,11 @@ class WalletInstallationSessionTests(unittest.TestCase):
         startup = (ROOT / 'modules/spyder-communication/apple/SpyderMessengerStartup.swift').read_text()
         self.assertIn('WalletSessionPolicy.route(hasWallet: walletAccess.hasWallet,', app)
         self.assertIn('case .unlock: WalletUnlockView()', app)
-        self.assertIn('SpyderIdentityOnlyRootView()', app)
+        self.assertIn('SpyderIdentityOnlyRootView(externalInvite: $externalInvite)', app)
+        self.assertIn('genesisPending == ticket.rootAccountID', app)
+        self.assertIn('else if !genesisPending.isEmpty', app)
+        self.assertIn('SpiderGenesisView(ticket: ticket)', app)
+        self.assertIn('guard let invite = SpyderIdentityInvite.parse(url.absoluteString)', app)
         self.assertIn('SpyderMessengerStartup.activate', app)
         self.assertIn('Создать Spider ID', onboarding)
         self.assertIn('Восстановить Spider ID · 24 слова', onboarding)
@@ -46,8 +50,8 @@ class WalletInstallationSessionTests(unittest.TestCase):
         self.assertNotIn('financialServiceReady', app)
         self.assertIn('ticket.rootAccountID', startup)
         self.assertNotIn('wallet.activeWalletID', startup)
-        self.assertEqual(local.count('.tabItem'), 3)
-        order = [local.index('.tag(WalletTab.'+tab+')') for tab in ('chats', 'vault', 'identity')]
+        self.assertEqual(local.count('.tabItem'), 4)
+        order = [local.index('.tag(WalletTab.'+tab+')') for tab in ('chats', 'contacts', 'vault', 'identity')]
         self.assertEqual(order, sorted(order))
         for path in ('Console/Features/Wallet', 'Console/WalletCore', 'Console/SpyderPay', 'Packages/WalletCore', 'Packages/SpyderPayKit'):
             self.assertFalse((ROOT/path).exists(), path)

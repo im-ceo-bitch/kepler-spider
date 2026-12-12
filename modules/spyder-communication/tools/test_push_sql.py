@@ -23,5 +23,7 @@ class PushSQL(unittest.TestCase):
     def test_dedup(self):
         self.state.execute('INSERT OR IGNORE INTO seen VALUES(?,?,?,?)',('device',b'a'*32,b'1'*32,200)); self.state.execute('INSERT OR IGNORE INTO seen VALUES(?,?,?,?)',('device',b'a'*32,b'1'*32,200));self.assertEqual(self.state.execute('SELECT COUNT(*) FROM seen').fetchone(),(1,))
     def test_payload(self):
-        source=(ROOT/'modules/spyder-communication/src/bin/spyder-push.rs').read_text(); p=json.loads(re.search(r'const PAYLOAD:&str=r#"(.*?)"#;',source).group(1));self.assertEqual(set(p),{'aps','spyder_event'});self.assertEqual(p['spyder_event'],'messenger_v2');self.assertEqual(set(p['aps']),{'alert','sound'})
+        source=(ROOT/'modules/spyder-communication/src/bin/spyder-push.rs').read_text(); p=json.loads(re.search(r'const PAYLOAD:&str=r#"(.*?)"#;',source).group(1));self.assertEqual(set(p),{'aps','spyder_event'});self.assertEqual(p['spyder_event'],'messenger_v2');self.assertEqual(set(p['aps']),{'alert','sound'});self.assertEqual(set(p['aps']['alert']),{'title','loc-key'});self.assertEqual(p['aps']['alert']['loc-key'],'SPIDER_PUSH_GENERIC_BODY')
+        for lang in ('ru','en'):
+            self.assertIn('"SPIDER_PUSH_GENERIC_BODY" = ',(ROOT/f'Console/Resources/{lang}.lproj/Localizable.strings').read_text())
 if __name__=='__main__':unittest.main()

@@ -5,6 +5,7 @@ import UIKit
 /// QR encodes an actual public address, not a placeholder image.
 struct SpyderQRView: View {
     let address: String
+    var accessibilityTitle: LocalizedStringKey = "QR-код публичного адреса кошелька"
     private let context = CIContext(options: [.useSoftwareRenderer: false])
 
     var body: some View {
@@ -16,7 +17,7 @@ struct SpyderQRView: View {
                     .scaledToFit()
                     .padding(17)
                     .background(Color.white, in: RoundedRectangle(cornerRadius: 18))
-                    .accessibilityLabel("QR-код публичного адреса кошелька")
+                    .accessibilityLabel(Text(accessibilityTitle))
             } else {
                 Label("Не удалось создать QR-код", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(WalletTheme.secondary)

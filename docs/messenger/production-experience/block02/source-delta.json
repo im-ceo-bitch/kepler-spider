@@ -1,0 +1,62 @@
+{
+  "ci/verify_messenger_testflight.sh": {
+    "before": "0f961e0a025b59166031e07a5581b880399b743a138203a9018910d2e6678aa5",
+    "after": "2ab4eb9e5d78c7464cb5d8b2659d4e61b7e73a283afd927063878f050088006b"
+  },
+  "deploy/messenger/build-nodes.sh": {
+    "before": null,
+    "after": "5bd4fa8cdb13a24fd31d7be99d23a99a7a1c7a05c80d34364ba06989e5443107"
+  },
+  "deploy/messenger/inventory.py": {
+    "before": null,
+    "after": "8340d212aba228035ff4a591155a8b84ccd70af919f10c513aec0984c73089ae"
+  },
+  "deploy/messenger/systemd/spyder-mailbox.service": {
+    "before": null,
+    "after": "f7ef830be575006485e9bbe568ee8db6c53913c2877d73b0edeff237e90783a3"
+  },
+  "deploy/messenger/systemd/spyder-relay.service": {
+    "before": null,
+    "after": "4c426450e5e9a24a33cc77158ac023614daa5d86a38045ea605803ce24af19c4"
+  },
+  "deploy/messenger/test_inventory.py": {
+    "before": null,
+    "after": "bf19e2dac1143a2a26ab32a4d3040d77bf8c1f6864258c5a7a52b860d741aec9"
+  },
+  "docs/messenger/production-experience/block02/README_RU.md": {
+    "before": null,
+    "after": "cb99463ae71d10bcc5c2a89ee7a63e7462d9d8b8aa1019358dfd69736e71b16c"
+  },
+  "modules/spyder-communication/src/bin/spyder-mailbox.rs": {
+    "before": "07597094c446331873455995fc2c59b8f132628693803a97478d8e6435eac088",
+    "after": "5c3ce328d627155b148a4fd7eae04ee86714ac43ec87ac72759a66572efcf900"
+  },
+  "modules/spyder-communication/src/messaging.rs": {
+    "before": "3f7a031b20e63e3dfa63418d31ac5c1832406ef5a4d003a952f9c78a0e271986",
+    "after": "1278d8a1e15bbbfc1d20b0c7367afc947f6d70892db980663cf9c9418ca04769"
+  },
+  "modules/spyder-communication/src/messaging_transport.rs": {
+    "before": "d52ad515a5b8e53408333a7ac784bc97e6cf43985dc0e6ca6100f5dff4855465",
+    "after": "89a0778f222cff9c0b14a6283a8c7a297ec4ff0554df511a16ba2670153b8a75"
+  },
+  "modules/spyder-communication/src/native_host.rs": {
+    "before": "8e445d78bc17e8f03ffb4f1ee776a88804891fe276c99e0a31f20dc8d1bdcf30",
+    "after": "9bf1d4b6da72f44ea9ac549b6e1624fce65b6768444bb1def8ce6d617ff10d4d"
+  },
+  "modules/spyder-communication/src/runtime.rs": {
+    "before": "4410913f99ea12bbe94d4919ce8b4c34fa0041afa641f168bdf2f7222e612e56",
+    "after": "a8607092ef4952d3deac58dac1ed47cad72a959a83042bfc7b5d8c6adef39f2a"
+  },
+  "modules/spyder-communication/tests/binding.rs": {
+    "before": "9c97641dca318902756e495420b33b321d0d19b144bc6a484eb750195003a6bd",
+    "after": "8dfee3277a88119b32f7c74a52f1ff4add13744b455a5c7d8187fbe5a3bf36f5"
+  },
+  "modules/spyder-communication/tests/mailbox_quic.rs": {
+    "before": "07d5621f2538b3adc3fd341338d88cb200a8087f946ab3c08d944bc5a7b08949",
+    "after": "0b13cf6438f97e24e025d987a6ac490151d34c938954a965d4fdccb4acdebc7a"
+  },
+  "modules/spyder-communication/tools/verify_mailbox_sql.py": {
+    "before": "768f2fe2d7eef11f3fa1c5902ad508f326a056cef330edde3d43c8f1bc22bff5",
+    "after": "fac89a1d2276153c989efb2c18bcdb702393e36c66af7cba4ac4875cba854b16"
+  }
+}

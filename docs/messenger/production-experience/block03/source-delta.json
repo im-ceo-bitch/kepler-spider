@@ -1,0 +1,97 @@
+{
+  "block": "03",
+  "status": "candidate_incomplete",
+  "base": "console-update-spider-block01-02.zip",
+  "changes": [
+    {
+      "path": "Console/ChatLive/SpyderChatService.swift",
+      "before_sha256": "b9edaed53c3f324150ba8a4118037d8a1cd7dd5d5bea3e0073e9c70ba457839e",
+      "after_sha256": "894c27a5a7b422966050de6259f4e3f03710e0342163e119e8edae35753270ef"
+    },
+    {
+      "path": "Console/ChatLive/SpyderNativeWalletBackend.swift",
+      "before_sha256": "dbe242cf0a17ef4f3d2256dbb2e38ea9942391883843e49ab88adbf340b13e48",
+      "after_sha256": "82052e12f9859a5dcf3369c0ba225252ccc03c266ffd73fda676ecbd713911c7"
+    },
+    {
+      "path": "Console/Features/Chats/ChatDetailView.swift",
+      "before_sha256": "1eb4f5ac8b6c81157a958b806f95a8059465c7d9902d885f9b51184b4ff9931a",
+      "after_sha256": "40903b437f513a0b20f293139c4d305da774aeaadcd3243bf7cd517a96fffe51"
+    },
+    {
+      "path": "Console/Features/Chats/SpyderCandidateChatsRoot.swift",
+      "before_sha256": "7a6aa8237dfdb96b38e72fbbd103a4329912abf82d863832409990cdb0f70cf0",
+      "after_sha256": "f2e0af0c054a3ce084e323b5ae827b478812ed617de4ccc4a43df46fe84d21ce"
+    },
+    {
+      "path": "Console/Features/Onboarding/SpyderIdentityOnlyRootView.swift",
+      "before_sha256": "1495c60df288446d3ba7b47ebfa403159a44d7ef67a7c3aa2e28266f246a16a0",
+      "after_sha256": "2b84850ed20233b3b7cc29b024f44da4a4fdbf36c318c861ec5f0e9a282bbcc9"
+    },
+    {
+      "path": "Console/Models/WalletModels.swift",
+      "before_sha256": "530e50f3c2097bf9071cc7ca1cbe9f93ccbf47c7e92b074ef7f378fc1e78a1f5",
+      "after_sha256": "27964be3062b17d87e1d2da7e1216c86f62643b3ad4adb83bdd04e03a7976a55"
+    },
+    {
+      "path": "Console/Resources/en.lproj/Localizable.strings",
+      "before_sha256": "e315a004e61a82a6de3200e05285c6b102295bbb1e6a19261803238121a0f229",
+      "after_sha256": "3124a0c404ce47204f8518dca754449ecbff1c5f8a8bb2ea2161f74a8b170b70"
+    },
+    {
+      "path": "Console/Resources/ru.lproj/Localizable.strings",
+      "before_sha256": "e50e7c9db8b937213e3a6154b345c0f55775e7c4a19a3195779e844856b12a66",
+      "after_sha256": "6b03e709bc80850bc57f01c8922800165202c0cd6fdcd39663d15a3eb5f7ac0c"
+    },
+    {
+      "path": "ci/verify_repo.py",
+      "before_sha256": "ad3b640032577a8674e3722c9daecbd942890ff47fb9f51384a8b6e4cea1c9b3",
+      "after_sha256": "69a446f5cbef5391157707fdd2c55529b3a1f27dc1241d5fcd9a521dd5332b63"
+    },
+    {
+      "path": "ci/tests/test_wallet_installation_session.py",
+      "before_sha256": "5e387b2209394b650d07c38b362c6ebd80b3fc2de11fc790f6643d0885695d03",
+      "after_sha256": "0f76628babfaea73a3b3e4da1ca07a53e418a618fa2f5d86c294f469e32b8ac6"
+    },
+    {
+      "path": "modules/spyder-communication/src/messaging.rs",
+      "before_sha256": "1278d8a1e15bbbfc1d20b0c7367afc947f6d70892db980663cf9c9418ca04769",
+      "after_sha256": "b0df7a02ce1b338c6732c11e4cc5c6f0660070926e4c454fde418196c4244db2"
+    },
+    {
+      "path": "modules/spyder-communication/src/native_host.rs",
+      "before_sha256": "9bf1d4b6da72f44ea9ac549b6e1624fce65b6768444bb1def8ce6d617ff10d4d",
+      "after_sha256": "b636dbda11d396138f34e4e13361e5fc2df5c80ef43999a6f21f99c19cba63c0"
+    },
+    {
+      "path": "modules/spyder-communication/src/runtime.rs",
+      "before_sha256": "a8607092ef4952d3deac58dac1ed47cad72a959a83042bfc7b5d8c6adef39f2a",
+      "after_sha256": "c9a936e39bb512bde7f75bab3457decafdc6542f519b177bff31f1ca47e6be1f"
+    },
+    {
+      "path": "modules/spyder-communication/tests/apple/NativeWalletBackendTests.swift",
+      "before_sha256": "47a5eebcd5f206dc15a373fd1a693387e5dafa49eaf5d9fd473a3e89427caca3",
+      "after_sha256": "4df4ad0de054f8710dd54f8400644bf3c19342a0ef38de7d9b926bf98a545c29"
+    },
+    {
+      "path": "modules/spyder-communication/tests/binding.rs",
+      "before_sha256": "8dfee3277a88119b32f7c74a52f1ff4add13744b455a5c7d8187fbe5a3bf36f5",
+      "after_sha256": "88d358a1f0270120aeddd269138161a4d781ba90fa3f2036063aad2150e331c5"
+    }
+  ],
+  "verified": {
+    "swift_provider_fixture": true,
+    "swift_syntax": true,
+    "rust_build": false,
+    "apple_build": false,
+    "live_devices": false
+  },
+  "unresolved": [
+    "MLS groups",
+    "disappearing messages",
+    "remote deletion",
+    "forward provenance and attachments",
+    "full-history search/pagination",
+    "physical device acceptance"
+  ]
+}

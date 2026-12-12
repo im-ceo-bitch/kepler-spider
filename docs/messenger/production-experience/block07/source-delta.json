@@ -1,0 +1,54 @@
+{
+  "Console/ChatLive/SpyderChatService.swift": {
+    "after": "3b55d23e61bbbd10f41d18485cb6f51737924c9e77df8b720ecbd55bcd631450",
+    "before": "a62d4b51c66c0c3f3f40590ff85e16d9edd997e63f701fc927d7a131cfb12d0f"
+  },
+  "Console/ChatLive/SpyderNativeWalletBackend.swift": {
+    "after": "09facc6ba73ae5a278941bd872497314e011ec77ae2800c7a646c06279901ba3",
+    "before": "5a9bc11a3c2df9de48a2b69f8117bded78fa7e7f986a3896a3293b0242ae010a"
+  },
+  "Console/Features/Chats/ChatDetailView.swift": {
+    "after": "42c6d3fabc524b7d8f00d8cbce651934ff9d5adbf420758e8499a33921668c09",
+    "before": "39320ebfff79f27e9f70985dddaccef53e933831e0105fe34f468e5f017b2b3f"
+  },
+  "Console/Features/SpyderID/SpyderPassTransferView.swift": {
+    "after": "36d1918ad9b70bc258d12a9f328bba36791207244093f98d7dd66f0039061beb",
+    "before": "290491a0b634f4c72623225a2b01046d28f27c2facb96502ff782b9500404ef2"
+  },
+  "Console/Features/SpyderID/SpyderUnifiedIdentityView.swift": {
+    "after": "212c906ed71e863a770728ced63da6284b1ca89352e5d2a10cdf5c435f56f0cc",
+    "before": "28a3ca86f6b4654925b376dac62a32b66a6fbf013a4382b6dca9a73402cb8d7a"
+  },
+  "ci/tests/test_spider_block07.py": {
+    "after": "cf990b3efbe66656e9818a489ef2aeb738dd16fba7d505f676e4942ecfae8d5d",
+    "before": null
+  },
+  "ci/verify_messenger_testflight.sh": {
+    "after": "37ea8ebc12f738cbfe12ee0bed23fd27f91a6c34132d22e1002c9c0ee673742a",
+    "before": "1d12455fc76e43a3cbdedcac60a24e6e91db0cc6176a70330e039a919fed0466"
+  },
+  "docs/messenger/production-experience/block07/README_RU.md": {
+    "after": "b7c914a89ce5b13e714131b2f57e3ac0e3fb5f557c2d827385b3786162e722c0",
+    "before": null
+  },
+  "modules/spyder-communication/src/messaging.rs": {
+    "after": "80723e6d8664f8b374c104638f65d3c884f38670877edc6f2a5bb23631d64ef2",
+    "before": "9fc7faaace92b97785a5692f400bcc511660836f28e7ba4841ebbbc42260e739"
+  },
+  "modules/spyder-communication/src/native_host.rs": {
+    "after": "5ccee96efc4680a262ae5adfd4fb938a9537f134ea48d38bc2417fe6871de275",
+    "before": "229e635279638d65370a8f2a923426b01cade8e323d0ffa616db5260f5c55d2a"
+  },
+  "modules/spyder-communication/src/runtime.rs": {
+    "after": "66ded36288a611db9e1a3d4a2b36ff2bcb6359a50878f2e063225066cf196037",
+    "before": "c9a936e39bb512bde7f75bab3457decafdc6542f519b177bff31f1ca47e6be1f"
+  },
+  "modules/spyder-communication/tests/apple/NativeWalletBackendTests.swift": {
+    "after": "a9147a8450ec5b95c4ec27b359a3368af852007f45008aae904de7a9e36bd728",
+    "before": "0fbb1b4300fafbe6c029b68c63049dab2c14cd7cf63f382313ce37fad90a209c"
+  },
+  "modules/spyder-communication/tests/binding.rs": {
+    "after": "32b2a92a9031ede11bdfff24d1dd322703cb2bb299c60a49390c1762c4e837fd",
+    "before": "dff23f6000859d4913244a5625656bc55402e9d513260851d425b603a9e2c257"
+  }
+}

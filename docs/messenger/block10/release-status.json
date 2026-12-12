@@ -1,77 +1,97 @@
 {
   "schema": 1,
-  "candidate": "spyder-messenger-2-block05-security-pilot",
+  "candidate": "spider-messenger-production-experience-01-08",
   "production_ready": false,
   "gates": [
     {
       "id": "rust",
       "state": "blocked",
-      "reason": "Cargo locked compilation and real integration tests not executed in this environment"
+      "reason": "Locked Cargo compile, unit, QUIC/relay/mailbox integration and all-feature matrix not executed locally; Rust toolchain unavailable."
     },
     {
       "id": "license",
       "state": "blocked",
-      "reason": "libsignal AGPL distribution review and exact dependency audit incomplete"
+      "reason": "libsignal AGPL and exact distributed dependency/license review require operator/legal approval."
     },
     {
       "id": "e2ee",
       "state": "blocked",
-      "reason": "Authenticated direct one-time allocation and persistent retry prepared; offline first contact, lifetime allocation retirement, simultaneous initiation, recovery and real tests required"
+      "reason": "Native direct session code exists; offline first contact, prekey lifecycle and independent audit/live verification remain open."
     },
     {
       "id": "identity",
       "state": "blocked",
-      "reason": "Candidate account setup and root-authorized operations prepared; locked Rust/Apple compilation, pinned deployed names network, public ingress, registration/finality, device management, public profiles and two-user acceptance still blocked"
+      "reason": "Genesis UI and network-operation sequence prepared; real registration/finality, signed distributed profiles, cross-device recovery and revocation not demonstrated."
     },
     {
       "id": "runtime",
       "state": "blocked",
-      "reason": "Verified text UI and device-local known-name rehydration prepared; locked Rust/Apple compilation, live directory publication, inbound-first-contact, refresh, relay and physical acceptance remain blocked"
+      "reason": "Text actions and local contact state connected; real two-user communication, full history search, remote deletion and disappearing messages not accepted."
     },
     {
       "id": "relay",
       "state": "blocked",
-      "reason": "Local-only provisioning/revocation, connection and byte quotas prepared; private automatic first contact, lease renewal, relay receipts and network tests incomplete"
+      "reason": "Deployment config prepared; authenticated bootstrap, automatic mailbox placement, private first contact and deployed failover tests remain open."
     },
     {
       "id": "media",
       "state": "blocked",
-      "reason": "Bounded native attachment pilot prepared; locked Rust/Apple build, actual peer transfer, offline blob cache, UI, quotas and cleanup incomplete"
+      "reason": "Native encrypted attachment pilot connected; 1 MiB cap, no distributed offline blob storage or large transfers; device tests outstanding."
     },
     {
       "id": "calls",
       "state": "blocked",
-      "reason": "Foreground signaling retained; actual WebRTC/CallKit linkage, PushKit incoming calls, TURN and physical acceptance incomplete"
+      "reason": "Signaling and test controller only; real WebRTC SDK, TURN, CallKit/PushKit and two-device call acceptance missing."
     },
     {
       "id": "apple",
       "state": "blocked",
-      "reason": "Unsigned candidate compile/link workflow and config preflight prepared; no actual Apple SDK build, signed isolated device candidate or device acceptance executed for this revision"
+      "reason": "Source-level Swift/FFI fixture validation only. Actual Xcode SDK compile/link, signed IPA and TestFlight device acceptance not performed."
     },
     {
       "id": "migration",
       "state": "blocked",
-      "reason": "Legacy public router retirement prepared; existing storage retained. No actual account/history export or import, signed cross-device migration or operator sign-off"
+      "reason": "Legacy retirement not deployed; encrypted history migration, export/import and operator sign-off missing."
     },
     {
       "id": "security",
       "state": "blocked",
-      "reason": "Bounded mailbox bytes, connection limits and private DB files prepared. Independent audit, fuzzing, DDoS tests, load and physical acceptance outstanding"
+      "reason": "Source integrity and push file isolation hardening; independent security review, fuzzing, rate/DoS/load tests and physical acceptance outstanding."
     },
     {
       "id": "os",
       "state": "blocked",
-      "reason": "Actual Spyder OS source/platform integration not supplied in this task"
+      "reason": "Spyder OS integration not supplied; historical gate retained, not evidence of readiness for iOS."
     },
     {
       "id": "push",
       "state": "blocked",
-      "reason": "Operator-controlled config enrollment/revocation and route-state pruning prepared; automatic authenticated enrollment, APNs credentials and device delivery unverified"
+      "reason": "Local generic APNs gateway pilot; automatic authenticated enrollment/revocation, global dedup and live background/APNs delivery still unverified."
     },
     {
       "id": "legacy_retirement",
       "state": "blocked",
-      "reason": "Wallet-only router returns 410 for old chat endpoints; no deployment, backup or migration sign-off; existing DO classes and historical storage preserved"
+      "reason": "No actual network deployment or legacy-data migration sign-off; old source remains for compatibility; do not deploy old chat endpoints."
+    },
+    {
+      "id": "groups",
+      "state": "blocked",
+      "reason": "MLS laboratory only; persistent group state, membership changes and group E2EE integration missing."
+    },
+    {
+      "id": "nearby",
+      "state": "blocked",
+      "reason": "QR contacts integrated; offline discovery/authentication and local transfer without Internet not implemented."
+    },
+    {
+      "id": "abuse",
+      "state": "blocked",
+      "reason": "Per-conversation blocking connected; incoming requests, global identity blocking, report/moderation and public policy/support not complete."
+    },
+    {
+      "id": "data",
+      "state": "blocked",
+      "reason": "Messenger-only account deletion, trusted device lifecycle and encrypted conversation backup/restore not complete."
     }
   ]
 }

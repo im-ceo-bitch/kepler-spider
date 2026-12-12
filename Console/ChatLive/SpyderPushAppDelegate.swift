@@ -26,6 +26,13 @@ final class SpyderPushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotifi
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        if notification.request.content.userInfo["spyder_event"] as? String == "messenger_v2" {
+            guard UserDefaults.standard.bool(forKey: "spyder.messenger.push.optin.v2") else { completionHandler([]); return }
+            // Active UI refreshes through the native event stream; show a
+            // generic banner without replaying the incoming chat sound.
+            completionHandler([.banner])
+            return
+        }
         completionHandler([.banner, .sound, .badge])
     }
 
@@ -34,7 +41,8 @@ final class SpyderPushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotifi
         let payload = response.notification.request.content.userInfo
         // Native messenger accepts only its own generic wake hint. Old chat
         // events must not re-open the retired transport.
-        guard payload["spyder_event"] as? String == "messenger_v2" else { completionHandler(); return }
+        guard payload["spyder_event"] as? String == "messenger_v2",
+              UserDefaults.standard.bool(forKey: "spyder.messenger.push.optin.v2") else { completionHandler(); return }
         // A locked wallet must be unlocked before opening a chat.
         UserDefaults.standard.set(true, forKey: "spyder.chat.push.open.pending")
         NotificationCenter.default.post(name: .spyderChatOpenRequested, object: nil)

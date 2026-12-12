@@ -2,7 +2,7 @@
 """Exact SQL and private operator tooling tests; not a Rust or APNs test."""
 import json,sqlite3,tempfile,unittest,os
 from pathlib import Path
-from push_routes import change,read_private,replace_private
+from push_routes import change,change_device,read_private,replace_private
 ROOT=Path(__file__).resolve().parents[3]
 P=ROOT/'docs/messenger/production-security'
 class Security(unittest.TestCase):
@@ -12,6 +12,19 @@ class Security(unittest.TestCase):
         c=change(self.config(),'enroll',self.record()); self.assertEqual(c['routes'],[self.record()]);self.assertEqual(change(c,'revoke',{'mailbox':'a'*64})['routes'],[])
     def test_rotate(self):
         c=change(self.config(),'enroll',self.record());r={**self.record(),'token':'c'*64};self.assertEqual(change(c,'enroll',r)['routes'],[r])
+    def test_rotate_all_device_routes(self):
+        c=self.config(); c['routes']=[self.record(),{'mailbox':'d'*64,'token':'b'*64},{'mailbox':'e'*64,'token':'f'*64}]
+        next=change_device(c,'rotate-device',{'old_token':'b'*64,'new_token':'c'*64})
+        self.assertEqual([r['token'] for r in next['routes']],['c'*64,'c'*64,'f'*64]);self.assertEqual(c['routes'][0]['token'],'b'*64)
+    def test_revoke_all_device_routes(self):
+        c=self.config(); c['routes']=[self.record(),{'mailbox':'d'*64,'token':'b'*64},{'mailbox':'e'*64,'token':'f'*64}]
+        next=change_device(c,'revoke-device',{'old_token':'b'*64});self.assertEqual(next['routes'],[c['routes'][2]])
+    def test_device_merge_rejected(self):
+        c=self.config(); c['routes']=[self.record(),{'mailbox':'e'*64,'token':'f'*64}]
+        with self.assertRaises(ValueError):change_device(c,'rotate-device',{'old_token':'b'*64,'new_token':'f'*64})
+    def test_unknown_device_rejected(self):
+        c=change(self.config(),'enroll',self.record())
+        with self.assertRaises(ValueError):change_device(c,'revoke-device',{'old_token':'f'*64})
     def test_invalid_token(self):
         with self.assertRaises(ValueError):change(self.config(),'enroll',{**self.record(),'token':'a\n'})
     def test_unknown_revoke(self):

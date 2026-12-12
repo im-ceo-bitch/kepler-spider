@@ -1,0 +1,42 @@
+{
+  "Console/ConsoleApp.swift": {
+    "before": "5023942680a545e0edb5cec460cefd3f76bd136c0321213f69b65e8c5606cb0b",
+    "after": "03c37568c881bc58d0a6f5a6e571fa5f3509018c0cbe2d05e4a4f14b5c293b26"
+  },
+  "Console/Features/Onboarding/WalletOnboardingView.swift": {
+    "before": "af995ec0c46c71328322618bd53e0964f5331eafe2eb86f7e8c18231dd9c02d4",
+    "after": "e11756144fc5a4a06de0bd73fac807005600364dc40f07ca5ce6372289b2886c"
+  },
+  "Console/Features/Onboarding/SpiderGenesisPolicy.swift": {
+    "before": null,
+    "after": "fdfd65e3185f1805800d9ce3f2d6d3805272dc1e9d5b25dcd2ac3b108ac0d5c0"
+  },
+  "Console/Features/Onboarding/SpiderGenesisView.swift": {
+    "before": null,
+    "after": "72ebc26d27839a7f298f8ea7b9b9ce11f2fdc5354813b2ab31e50f2784296986"
+  },
+  "Console/Features/Onboarding/SpiderLegalView.swift": {
+    "before": null,
+    "after": "be7a3a2f9b54e12295b7f46a995a8acd23057f8d6cda29cd398778643a30619f"
+  },
+  "Console/Features/Onboarding/SpiderRecoveryPhraseView.swift": {
+    "before": null,
+    "after": "8cf7b1f42f24e2018135783d7a299e8c8e6ddc0b8b66b3d2dbf62a8bdd01a040"
+  },
+  "Console/Features/SpyderID/SpyderUnifiedIdentityView.swift": {
+    "before": "2b1dcf78b2820d10bc32f3cc4c952cf11c91ff73b021b4766eee73bcb0a794ed",
+    "after": "28a3ca86f6b4654925b376dac62a32b66a6fbf013a4382b6dca9a73402cb8d7a"
+  },
+  "ci/tests/spider_genesis_driver.swift": {
+    "before": null,
+    "after": "8e7b0648098f0bb3c09bea5487b11e95edd4cd4de54c4f63e2a2f3a0e1644244"
+  },
+  "ci/tests/test_spider_genesis.py": {
+    "before": null,
+    "after": "6fb9479b0bfa47be57f1ae779d9d1ffe5e26676c784453769e275eaca02b40f4"
+  },
+  "docs/messenger/production-experience/block01/README_RU.md": {
+    "before": null,
+    "after": "2babf388304ebf21c6cfebfcda55404a73d7a28d0021023119a6466244ecbe01"
+  }
+}

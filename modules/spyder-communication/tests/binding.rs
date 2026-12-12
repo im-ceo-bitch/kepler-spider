@@ -296,6 +296,20 @@ mod instant_messaging {
         assert!(alice.history(&a,&b,60001,None,10).is_err());assert_eq!(alice.history_local(&ah,None,10).unwrap().0.len(),1);
     }
     #[tokio::test]
+    async fn outstanding_frame_does_not_consume_retry_or_starve_later_message(){
+        let scratch=Scratch::new();let(a,b)=bindings(&scratch);let mut alice=open(&scratch.0.join("a.db"),7);let session=TestOnlySession;
+        let first=alice.send(&session,&a,&b,15,text("first")).await.unwrap();
+        let initial=alice.due(&a,&b,15,1).unwrap().remove(0);
+        let second=alice.send(&session,&a,&b,16,text("second")).await.unwrap();
+        let excluded=std::collections::HashSet::from([first.id.clone()]);
+        let next=alice.due_excluding(&a,&b,1015,1,&excluded).unwrap().remove(0);
+        assert_eq!(next.event_id,second.id);assert_eq!(next.attempt,1);
+        let both=std::collections::HashSet::from([first.id.clone(),second.id]);
+        for now in [1016,2015,4015]{assert!(alice.due_excluding(&a,&b,now,4,&both).unwrap().is_empty());}
+        let retry=alice.due_excluding(&a,&b,4016,1,&std::collections::HashSet::new()).unwrap().remove(0);
+        assert_eq!(retry.event_id,first.id);assert_eq!(retry.attempt,2);assert_eq!(retry.frame.ciphertext,initial.frame.ciphertext);
+    }
+    #[tokio::test]
     async fn edits_reactions_activity_privacy_and_paging(){
         let scratch=Scratch::new();let(a,b)=bindings(&scratch);let mut alice=open(&scratch.0.join("a.db"),7);let mut bob=open(&scratch.0.join("b.db"),8);let s=TestOnlySession;let ah=Messenger::conversation_handle(&a,&b,14).unwrap();let bh=Messenger::conversation_handle(&b,&a,14).unwrap();
         let e=alice.send(&s,&a,&b,15,text("one")).await.unwrap();let r=alice.send(&s,&a,&b,16,Action::Text{text:"two".into(),reply_to:Some(e.id.clone())}).await.unwrap();
@@ -310,6 +324,63 @@ mod instant_messaging {
         let mut p=Preferences::normal();p.share_read=false;p.muted=true;bob.set_preferences_local(&bh,p.clone()).unwrap();bob.mark_read(&s,&b,&a,6001,&e.id).await.unwrap();let m=&bob.history_local(&bh,None,10).unwrap().0[1];assert!(m.local_read&&!m.read_receipt_due);
         bob.hide(&b,&a,6002,&e.id).unwrap();assert_eq!(bob.history_local(&bh,None,10).unwrap().0.len(),1);
         p.blocked=true;bob.set_preferences_local(&bh,p).unwrap();assert!(bob.due(&b,&a,6003,16).unwrap().is_empty());assert!(bob.send(&s,&b,&a,6003,text("blocked")).await.is_err());assert!(bob.receive(&s,&b,&a,6003,&packets[0].frame).await.is_err());
+    }
+    #[tokio::test]
+    async fn native_privacy_persists_and_cancels_pending_read_receipts(){
+        use spyder_communication::messaging::LocalChatChange;
+        let scratch=Scratch::new();let(a,b)=bindings(&scratch);let ap=scratch.0.join("a.db");let bp=scratch.0.join("b.db");
+        let mut alice=open(&ap,7);let mut bob=open(&bp,8);let session=TestOnlySession;
+        let bh=Messenger::conversation_handle(&b,&a,14).unwrap();
+        let event=alice.send(&session,&a,&b,15,text("privacy")).await.unwrap();
+        let frame=alice.due(&a,&b,15,1).unwrap().remove(0).frame;
+        bob.receive(&session,&b,&a,16,&frame).await.unwrap();bob.mark_read(&session,&b,&a,17,&event.id).await.unwrap();
+        bob.change_local_chat(&bh,LocalChatChange::ShareRead{value:false}).unwrap();
+        bob.change_local_chat(&bh,LocalChatChange::ShareRead{value:true}).unwrap();
+        bob.change_local_chat(&bh,LocalChatChange::ShareActivity{value:false}).unwrap();
+        bob.change_local_chat(&bh,LocalChatChange::BlockContact{value:true}).unwrap();
+        drop(bob);let mut bob=open(&bp,8);let p=bob.local_preferences(&bh).unwrap();assert!(p.blocked&&p.share_read&&!p.share_activity);
+        assert!(bob.send(&session,&b,&a,18,text("blocked")).await.is_err());assert!(bob.due(&b,&a,18,16).unwrap().is_empty());
+        assert!(bob.receive(&session,&b,&a,18,&frame).await.is_err());
+        bob.change_local_chat(&bh,LocalChatChange::BlockContact{value:false}).unwrap();
+        assert!(bob.activity(&session,&b,&a,19,Action::Typing{active:true}).await.is_err());
+        let outgoing=bob.due(&b,&a,19,16).unwrap();assert_eq!(outgoing.len(),1); // delivery receipt only
+        assert!(!alice.local_preferences(&Messenger::conversation_handle(&a,&b,14).unwrap()).unwrap().blocked);
+    }
+    #[tokio::test]
+    async fn native_chat_state_survives_restart_and_scopes_message_actions(){
+        use spyder_communication::messaging::LocalChatChange;
+        let scratch=Scratch::new();let(a,b)=bindings(&scratch);let ap=scratch.0.join("a.db");let bp=scratch.0.join("b.db");
+        let mut alice=open(&ap,7);let mut bob=open(&bp,8);let s=TestOnlySession;
+        let ah=Messenger::conversation_handle(&a,&b,14).unwrap();let bh=Messenger::conversation_handle(&b,&a,14).unwrap();
+        let e=alice.send(&s,&a,&b,15,text("original")).await.unwrap();
+        assert!(!alice.local_chat_state(&ah).unwrap().pinned);
+        alice.change_local_chat(&ah,LocalChatChange::FavoriteContact{value:true}).unwrap();
+        assert!(!alice.local_chat_state(&ah).unwrap().pinned);
+        alice.change_local_chat(&ah,LocalChatChange::HideContact{value:true}).unwrap();
+        assert!(!alice.local_chat_state(&ah).unwrap().archived);
+        alice.change_local_chat(&ah,LocalChatChange::Pin{value:true}).unwrap();
+        alice.change_local_chat(&ah,LocalChatChange::Archive{value:true}).unwrap();
+        alice.change_local_chat(&ah,LocalChatChange::PinMessage{id:Some(e.id.clone())}).unwrap();
+        assert!(alice.change_local_chat(&ah,LocalChatChange::PinMessage{id:Some("a".repeat(32))}).is_err());
+        alice.change_local_chat(&ah,LocalChatChange::Draft{text:" draft ".into(),reply:Some(e.id.clone())}).unwrap();
+        assert!(alice.change_local_chat(&ah,LocalChatChange::Draft{text:"a".repeat(20_000),reply:None}).is_err());
+        drop(alice);let mut alice=open(&ap,7);let local=alice.local_chat_state(&ah).unwrap();
+        assert!(local.favorite_contact); assert!(!bob.local_chat_state(&bh).unwrap().favorite_contact);
+        assert!(local.hidden_contact); assert!(!bob.local_chat_state(&bh).unwrap().hidden_contact);
+        assert!(!alice.change_local_chat(&ah,LocalChatChange::HideContact{value:false}).unwrap().hidden_contact);
+        assert!(local.pinned&&local.archived);assert_eq!(local.pinned_message.as_deref(),Some(e.id.as_str()));assert_eq!(local.draft," draft ");
+        assert!(!bob.local_chat_state(&bh).unwrap().pinned);
+        let reply=Action::Text{text:"draft".into(),reply_to:Some(e.id.clone())};
+        let cid="1".repeat(32);let response=alice.send_with_client_id(&s,&a,&b,16,reply.clone(),&cid).await.unwrap();
+        assert!(alice.local_chat_state(&ah).unwrap().draft.is_empty());assert!(alice.local_chat_state(&ah).unwrap().draft_reply.is_none());
+        let retry=alice.send_with_client_id(&s,&a,&b,17,reply,&cid).await.unwrap();assert_eq!(retry.id,response.id);
+        assert_eq!(alice.history_local(&ah,None,10).unwrap().0.len(),2);
+        for p in alice.due(&a,&b,18,10).unwrap(){bob.receive(&s,&b,&a,19,&p.frame).await.unwrap();}
+        assert_eq!(bob.history_local(&bh,None,10).unwrap().0[0].reply_to.as_deref(),Some(e.id.as_str()));
+        alice.hide_local(&ah,&e.id).unwrap();assert!(alice.local_chat_state(&ah).unwrap().pinned_message.is_none());
+        assert_eq!(alice.history_local(&ah,None,10).unwrap().0.len(),1);assert_eq!(bob.history_local(&bh,None,10).unwrap().0.len(),2);
+        assert!(alice.send(&s,&a,&b,20,Action::Text{text:"bad".into(),reply_to:Some(e.id.clone())}).await.is_err());
+        assert!(alice.change_local_chat(&ah,LocalChatChange::PinMessage{id:Some(e.id)}).is_err());
     }
     #[tokio::test]
     async fn call_signals_are_live_only_and_not_activity_or_history(){

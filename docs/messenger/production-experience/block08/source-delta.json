@@ -1,0 +1,42 @@
+{
+  "ci/messenger_release_status.py": {
+    "after": "32103d231d16e5e5c8d2da37abc495de2a600686089b7af79b657eb646a14df4",
+    "before": "6ea87d335dbf5968dcb8bd9e4b5b3fccee8d1b33655aced7098bf27c3d786671"
+  },
+  "ci/tests/test_spider_block08.py": {
+    "after": "903c132c11ccdeb185f2621dcc42108a918a300a3db0730f587a79b83c59ed4a",
+    "before": null
+  },
+  "ci/tests/test_wallet_installation_session.py": {
+    "after": "3ffbe7b988a3b484b4455ece93781afb13cd6dc0832dc2748c057f745d777f74",
+    "before": "0f76628babfaea73a3b3e4da1ca07a53e418a618fa2f5d86c294f469e32b8ac6"
+  },
+  "ci/verify_messenger_testflight.sh": {
+    "after": "c95e0a6624041b306974bcb2ed5de0a82481f265ec3db9f22e2c69804030cb60",
+    "before": "37ea8ebc12f738cbfe12ee0bed23fd27f91a6c34132d22e1002c9c0ee673742a"
+  },
+  "ci/verify_production_snapshot.py": {
+    "after": "b371b176b54d7054c462979f62ee811b84cd5f500804690aa3de32c25a322403",
+    "before": null
+  },
+  "docs/messenger/block10/release-status.json": {
+    "after": "cd638ca778b248936b29ef5c56131be59cd45b9fa20b2c7171804dd31fb1d84d",
+    "before": "6721da9e149b3f92e2c4098d7723150a2a3716fe2c043f5ef04ebf537d0db961"
+  },
+  "docs/messenger/production-experience/block08/README_RU.md": {
+    "after": "8850979bbfea158d949219a73e752f98e288551a0d5b8b00a1fc6e3fd4895563",
+    "before": null
+  },
+  "docs/messenger/production-experience/block08/historical-verify-block10.sh.txt": {
+    "after": "35f1f14fd3cd85fe952dd08fb647063e3d11721e7b4e2c364712e5be9dd21898",
+    "before": null
+  },
+  "modules/spyder-communication/src/bin/spyder-push.rs": {
+    "after": "cd7dbd1b157f8ff439092d72d3ca35a7d00dda2c30cf86976ce7033d5f11a29f",
+    "before": "db48f4c073a4661ea972bcf387389ad8dc5bed22cbdd591d2be1cff70f504b4b"
+  },
+  "modules/spyder-communication/tools/verify_block10.sh": {
+    "after": "242ba97da256759be62b0da58b9723eab27c2732f64a13a79797d9e7afd66914",
+    "before": "35f1f14fd3cd85fe952dd08fb647063e3d11721e7b4e2c364712e5be9dd21898"
+  }
+}

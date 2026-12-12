@@ -18,6 +18,9 @@ struct WalletOnboardingView: View {
     }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("spyder.wallet.language") private var language = SpiderGenesisPolicy.systemLanguage
+    @AppStorage(SpiderGenesisPolicy.termsKey) private var acceptedTerms = ""
+    @State private var legalDocument: SpiderLegalDocument?
     @State private var step: SetupStep = .start
     @State private var identityImport = false
     @State private var identityEligible = false
@@ -68,6 +71,7 @@ struct WalletOnboardingView: View {
                 case .verify: stepLabel("02 / 02")
                 default: EmptyView()
                 }
+                if step == .start { SpiderLanguageMenu(language: $language) }
             }
             .foregroundStyle(WalletTheme.ink)
             .frame(minHeight: 48)
@@ -98,6 +102,9 @@ struct WalletOnboardingView: View {
             }
         }
         .background(WalletTheme.canvas.ignoresSafeArea())
+        .sheet(item: $legalDocument) { document in
+            NavigationStack { SpiderLegalView(document: document).toolbar { ToolbarItem(placement: .confirmationAction) { Button(sidText("Готово", "Done")) { legalDocument = nil } } } }
+        }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.27), value: step)
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
@@ -146,6 +153,8 @@ struct WalletOnboardingView: View {
         }
     }
 
+    private var termsAccepted: Bool { isAddingAccount || acceptedTerms == SpiderGenesisPolicy.legalVersion }
+
     private var welcome: some View {
         VStack(spacing: 16) {
             Spacer(minLength: 20)
@@ -160,8 +169,8 @@ struct WalletOnboardingView: View {
                 .multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
             Text("Твоя цифровая личность, защищённые чаты и личные данные в одном месте.").font(.subheadline).foregroundStyle(WalletTheme.secondary).multilineTextAlignment(.center)
             Spacer(minLength: 24)
-            Button("Создать Spider ID") { create() }.buttonStyle(SpyderActionButtonStyle())
-            Button("Восстановить Spider ID · 24 слова") { identityImport = true; recovery.reset(count: 24); step = .importWallet }.buttonStyle(SpyderActionButtonStyle(.secondary))
+            Button("Создать Spider ID") { create() }.buttonStyle(SpyderActionButtonStyle()).disabled(!termsAccepted)
+            Button("Восстановить Spider ID · 24 слова") { identityImport = true; recovery.reset(count: 24); step = .importWallet }.buttonStyle(SpyderActionButtonStyle(.secondary)).disabled(!termsAccepted)
             DisclosureGroup(isExpanded: $showRecoveryOptions) {
                 VStack(spacing: 8) {
                     Button("Восстановить из Keychain") { access.refreshRecoveryOptions(); step = .keychain }
@@ -174,6 +183,22 @@ struct WalletOnboardingView: View {
             .tint(WalletTheme.ink)
             .padding(.horizontal, 12)
             .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
+            .disabled(!termsAccepted)
+            if !isAddingAccount {
+                Button {
+                    acceptedTerms = termsAccepted ? "" : SpiderGenesisPolicy.legalVersion
+                } label: {
+                    Label(sidText("Принимаю условия использования и подтверждаю ознакомление с политикой конфиденциальности", "I accept the Terms of Use and acknowledge the Privacy Policy"), systemImage: termsAccepted ? "checkmark.square.fill" : "square")
+                        .font(.subheadline).multilineTextAlignment(.leading).frame(minHeight: 44)
+                }.buttonStyle(.plain).accessibilityAddTraits(termsAccepted ? .isSelected : [])
+                HStack {
+                    Button(sidText("Условия", "Terms")) { legalDocument = .terms }
+                    Spacer()
+                    Button(sidText("Конфиденциальность", "Privacy")) { legalDocument = .privacy }
+                }.font(.subheadline).frame(minHeight: 44)
+                Text(sidText("Без настроенного восстановления потеря телефона может означать потерю доступа к Spider ID.", "Without recovery, losing your phone may mean losing access to your Spider ID."))
+                    .font(.footnote).foregroundStyle(WalletTheme.secondary)
+            }
             Label("Ключи хранятся на устройстве", systemImage: "lock")
                 .font(.footnote).foregroundStyle(WalletTheme.secondary)
         }.foregroundStyle(WalletTheme.ink).frame(maxWidth: .infinity)
@@ -419,7 +444,7 @@ struct WalletOnboardingView: View {
                 .foregroundStyle(WalletTheme.contrast).frame(width: 84, height: 84)
                 .background(WalletTheme.accent, in: Circle())
             Text(identityConnected ? "Spider ID создан локально" : "Настройка Spider ID").font(.largeTitle.weight(.semibold)).foregroundStyle(WalletTheme.ink)
-            Text("Регистрация в сети и публичное имя — отдельный шаг.").foregroundStyle(WalletTheme.secondary)
+            Text(sidText("Далее автоматически зарегистрируем твою идентичность в Spider Network.", "Next we will automatically register your identity in Spider Network.")).foregroundStyle(WalletTheme.secondary)
             if !isAddingAccount {
                 WalletCard {
                     Toggle(isOn: Binding(get: { access.appLockEnabled }, set: { access.setAppLockEnabled($0) })) {
@@ -444,8 +469,13 @@ struct WalletOnboardingView: View {
                     }
                 }
             }
-            Button("Открыть Spider Messenger") {
+            Button(sidText("Продолжить настройку Spider ID", "Continue Spider ID setup")) {
                 guard access.unlocked, identityConnected else { return }
+#if SPYDER_MESSENGER_V2
+                if !isAddingAccount, let binding = access.identityBinding {
+                    UserDefaults.standard.set(binding.accountID, forKey: SpiderGenesisPolicy.pendingKey)
+                }
+#endif
                 access.finishSetup(); onComplete?()
             }.buttonStyle(SpyderActionButtonStyle()).disabled(identityBusy || !identityConnected || !access.unlocked)
         }.frame(maxWidth: .infinity).padding(.vertical, 24).foregroundStyle(WalletTheme.ink)
@@ -504,8 +534,13 @@ struct WalletOnboardingView: View {
     }
 
     private func create() {
+        guard termsAccepted, !access.hasWallet || isAddingAccount else { return }
         do {
             let generated = try WalletVault.makeNewPhrase(wordCount: 24)
+            if !isAddingAccount {
+                if access.savePhrase(generated) { finishLocalSetup() }
+                return
+            }
             let decoys = try WalletVault.makeNewPhrase(wordCount: 24)
             guard let next = RecoveryChallenge(words: RecoveryInputModel.tokens(generated), decoys: RecoveryInputModel.tokens(decoys)) else {
                 access.errorMessage = "Не удалось подготовить проверку. Попробуйте ещё раз."; return

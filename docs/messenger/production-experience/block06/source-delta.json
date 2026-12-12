@@ -1,0 +1,58 @@
+{
+  "Console/ConsoleApp.swift": {
+    "before": "2444e959e2ea3ae96cb24cdf20e9412ddb57a9cb15e08e4e4e28e4514c4dda48",
+    "after": "7e92e1d3658004d071c7f405fa935348eb3502c842069584a1c0d2d987a4bb67"
+  },
+  "Console/Features/Onboarding/SpyderIdentityOnlyRootView.swift": {
+    "before": "2358e271e3a1cc1070aa280d2804b079e69aba7a6b6d9a7eb415df02bb105a55",
+    "after": "8b065ddf860bc651fc53345879bb292d69239b40e86bee88fe8647bc9b18e2b4"
+  },
+  "Console/Features/Chats/SpyderCandidateChatsRoot.swift": {
+    "before": "e0f351f446c79878f9d521c36bc3104f441e3de3bd46ebcbf56d14660e070fb1",
+    "after": "c66ff129bbfc8289be23dc66205ace80d6a84349b67bb63a735dd6f54528313c"
+  },
+  "Console/Features/Chats/SpyderInviteLink.swift": {
+    "before": "5a2396f3f619d527d6070fd22d4cb9324fd57e9491a0108e1d8af0c5a521026d",
+    "after": "96b93a00aa36ba0eff1d00dd60d103c1d03567ffaf3c12fe60431a1a8834e88b"
+  },
+  "Console/Design/SpyderQRView.swift": {
+    "before": "4a9994225c3b63e71a197fd7c88f53f45c866e924c36575f4c8e0c6bc0c09828",
+    "after": "7f93dd0eb56bcc30e1e64ef0b305eb3b401d992991566f5969b396a0bde81272"
+  },
+  "Console/ChatLive/SpyderNativeWalletBackend.swift": {
+    "before": "54096fe6fbad99760a4347b4374a4fe443420fb352a7e2b525f08b3701d02f62",
+    "after": "5a9bc11a3c2df9de48a2b69f8117bded78fa7e7f986a3896a3293b0242ae010a"
+  },
+  "Console/Resources/en.lproj/Localizable.strings": {
+    "before": "f8708fa5ac771c80fa901e5b4485b0dcb9074c56da5b1677d770ddf791457616",
+    "after": "61ef7573b925c1e2cc9acbdbfefb457797562cee8767c4198df1c4c80553cf75"
+  },
+  "Console/Resources/ru.lproj/Localizable.strings": {
+    "before": "b1f45014152a2cb7180dd1694de0ebbc2b70fa4370c85d1cb753c9920c32aba4",
+    "after": "dc6a368457e2e8c99c5c0acfa32eeeda177084b596c998caee9802a3e60f847d"
+  },
+  "modules/spyder-communication/src/messaging.rs": {
+    "before": "b0df7a02ce1b338c6732c11e4cc5c6f0660070926e4c454fde418196c4244db2",
+    "after": "9fc7faaace92b97785a5692f400bcc511660836f28e7ba4841ebbbc42260e739"
+  },
+  "modules/spyder-communication/tests/binding.rs": {
+    "before": "88d358a1f0270120aeddd269138161a4d781ba90fa3f2036063aad2150e331c5",
+    "after": "dff23f6000859d4913244a5625656bc55402e9d513260851d425b603a9e2c257"
+  },
+  "modules/spyder-communication/tests/apple/NativeWalletBackendTests.swift": {
+    "before": "7dab946562aa5f3bf06468a9e73a574caf75238885eeab32445100c1d371bff0",
+    "after": "0fbb1b4300fafbe6c029b68c63049dab2c14cd7cf63f382313ce37fad90a209c"
+  },
+  "modules/spyder-communication/tests/apple/IdentityInviteTests.swift": {
+    "before": null,
+    "after": "20b76385b193eea7944a1ba56cce7dce8e741410b0150ec50951d473f73c674a"
+  },
+  "ci/verify_messenger_testflight.sh": {
+    "before": "81c9c2d6f987223402c87124c63a2f7ca7f1d55300a8eafbbc83bc53bd821d12",
+    "after": "1d12455fc76e43a3cbdedcac60a24e6e91db0cc6176a70330e039a919fed0466"
+  },
+  "docs/messenger/production-experience/block06/README_RU.md": {
+    "before": null,
+    "after": "31058d8e3f541221c4bc546bbd0d9d4a0e80f417b8374ee6c39935ba88c6a603"
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "block": "04",
+  "status": "candidate_incomplete",
+  "base": "console-update-spider-block01-03.zip",
+  "changes": [
+    {
+      "path": "Console/ChatLive/SpyderChatService.swift",
+      "before_sha256": "894c27a5a7b422966050de6259f4e3f03710e0342163e119e8edae35753270ef",
+      "after_sha256": "59a4b5ffb95503660477afccc863c1a4908cc66e092732e85dcf242e5f24f866"
+    },
+    {
+      "path": "Console/ChatLive/SpyderNativeWalletBackend.swift",
+      "before_sha256": "82052e12f9859a5dcf3369c0ba225252ccc03c266ffd73fda676ecbd713911c7",
+      "after_sha256": "072d7ed05f3c3a02e2d31f9511114eaa8633d868ddc4efb47830f8fbc2faf8a0"
+    },
+    {
+      "path": "Console/Features/Chats/ChatDetailView.swift",
+      "before_sha256": "40903b437f513a0b20f293139c4d305da774aeaadcd3243bf7cd517a96fffe51",
+      "after_sha256": "264f7894b7e4dbee0ff1678a2afb1682838b2fb53df12653f7adc1d2df365291"
+    },
+    {
+      "path": "Console/Features/Chats/SpyderChatMediaView.swift",
+      "before_sha256": "d7c36025dae31032d03c58b7e6ff07719ad50aa1e0360179e5a41f99ea4c4f68",
+      "after_sha256": "04f8b2ff5dfb8cf10de5ef52cc5fe3d62786dba4141b7c7dce79be78d97cee13"
+    },
+    {
+      "path": "Console/Resources/en.lproj/Localizable.strings",
+      "before_sha256": "3124a0c404ce47204f8518dca754449ecbff1c5f8a8bb2ea2161f74a8b170b70",
+      "after_sha256": "79083304bda823ac0be95501c29393b6152101935a848610cb28c1a072da3be3"
+    },
+    {
+      "path": "Console/Resources/ru.lproj/Localizable.strings",
+      "before_sha256": "6b03e709bc80850bc57f01c8922800165202c0cd6fdcd39663d15a3eb5f7ac0c",
+      "after_sha256": "e407f5a92ffa11c7209ce783d747022ff3f5023d4f6d8fe17f3c829dc43a6f24"
+    },
+    {
+      "path": "ci/verify_messenger_testflight.sh",
+      "before_sha256": "2ab4eb9e5d78c7464cb5d8b2659d4e61b7e73a283afd927063878f050088006b",
+      "after_sha256": "166652c8a672b31d3148f4bb5f751db9f2b22e69f1ae23ddb3e3630d1b0721a7"
+    },
+    {
+      "path": "modules/spyder-communication/src/native_host.rs",
+      "before_sha256": "b636dbda11d396138f34e4e13361e5fc2df5c80ef43999a6f21f99c19cba63c0",
+      "after_sha256": "229e635279638d65370a8f2a923426b01cade8e323d0ffa616db5260f5c55d2a"
+    },
+    {
+      "path": "modules/spyder-communication/tests/apple/NativeWalletBackendTests.swift",
+      "before_sha256": "4df4ad0de054f8710dd54f8400644bf3c19342a0ef38de7d9b926bf98a545c29",
+      "after_sha256": "7dab946562aa5f3bf06468a9e73a574caf75238885eeab32445100c1d371bff0"
+    },
+    {
+      "path": "modules/spyder-communication/tools/verify_wallet_provider.py",
+      "before_sha256": "2cff46a2a7671c0ca9e51097aba1a60821082d53b8be5a068776c989d1c19a27",
+      "after_sha256": "5fa2935cb88a7300f2d982e63fd40dd85f98dcca6e80c838a2148f908e26fd3c"
+    }
+  ]
+}

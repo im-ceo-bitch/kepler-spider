@@ -55,7 +55,13 @@ enum Command {
     Conversation { peer:String },
     HistoryLocal { handle:String, before:Option<u64>, limit:usize },
     Listen { address:String },
-    Send { peer:String, text:String, client_id:String },
+    Send { peer:String, text:String, client_id:String, #[serde(default)] reply_to:Option<String> },
+    EditMessage { peer:String,target:String,text:String,revision:u64,client_id:String },
+    ReactMessage { peer:String,target:String,emoji:Option<String>,revision:u64,client_id:String },
+    LocalChatState { handle:String },
+    PeerActivity { peer:String },
+    ChangeLocalChat { handle:String,change:crate::messaging::LocalChatChange },
+    HideMessage { handle:String,id:String },
     SendAttachment { peer:String, client_id:String, kind:crate::media::MediaKind, filename:String, mime:String, data_hex:String, caption:Option<String> },
     FetchAttachment { peer:String, id:String },
     ExportAttachment { peer:String, id:String, outgoing:bool },
@@ -74,10 +80,10 @@ struct WriteMailbox { relay:String, mailbox:String, write:String }
 fn capability(s:String)->R<Zeroizing<[u8;32]>>{let s=Zeroizing::new(s);let bytes=Zeroizing::new(unhex(&s,32)?);let mut result=Zeroizing::new([0;32]);if bytes.len()!=32{return Err("invalid capability".into())}result.copy_from_slice(&bytes);Ok(result)}
 fn history_json(items:Vec<crate::messaging::Message>,next:Option<u64>)->Value{
     // The UI does not receive file keys or ratchet state.
-    let items:Vec<_>=items.into_iter().map(|m|json!({"id":m.id,"outgoing":m.outgoing,"text":m.text,"created_ms":m.created_ms,"status":m.status,"local_read":m.local_read,"has_attachment":m.attachment.is_some()})).collect();json!({"items":items,"next":next})
+    let items:Vec<_>=items.into_iter().map(|m|json!({"id":m.id,"outgoing":m.outgoing,"text":m.text,"created_ms":m.created_ms,"status":m.status,"local_read":m.local_read,"has_attachment":m.attachment.is_some(),"attachment_info":m.attachment.as_ref().map(|a|json!({"kind":a.kind,"filename":a.filename,"mime":a.mime,"bytes":a.bytes})),"reply_to":m.reply_to,"edit_revision":m.edit_revision,"local_reaction":m.local_reaction,"remote_reaction":m.remote_reaction,"local_reaction_revision":m.local_reaction_revision})).collect();json!({"items":items,"next":next})
 }
 fn peer(s:&str)->R<PeerId>{s.parse().map_err(|_|"invalid peer id".into())}
-struct Host { engine:Engine, peers:HashSet<PeerId>, max_age_ms:u64,max_future_ms:u64,min_height:u64, revision:u64, local_signed:Option<SignedBinding>, pending_prekeys:HashMap<OutboundRequestId,PeerId>, failed_prekeys:HashSet<PeerId>, calls:call_host::HostCalls, call_clock:Instant }
+struct Host { activity:HashMap<PeerId,((u64,u64),(u64,u64))>, engine:Engine, peers:HashSet<PeerId>, max_age_ms:u64,max_future_ms:u64,min_height:u64, revision:u64, local_signed:Option<SignedBinding>, pending_prekeys:HashMap<OutboundRequestId,PeerId>, failed_prekeys:HashSet<PeerId>, calls:call_host::HostCalls, call_clock:Instant, dispatch_cursor:usize }
 impl Host {
     fn policy(&self)->FreshnessPolicy{FreshnessPolicy{now_ms:now(),max_age_ms:self.max_age_ms,max_future_ms:self.max_future_ms,min_height:self.min_height}}
     fn changed(&mut self){self.revision=self.revision.saturating_add(1);}
@@ -87,6 +93,15 @@ impl Host {
         if let Some(p)=self.calls.peer(){if self.engine.call_context(p,t).ok().map(|(scope,_)|scope)!=self.calls.current_context(){self.calls.invalidate(EndReason::Failed);}}
     }
     fn incoming(&mut self,p:PeerId,event:Incoming,t:u64){
+        if let Incoming::Activity{ref event,expires_ms}=event {
+            if self.peers.contains(&p) && expires_ms>t {
+                let entry=self.activity.entry(p).or_default();
+                match &event.action {
+                    Action::Typing{active} if event.created_ms>=entry.0.0=>entry.0=(event.created_ms,if *active{expires_ms}else{0}),
+                    Action::Presence{online} if event.created_ms>=entry.1.0=>entry.1=(event.created_ms,if *online{expires_ms}else{0}),_=>{}
+                }
+            }
+        }
         if let Incoming::CallSignal{signal,expires_ms}=event{if expires_ms>t{if let Ok((context,identity))=self.engine.call_context(p,t){let monotonic=self.call_now();let _=self.calls.incoming(p,identity,context,signal,monotonic);}}}
         self.changed();
     }
@@ -122,7 +137,13 @@ impl Host {
             Command::Conversation{peer:p}=>json!(self.engine.conversation_handle(peer(&p)?,t)?),
             Command::HistoryLocal{handle,before,limit}=>{let(items,next)=self.engine.history_local(&handle,before,limit.min(32))?;history_json(items,next)},
             Command::Listen{address}=>{self.engine.listen(address.parse().map_err(|_|"invalid address")?)?;json!(null)},
-            Command::Send{peer:p,text,client_id}=>{let p=peer(&p)?;let event=self.engine.send_with_client_id(p,Action::Text{text,reply_to:None},&client_id,t).await?;let _=self.engine.dispatch(p,now());self.changed();json!({"id":event.id,"committed":true})},
+            Command::Send{peer:p,text,client_id,reply_to}=>{let p=peer(&p)?;let event=self.engine.send_with_client_id(p,Action::Text{text,reply_to},&client_id,t).await?;let _=self.engine.dispatch(p,now());self.changed();json!({"id":event.id,"committed":true})},
+            Command::EditMessage{peer:p,target,text,revision,client_id}=>{let p=peer(&p)?;let event=self.engine.send_with_client_id(p,Action::Edit{target,text,revision},&client_id,t).await?;let _=self.engine.dispatch(p,now());self.changed();json!({"id":event.id,"committed":true})},
+            Command::ReactMessage{peer:p,target,emoji,revision,client_id}=>{let p=peer(&p)?;let event=self.engine.send_with_client_id(p,Action::Reaction{target,emoji,revision},&client_id,t).await?;let _=self.engine.dispatch(p,now());self.changed();json!({"id":event.id,"committed":true})},
+            Command::PeerActivity{peer:p}=>{let p=peer(&p)?;let handle=self.engine.conversation_handle(p,t)?;let privacy=self.engine.local_preferences(&handle)?;let (typing,online)=self.activity.get(&p).copied().unwrap_or_default();json!({"typing":!privacy.blocked&&privacy.share_activity&&typing.1>t,"online":!privacy.blocked&&privacy.share_activity&&online.1>t})},
+            Command::LocalChatState{handle}=>{let mut value=json!(self.engine.local_chat_state(&handle)?);value["privacy"]=json!(self.engine.local_preferences(&handle)?);value},
+            Command::ChangeLocalChat{handle,change}=>{let notify=!matches!(&change,crate::messaging::LocalChatChange::Draft{..});let clear_activity=matches!(&change,crate::messaging::LocalChatChange::BlockContact{..}|crate::messaging::LocalChatChange::ShareActivity{..});let state=self.engine.change_local_chat(&handle,change)?;if clear_activity{self.activity.clear();}let mut value=json!(state);value["privacy"]=json!(self.engine.local_preferences(&handle)?);if notify{self.changed();}value},
+            Command::HideMessage{handle,id}=>{self.engine.hide_local(&handle,&id)?;self.changed();json!(null)},
             Command::SendAttachment{peer:p,client_id,kind,filename,mime,data_hex,caption}=>{
                 let p=peer(&p)?;let secret=Zeroizing::new(data_hex);let bytes=Zeroizing::new(unhex(&secret,crate::media::PILOT_BYTES)?);
                 let event=self.engine.send_attachment(p,&client_id,kind,filename,mime,&bytes,caption,t).await?;
@@ -183,7 +204,7 @@ impl Host {
         let mut tick=tokio::time::interval(Duration::from_secs(2));tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop { while let Some((p,incoming))=self.engine.take_incoming(){self.incoming(p,incoming,now());} tokio::select! {
             job=rx.recv()=>{let Some(job)=job else {break};let out=match serde_json::from_slice::<Command>(&job.input){Ok(cmd)=>match self.command(cmd).await {Ok(v)=>json!({"ok":true,"value":v}),Err(_)=>json!({"ok":false,"error":"command rejected"})},Err(_)=>json!({"ok":false,"error":"invalid command"})};let _=job.reply.send(serde_json::to_vec(&out).unwrap_or_else(|_|b"{\"ok\":false}".to_vec()));},
-            _=tick.tick()=>{let t=now();self.check_calls(t);self.engine.maintain_direct_network();for p in self.peers.iter().copied(){let _=self.engine.dispatch(p,t);let _=self.engine.fetch_mailboxes(p,t);}},
+            _=tick.tick()=>{let t=now();self.check_calls(t);let mut expired=false;self.activity.retain(|_,entry|{if entry.0.1!=0&&entry.0.1<=t{entry.0.1=0;expired=true;}if entry.1.1!=0&&entry.1.1<=t{entry.1.1=0;expired=true;}entry.0.0.saturating_add(30_000)>t||entry.1.0.saturating_add(30_000)>t});if expired{self.changed();}self.engine.maintain_direct_network();let mut peers:Vec<_>=self.peers.iter().copied().collect();peers.sort_by_key(|p|p.to_string());if !peers.is_empty(){let offset=self.dispatch_cursor%peers.len();peers.rotate_left(offset);self.dispatch_cursor=(offset+1)%peers.len();}for p in peers{let _=self.engine.dispatch(p,t);let _=self.engine.fetch_mailboxes(p,t);}},
             event=self.engine.poll_network()=>{self.network(event).await;}
         }}
     }
@@ -209,7 +230,7 @@ impl NativeHost {
                     let store=Store::open(&_lease.0,key)?;
                     let mut engine=Runtime::new(node,Saver{callback,context},swarm,Messenger::new(store),DurableSignal);
                     engine.configure_direct_network(&config.relay_addresses)?;
-                    Ok::<_,String>(Host{engine,peers:HashSet::new(),max_age_ms:config.max_age_ms,max_future_ms:config.max_future_ms,min_height:config.min_height,revision:0,local_signed:None,pending_prekeys:HashMap::new(),failed_prekeys:HashSet::new(),calls:call_host::HostCalls::default(),call_clock:Instant::now()})
+                    Ok::<_,String>(Host{activity:HashMap::new(),engine,peers:HashSet::new(),max_age_ms:config.max_age_ms,max_future_ms:config.max_future_ms,min_height:config.min_height,revision:0,local_signed:None,pending_prekeys:HashMap::new(),failed_prekeys:HashSet::new(),calls:call_host::HostCalls::default(),call_clock:Instant::now(),dispatch_cursor:0})
                 })?;Ok((rt,host))})();
             match result {Ok((rt,host))=>{if ready.send(Ok(())).is_ok(){rt.block_on(host.run(rx));}},Err(e)=>{let _=ready.send(Err(e));}}
         }).map_err(|_|"worker unavailable")?;
@@ -258,6 +279,15 @@ pub unsafe extern "C" fn spyder_comm_host_close_v1(h:*mut NativeHost){if !h.is_n
 
 #[cfg(test)] mod tests {
     use super::*;
+    #[test] fn history_attachment_metadata_excludes_capabilities(){
+        let manifest=crate::media::Manifest::from_reader(&mut std::io::Cursor::new(b"file"),crate::media::MediaKind::Document,"test.bin".into(),"application/octet-stream".into()).unwrap();
+        let row=crate::messaging::Message{id:"a".repeat(32),outgoing:false,text:String::new(),attachment:Some(manifest),reply_to:None,created_ms:1,edit_revision:0,local_reaction:None,remote_reaction:None,local_reaction_revision:0,remote_reaction_revision:0,status:crate::messaging::Status::Delivered,local_read:false,read_receipt_due:false,hidden:false};
+        let result=history_json(vec![row],None);
+        let item=&result["items"][0];
+        assert_eq!(item["has_attachment"],json!(true));
+        assert_eq!(item["attachment_info"],json!({"kind":"document","filename":"test.bin","mime":"application/octet-stream","bytes":4}));
+        assert!(item.get("attachment").is_none());
+    }
     #[test] fn command_schema_rejects_unknown_and_missing_fields(){assert!(serde_json::from_str::<Command>(r#"{"op":"send","peer":"x","text":"hello"}"#).is_err());for op in ["changes", "chain_height", "call_events"] { assert!(serde_json::from_str::<Command>(&format!(r#"{{"op":"{op}","secret":"x"}}"#)).is_err()); assert!(serde_json::from_str::<Command>(&format!(r#"{{"op":"{op}"}}"#)).is_ok()); assert!(serde_json::from_str::<Command>(&format!(r#"{{"op":"{op}","op":"{op}"}}"#)).is_err()); }}
     #[test] fn invalid_ffi_does_not_dereference(){unsafe{assert_eq!(spyder_comm_host_command_v1(std::ptr::null_mut(),std::ptr::null(),0,std::ptr::null_mut(),0),-1);spyder_comm_host_close_v1(std::ptr::null_mut());}}
     #[test] fn lease_prevents_second_writer(){let p=std::env::temp_dir().join(format!("spyder-native-lease-{}",std::process::id()));let first=Lease::take(&p).unwrap();assert!(Lease::take(&p).is_err());drop(first);assert!(Lease::take(&p).is_ok());}

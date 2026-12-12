@@ -46,6 +46,30 @@ def change(config, op, record):
     return {**config,'routes':list(routes.values())}
 
 
+def change_device(config, op, record):
+    """Rotate or revoke every route for one device in a single private write.
+    Existing per-mailbox enrollment stays operator-authorized; a device token is
+    never itself proof of ownership from an untrusted network caller.
+    """
+    if op not in ('rotate-device','revoke-device') or not isinstance(record,dict):
+        raise ValueError('bad operation')
+    keys={'old_token','new_token'} if op=='rotate-device' else {'old_token'}
+    if set(record)!=keys or not all(valid_hex(record[k],32,256) for k in keys):
+        raise ValueError('bad device record')
+    old=record['old_token']; new=record.get('new_token')
+    if new==old: raise ValueError('token unchanged')
+    # Reuse strict configuration validation without modifying any route.
+    if not isinstance(config,dict) or not isinstance(config.get('routes'),list): raise ValueError('bad config')
+    routes=config['routes']
+    if not routes: raise ValueError('unknown device')
+    first=routes[0]
+    checked=change(config,'enroll',first)
+    # Reject ambiguous merging of device subscriptions.
+    if new is not None and any(r['token']==new for r in checked['routes']): raise ValueError('new token already in use')
+    if not any(r['token']==old for r in checked['routes']): raise ValueError('unknown device')
+    return {**checked,'routes':[({**r,'token':new} if r['token']==old else r) for r in checked['routes'] if new is not None or r['token']!=old]}
+
+
 def replace_private(path, config):
     path=Path(path)
     info=path.parent.lstat()
@@ -66,11 +90,13 @@ def replace_private(path, config):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('operation',choices=['enroll','revoke']);p.add_argument('config');p.add_argument('private_record');p.add_argument('--gateway-stopped',action='store_true',required=True)
+    p.add_argument('operation',choices=['enroll','revoke','rotate-device','revoke-device']);p.add_argument('config');p.add_argument('private_record');p.add_argument('--gateway-stopped',action='store_true',required=True)
     args=p.parse_args()
     try:
         if Path(args.config).resolve()==Path(args.private_record).resolve(): raise ValueError('separate input required')
-        replace_private(args.config,change(read_private(args.config),args.operation,read_private(args.private_record)))
+        config,record=read_private(args.config),read_private(args.private_record)
+        transform=change_device if args.operation in ('rotate-device','revoke-device') else change
+        replace_private(args.config,transform(config,args.operation,record))
     except (OSError,ValueError,TypeError,KeyError): p.exit(1,'Route update rejected; verify private config and input.\n')
     print('Private configuration updated. Restart gateway to apply; no APNs delivery claimed.')
 

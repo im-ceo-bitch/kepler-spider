@@ -3,8 +3,9 @@
 //! E2EE delivery/read. Relay store-and-forward is a separate Block 06 adapter.
 use crate::{binding::VerifiedBinding,messaging::{Incoming,Messenger,TransactionalSession},transport::{self,Behaviour},wire::{CipherFrame,TransportAck}};
 use libp2p::{request_response::OutboundRequestId,PeerId,Swarm};
-use std::collections::HashMap;
+use std::collections::{HashMap,HashSet};
 const MAX_INFLIGHT:usize=32;
+const MAX_PER_PEER:usize=4;
 #[derive(Default)]
 pub struct DirectRequests {inflight:HashMap<OutboundRequestId,(PeerId,String,String)>}
 impl DirectRequests {
@@ -18,15 +19,24 @@ impl DirectRequests {
     pub fn dispatch_with_relays(&mut self,swarm:&mut Swarm<Behaviour>,messenger:&mut Messenger,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,allow_direct:bool,mut relays:Option<(&mut crate::mailbox_transport::Uploads,&[crate::mailbox_transport::WriteRoute])>)->Result<usize,String>{
         let own=transport::peer_id(local)?;let remote=transport::peer_id(peer)?;
         if own!=*swarm.local_peer_id(){return Err("local transport identity mismatch".into())}
-        if !allow_direct&&relays.is_none(){return Err("no allowed transport".into())}let capacity=if allow_direct{MAX_INFLIGHT.saturating_sub(self.inflight.len()).min(16)}else{16};if capacity==0{return Ok(0)}
+        if !allow_direct&&relays.is_none(){return Err("no allowed transport".into())}
         let scope=Messenger::conversation_handle(local,peer,now)?;
-        let pending=messenger.due(local,peer,now,capacity)?;let mut n=0;
+        let outstanding:HashSet<String>=self.inflight.values().filter(|(p,c,_)|p==&remote&&c==&scope).map(|(_,_,id)|id.clone()).collect();
+        let per_peer=self.inflight.values().filter(|(p,_,_)|p==&remote).count();
+        let capacity=if allow_direct{MAX_INFLIGHT.saturating_sub(self.inflight.len()).min(MAX_PER_PEER.saturating_sub(per_peer))}else{MAX_PER_PEER};
+        if capacity==0{return Ok(0)}
+        let pending=messenger.due_excluding(local,peer,now,capacity,&outstanding)?;let mut n=0;
         for d in pending {
-            if self.inflight.values().any(|(p,c,id)|p==&remote&&c==&scope&&id==&d.event_id){continue}
+            // First attempt uses the live route. Only an ended prior attempt
+            // (or a restart with uncertain outcome) permits mailbox fallback.
+            // A mailbox error must not block an otherwise available live route.
             if now < d.created_ms.saturating_add(crate::mailbox::TTL_MS) && (!allow_direct || (d.attempt>1 && !d.direct_accepted)) {
-                if let Some((uploads,routes))=relays.as_mut(){uploads.fanout(swarm,routes,&d.frame)?;}
+                if let Some((uploads,routes))=relays.as_mut(){
+                    let result=uploads.fanout(swarm,routes,&d.frame);
+                    if !allow_direct {n+=result?;continue}
+                }
             }
-            if !allow_direct{n+=1;continue}
+            if !allow_direct{continue}
             let req=transport::send(swarm,peer,now,d.frame)?;
             self.inflight.insert(req,(remote,scope.clone(),d.event_id));n+=1;
         }

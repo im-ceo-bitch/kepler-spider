@@ -33,7 +33,9 @@ def main() -> None:
         require('SecureField("12 или 24 слова, через пробел", text: $importText, axis:' not in data,
                 f"unsupported SecureField multiline initializer in {source.relative_to(ROOT)}")
     root = (ROOT / "Console/Features/Onboarding/SpyderIdentityOnlyRootView.swift").read_text()
-    require(root.count(".tabItem") == 3, "expected exactly three tabs")
+    require(root.count(".tabItem") == 4, "expected Chats, Contacts, Spider Pass and Spider ID; Calls must remain hidden until implemented")
+    tags = [root.find(".tag(WalletTab." + tab + ")") for tab in ("chats", "contacts", "vault", "identity")]
+    require(all(x >= 0 for x in tags) and tags == sorted(tags), "wrong Messenger navigation order")
     require("WalletTab.wallet" not in root, "financial tab present")
     for rel in ("Console/Features/Wallet", "Console/WalletCore", "Console/SpyderPay", "Console/SpiderDevnet", "Packages/WalletCore", "Packages/SpyderPayKit", "server"):
         require(not (ROOT / rel).exists(), "financial component remains: " + rel)

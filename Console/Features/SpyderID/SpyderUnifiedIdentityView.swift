@@ -6,6 +6,7 @@ import LocalAuthentication
 struct SpyderUnifiedIdentityView: View {
     @EnvironmentObject private var access: WalletAccess
     @AppStorage("spyder.wallet.appearance") private var appearance = WalletAppearance.system.rawValue
+    @AppStorage("spyder.wallet.language") private var language = SpiderGenesisPolicy.systemLanguage
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -18,9 +19,16 @@ struct SpyderUnifiedIdentityView: View {
                             Text("Светлый").tag(WalletAppearance.light.rawValue)
                             Text("Тёмный").tag(WalletAppearance.dark.rawValue)
                         }
+                        #if SPYDER_MESSENGER_V2
+                        NavigationLink(sidText("Редактировать локальный профиль", "Edit local profile")) { SpiderLocalProfileSettings() }
+                        NavigationLink(sidText("Конфиденциальность переписки", "Conversation privacy")) { SpiderConversationPrivacySettings() }
+                        #endif
                         NavigationLink("Уведомления и звуки") { SpyderNotificationSettingsView() }
                         NavigationLink("Spyder Storage") { SpyderStorageStatusView() }
-                        NavigationLink("Подключённые аккаунты") { SpyderConnectedAccountsView() }
+                        NavigationLink(sidText("Восстановление Spider ID", "Spider ID recovery")) { SpiderRecoveryPhraseView() }
+                        HStack { Text(sidText("Язык приложения", "App language")); Spacer(); SpiderLanguageMenu(language: $language) }
+                        NavigationLink(sidText("Условия использования", "Terms of Use")) { SpiderLegalView(document: .terms) }
+                        NavigationLink(sidText("Политика конфиденциальности", "Privacy Policy")) { SpiderLegalView(document: .privacy) }
                     }
                 }
             }.padding(WalletTheme.pageInset).frame(maxWidth: 620).frame(maxWidth: .infinity)
@@ -80,7 +88,7 @@ struct SpyderWalletIdentityContent: View {
                     Button { unlock() } label: { Label(sidText("Показать ID", "Show ID"), systemImage: "faceid") }
                         .buttonStyle(SpyderActionButtonStyle()).disabled(!wallet.unlocked)
                 }
-                Text(sidText("ID восстанавливается из основной seed-фразы из 24 слов. Публичное имя в чатах пока принадлежит отдельной личности. Локальная метка не является глобальным username.", "The ID derives from the primary 24-word recovery phrase. The public chat name currently belongs to a separate identity. The local label is not a global username."))
+                Text(SpyderMessengerCutoverPolicy.candidate ? sidText("Spider ID восстанавливается из 24 слов. Публичное имя подтверждается сетью; локальная метка не меняет это имя.", "Spider ID is recovered from 24 words. The public name is verified by the network; the local label does not change it.") : sidText("ID восстанавливается из основной seed-фразы из 24 слов. Локальная метка не является глобальным username.", "The ID derives from the primary 24-word recovery phrase. The local label is not a global username."))
                     .font(.footnote).foregroundStyle(WalletTheme.secondary)
                 if let status { Text(status).font(.footnote).foregroundStyle(WalletTheme.secondary) }
         }.padding(18).modifier(SpyderCardSurface()).foregroundStyle(WalletTheme.ink)
@@ -178,5 +186,112 @@ struct SpyderStorageStatusView: View {
                 }
             }.padding(WalletTheme.pageInset).frame(maxWidth: 620).frame(maxWidth: .infinity)
         }.background(WalletTheme.canvas).navigationTitle("Spyder Storage").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+
+/// Device/conversation-scoped preferences, committed by the native encrypted journal.
+/// Not a network-wide ban, and not a recall of previously sent ciphertext.
+@MainActor struct SpiderContactPrivacyControls: View {
+    @EnvironmentObject private var chat: SpyderChatStore
+    @Environment(\.scenePhase) private var phase
+    let peer: String
+    @State private var busy = false
+    @State private var confirmBlock = false
+    @State private var error = false
+    private var privacy: SpyderNativeWalletBackend.ContactPrivacy? { chat.nativeChatState[peer]?.privacy }
+    var body: some View {
+        Section {
+            if let privacy {
+                Toggle(sidText("Подтверждения прочтения", "Read receipts"), isOn: Binding(get: { privacy.share_read }, set: { change(.shareRead($0)) }))
+                    .disabled(busy || privacy.blocked || !chat.candidateReady)
+                Toggle(sidText("Статус активности и печати", "Activity and typing status"), isOn: Binding(get: { privacy.share_activity }, set: { change(.shareActivity($0)) }))
+                    .disabled(busy || privacy.blocked || !chat.candidateReady)
+                if privacy.blocked {
+                    Button(sidText("Разблокировать переписку", "Unblock conversation")) { change(.blockContact(false)) }.disabled(busy || !chat.candidateReady)
+                } else {
+                    Button(role: .destructive) { confirmBlock = true } label: { Text(sidText("Заблокировать переписку", "Block conversation")) }.disabled(busy || !chat.candidateReady)
+                }
+            } else {
+                Button(sidText("Загрузить настройки", "Load preferences")) { Task { await chat.refreshNativeState(peer: peer) } }.disabled(!chat.candidateReady)
+            }
+            if busy { ProgressView() }
+            if error { Text(sidText("Изменение не подтверждено. Повтори попытку.", "Change not confirmed. Try again.")).font(.footnote).foregroundStyle(WalletTheme.secondary) }
+        } header: { Text(sidText("Конфиденциальность", "Privacy")) }
+        footer: { Text(sidText("Настройки относятся к этой переписке и устройству. Блокировка приостанавливает отправку и получение; ранее переданные сообщения не отзываются. После разблокировки очередь может продолжить доставку. Это не блокировка всей личности во всей сети.", "These settings apply to this conversation and device. Blocking pauses sending and receiving; previously transmitted messages are not recalled. Queued delivery may resume after unblocking. This is not a network-wide identity ban.")) }
+        .task(id: peer) { await chat.refreshNativeState(peer: peer) }
+        .confirmationDialog(sidText("Заблокировать переписку?", "Block this conversation?"), isPresented: $confirmBlock, titleVisibility: .visible) {
+            Button(sidText("Заблокировать", "Block"), role: .destructive) { change(.blockContact(true)) }
+            Button(sidText("Отмена", "Cancel"), role: .cancel) {}
+        }
+    }
+    private func change(_ change: SpyderNativeWalletBackend.LocalChange) {
+        guard !busy, phase == .active, let epoch = chat.candidateMessageEpoch else { return }
+        busy = true; error = false
+        Task { let ok = await chat.changeNativeState(peer: peer, change: change, requiredEpoch: epoch); busy = false; if chat.candidateMessageEpoch == epoch { error = !ok } }
+    }
+}
+
+@MainActor private struct SpiderConversationPrivacySettings: View {
+    @EnvironmentObject private var chat: SpyderChatStore
+    var body: some View {
+        List {
+            Section {
+                Label(sidText("Личные сообщения требуют сквозного шифрования", "Personal messages require end-to-end encryption"), systemImage: "lock.shield")
+                Text(sidText("Настройки ниже действуют для известных переписок на этом устройстве, а не для всей сети.", "Settings below apply to known conversations on this device, not the entire network.")).font(.footnote)
+            }
+            Section(sidText("Переписки", "Conversations")) {
+                if !chat.candidateReady { Text(sidText("Подключение недоступно", "Connection unavailable")) }
+                else if chat.contacts.isEmpty { Text(sidText("Пока нет доступных контактов", "No available contacts yet")) }
+                else {
+                    ForEach(chat.contacts) { person in
+                        NavigationLink {
+                            List { SpiderContactPrivacyControls(peer: person.id) }.navigationTitle(person.username ?? person.name)
+                        } label: {
+                            HStack { Text(person.username ?? person.name); Spacer(); if chat.nativeChatState[person.id]?.privacy?.blocked == true { Image(systemName: "nosign").accessibilityLabel(sidText("Заблокировано", "Blocked")) } }
+                        }
+                    }
+                }
+            }
+        }.navigationTitle(sidText("Конфиденциальность", "Privacy")).navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Edit only the existing Genesis draft, never reassign a certified name.
+@MainActor private struct SpiderLocalProfileSettings: View {
+    @EnvironmentObject private var access: WalletAccess
+    @Environment(\.scenePhase) private var phase
+    @State private var profile = SpiderGenesisPolicy.Profile()
+    @State private var loadedEpoch: UUID?
+    @State private var loadedAccount: String?
+    @State private var status = ""
+    private var current: Bool { phase == .active && access.unlocked && loadedEpoch == access.identitySessionEpoch && loadedAccount == access.identityTicket?.rootAccountID && loadedAccount != nil }
+    var body: some View {
+        Form {
+            Section {
+                TextField(sidText("Имя", "Name"), text: $profile.name).textContentType(.name)
+                TextField(sidText("О себе", "About"), text: $profile.bio, axis: .vertical).lineLimit(2...4)
+                Button(sidText("Сохранить на устройстве", "Save on this device")) { save() }.disabled(!current || profile.name.count > 40 || profile.bio.count > 160)
+                if !status.isEmpty { Text(status).font(.footnote) }
+            } footer: { Text(sidText("Имя и описание пока не публикуются в сети. Это не меняет подтверждённый домен .spyder.", "Name and bio are not published to the network yet. This does not change your certified .spyder name.")) }
+        }.disabled(!current).navigationTitle(sidText("Локальный профиль", "Local profile")).navigationBarTitleDisplayMode(.inline)
+        .task(id: access.identitySessionEpoch) { load() }
+        .onChange(of: phase) { _, value in if value != .active { clear() } else { load() } }
+        .onDisappear { clear() }
+    }
+    private func clear() { loadedEpoch = nil; loadedAccount = nil; profile = .init(); status = "" }
+    private func load() {
+        clear(); guard phase == .active, let ticket = access.identityTicket else { return }
+        if let data = UserDefaults.standard.data(forKey: SpiderGenesisPolicy.profileKey(account: ticket.rootAccountID)) {
+            guard let saved = try? JSONDecoder().decode(SpiderGenesisPolicy.Profile.self, from: data) else { return }
+            profile = saved
+        }
+        loadedAccount = ticket.rootAccountID; loadedEpoch = access.identitySessionEpoch
+    }
+    private func save() {
+        guard current, let account = loadedAccount, profile.name.count <= 40, profile.bio.count <= 160 else { return }
+        profile.name = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        do { UserDefaults.standard.set(try JSONEncoder().encode(profile), forKey: SpiderGenesisPolicy.profileKey(account: account)); status = sidText("Сохранено локально", "Saved locally") }
+        catch { status = sidText("Не удалось сохранить", "Could not save") }
     }
 }

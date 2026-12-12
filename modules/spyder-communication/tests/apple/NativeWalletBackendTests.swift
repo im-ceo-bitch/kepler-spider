@@ -3,6 +3,17 @@ import Foundation
 private actor HostDouble {
     let own = String(repeating: "a", count: 64), remote = String(repeating: "b", count: 64)
     var commands: [String] = []; var closed = false; var committed = true; var wrongOwner = false; var blockHistory = false
+    var mediaFetches = 0; var mediaHistory = false; var badMediaExport = false
+    func enableMediaHistory() { mediaHistory = true }
+    func corruptMediaExport() { badMediaExport = true }
+    func resetMediaExport() { badMediaExport = false }
+    var blocked = false; var shareRead = true; var shareActivity = true
+    var stalePrivacyResponse = false
+    func omitPrivacy() { stalePrivacyResponse = true }
+    func restorePrivacy() { stalePrivacyResponse = false }
+    var favoriteContact = false
+    var hiddenContact = false
+    var pinned = false; var archived = false; var pinnedMessage: String?; var draft = ""; var draftReply: String?
     func rejectCommit() { committed = false }
     func setWrongOwner() { wrongOwner = true }
     func setBlockHistory() { blockHistory = true }
@@ -16,20 +27,60 @@ private actor HostDouble {
         case "chain_height": value = 1
         case "resolve": value = p["name"] as? String == "owner" && !wrongOwner ? own : remote
         case "search": value = [["name":"alex", "record":["identity_id":remote, "retired_at":NSNull()]], ["name":"alex-old", "record":["identity_id":remote, "retired_at":1]]]
-        case "install_peer": value = "transport-remote"
+        case "install_peer":
+            if (p["signed"] as? [String: Any])?["reject"] as? Bool == true {
+                return try JSONSerialization.data(withJSONObject: ["ok":false,"error":"command rejected"])
+            }
+            value = "transport-remote"
         case "ensure_session": precondition(p["peer"] as? String == "transport-remote" && p["local_name"] as? String == "owner"); value = "ready"
         case "conversation": value = "verified-handle"
-        case "send": precondition(p["peer"] as? String == "transport-remote"); value = ["id":"sent-id", "committed":committed]
+        case "send":
+            precondition(p["peer"] as? String == "transport-remote")
+            if p["reply_to"] != nil { precondition(p["reply_to"] as? String == "in" && p["client_id"] as? String == "reply-id") }
+            value = ["id":"sent-id", "committed":committed]
+        case "edit_message":
+            precondition(p["peer"] as? String == "transport-remote" && p["target"] as? String == "out" && p["text"] as? String == "edited" && p["revision"] as? Int == 2 && p["client_id"] as? String == "edit-id")
+            value = ["id":"edit-event", "committed":committed]
+        case "react_message":
+            precondition(p["peer"] as? String == "transport-remote" && p["target"] as? String == "in" && p["revision"] as? Int == 1)
+            precondition(p["emoji"] as? String == "👍" || p["emoji"] is NSNull)
+            value = ["id":"reaction-event", "committed":committed]
+        case "local_chat_state", "change_local_chat":
+            precondition(p["handle"] as? String == "verified-handle")
+            if op == "change_local_chat", let change = p["change"] as? [String: Any] {
+                switch change["kind"] as? String {
+                case "block_contact": blocked = change["value"] as? Bool == true
+                case "share_read": shareRead = change["value"] as? Bool == true
+                case "share_activity": shareActivity = change["value"] as? Bool == true
+                case "hide_contact": hiddenContact = change["value"] as? Bool == true
+                case "favorite_contact": favoriteContact = change["value"] as? Bool == true
+                case "pin": pinned = change["value"] as? Bool == true
+                case "archive": archived = change["value"] as? Bool == true
+                case "pin_message": pinnedMessage = change["id"] as? String
+                case "draft": draft = change["text"] as? String ?? ""; draftReply = change["reply"] as? String
+                default: preconditionFailure("invalid local mutation")
+                }
+            }
+            var state: [String: Any] = ["favorite_contact":favoriteContact, "hidden_contact":hiddenContact, "pinned":pinned, "archived":archived, "pinned_message":pinnedMessage.map { $0 as Any } ?? NSNull(), "draft":draft, "draft_reply":draftReply.map { $0 as Any } ?? NSNull()]
+            if !stalePrivacyResponse { state["privacy"] = ["blocked":blocked,"muted":false,"share_read":shareRead,"share_activity":shareActivity] }
+            value = state
+        case "hide_message":
+            precondition(p["handle"] as? String == "verified-handle" && p["id"] as? String == "in"); value = NSNull()
+        case "peer_activity":
+            precondition(p["peer"] as? String == "transport-remote"); value = ["typing":true,"online":true]
         case "send_attachment":
             precondition(p["peer"] as? String == "transport-remote" && p["data_hex"] as? String == "0001ff" && p["kind"] as? String == "document")
             value = ["id":"media-id", "committed":committed]
-        case "fetch_attachment": value = ["missing":1,"pending":true]
-        case "export_attachment": value = ["filename":"test.bin","mime":"application/octet-stream","kind":"document","data_hex":"0001ff"]
+        case "fetch_attachment":
+            precondition(p["peer"] as? String == "transport-remote" && p["id"] as? String == "media-id")
+            mediaFetches += 1; value = ["missing":mediaFetches <= 2 ? 1 : 0,"pending":mediaFetches <= 2]
+        case "export_attachment": value = ["filename":"test.bin","mime":"application/octet-stream","kind":"document","data_hex":badMediaExport ? "0001" : "0001ff"]
         case "history_local":
             precondition(p["handle"] as? String == "verified-handle")
             if blockHistory { try await Task.sleep(for: .milliseconds(100)) }
             if p["before"] != nil { value = ["items":[], "next":NSNull()] }
-            else { value = ["items":[["id":"out", "outgoing":true, "text":"queued", "created_ms":2000, "status":"queued", "local_read":false, "has_attachment":false], ["id":"in", "outgoing":false, "text":"hello", "created_ms":1000, "status":"delivered", "local_read":false, "has_attachment":false]], "next":1] }
+            else if mediaHistory { value = ["items":[["id":"media-id", "outgoing":false, "text":"", "created_ms":3000, "status":"delivered", "local_read":false, "has_attachment":true, "attachment_info":["kind":"document", "filename":"test.bin", "mime":"application/octet-stream", "bytes":3]], ["id":"invalid-media", "outgoing":false, "text":"", "created_ms":2000, "status":"delivered", "local_read":false, "has_attachment":true, "attachment_info":["kind":"document", "filename":"../unsafe", "mime":"application/octet-stream", "bytes":3]]], "next":NSNull()] }
+            else { value = ["items":[["id":"out", "outgoing":true, "text":"queued", "created_ms":2000, "status":"queued", "local_read":false, "has_attachment":false, "reply_to":"in", "edit_revision":1], ["id":"in", "outgoing":false, "text":"hello", "created_ms":1000, "status":"delivered", "local_read":false, "has_attachment":false, "local_reaction":"👍", "remote_reaction":"❤️", "local_reaction_revision":1]], "next":1] }
         case "import_mailbox_plan":
             precondition((p["plan"] as? [String: Any])?["peer"] as? String == "transport-remote"); value = NSNull()
         case "mark_read": precondition(p["id"] as? String == "in"); value = NSNull()
@@ -48,6 +99,17 @@ private actor HostDouble {
         }
     }
     @MainActor static func main() async throws {
+        let mirrorHost = HostDouble()
+        let mirrorBackend = try await SpyderNativeWalletBackend.open(channel: mirrorHost.channel(), name:"owner.spyder", identity:mirrorHost.own, evidence:[], snapshot:"fixture", signedLocal:Data("{}".utf8)) { _, _ in
+            .init(signedBinding:Data("{\"reject\":true}".utf8), addresses:["/untrusted"], nextMirror: {
+                .init(signedBinding:Data("{}".utf8), addresses:[])
+            })
+        }
+        _ = try await mirrorBackend.connect(name:"alex",expectedIdentity:mirrorHost.remote)
+        let mirrorTrace = await mirrorHost.commands
+        precondition(mirrorTrace.filter { $0 == "install_peer" }.count == 2 && !mirrorTrace.contains("address"))
+        mirrorBackend.lock()
+        print("PASS native rejection falls back to next mirror without installing rejected addresses")
         let host = HostDouble(); let backend = try await make(host)
         let profile = try await backend.profile(); precondition(profile.id == host.own)
         let found = try await backend.search(prefix:"al"); precondition(found.count == 1 && found[0].username == "alex.spyder")
@@ -61,6 +123,41 @@ private actor HostDouble {
         precondition(planTrace.filter { $0 == "import_mailbox_plan" }.count == 1)
         let history = try await backend.history(peer:peer.id); precondition(history.count == 2 && history[0].id == "in" && history[1].queued == true && history[1].delivered_at == nil)
         let summaries = try await backend.conversations(); precondition(summaries.count == 1 && summaries[0].last_message == nil && summaries[0].nativeLastMessage?.id == "out" && summaries[0].unread_count == 1)
+        precondition(history[1].replyTo == "in" && history[1].editRevision == 1 && history[0].localReaction == "👍" && history[0].remoteReaction == "❤️" && history[0].localReactionRevision == 1)
+        precondition(summaries[0].online && summaries[0].typing)
+        try await backend.sendReply(peer:peer.id, text:"reply", reply:"in", clientID:"reply-id")
+        try await backend.editMessage(peer:peer.id, target:"out", text:"edited", revision:2, clientID:"edit-id")
+        try await backend.reactMessage(peer:peer.id, target:"in", emoji:"👍", revision:1, clientID:"react-id")
+        try await backend.reactMessage(peer:peer.id, target:"in", emoji:nil, revision:1, clientID:"remove-id")
+        let initial = try await backend.localState(peer:peer.id); precondition(!initial.pinned && initial.draft.isEmpty)
+        precondition(initial.privacy?.blocked == false && initial.privacy?.share_read == true)
+        let hiddenRead = try await backend.changeLocal(peer:peer.id, change:.shareRead(false)); precondition(hiddenRead.privacy?.share_read == false && hiddenRead.privacy?.share_activity == true)
+        let hiddenActivity = try await backend.changeLocal(peer:peer.id, change:.shareActivity(false)); precondition(hiddenActivity.privacy?.share_activity == false && hiddenActivity.privacy?.share_read == false)
+        let blocked = try await backend.changeLocal(peer:peer.id, change:.blockContact(true)); precondition(blocked.privacy?.blocked == true)
+        let blockedSummaries = try await backend.conversations(); precondition(!blockedSummaries[0].online && !blockedSummaries[0].typing)
+        do { _ = try await backend.changeLocal(peer:host.own, change:.blockContact(true)); preconditionFailure() } catch {}
+        await host.omitPrivacy()
+        do { _ = try await backend.changeLocal(peer:peer.id, change:.blockContact(false)); preconditionFailure() } catch {}
+        await host.restorePrivacy()
+        let unblocked = try await backend.changeLocal(peer:peer.id, change:.blockContact(false)); precondition(unblocked.privacy?.blocked == false && unblocked.privacy?.share_read == false)
+        _ = try await backend.changeLocal(peer:peer.id, change:.shareRead(true))
+        _ = try await backend.changeLocal(peer:peer.id, change:.shareActivity(true))
+        print("PASS Block 07 privacy bridge: block/unblock, read and activity controls, peer scope, stale response rejection (test transport)")
+        let favorite = try await backend.changeLocal(peer:peer.id, change:.favoriteContact(true)); precondition(favorite.favorite_contact == true && !favorite.pinned)
+        let unfavorite = try await backend.changeLocal(peer:peer.id, change:.favoriteContact(false)); precondition(unfavorite.favorite_contact == false)
+        let hiddenContact = try await backend.changeLocal(peer:peer.id, change:.hideContact(true)); precondition(hiddenContact.hidden_contact == true && !hiddenContact.archived)
+        let restoredContact = try await backend.changeLocal(peer:peer.id, change:.hideContact(false)); precondition(restoredContact.hidden_contact == false)
+        let pin = try await backend.changeLocal(peer:peer.id, change:.pin(true)); precondition(pin.pinned)
+        let archive = try await backend.changeLocal(peer:peer.id, change:.archive(true)); precondition(archive.pinned && archive.archived)
+        let pinned = try await backend.changeLocal(peer:peer.id, change:.pinMessage("in")); precondition(pinned.pinned_message == "in")
+        let saved = try await backend.changeLocal(peer:peer.id, change:.draft("unsent", "in")); precondition(saved.draft == "unsent" && saved.draft_reply == "in")
+        let restoredDraft = try await backend.localState(peer:peer.id); precondition(restoredDraft == saved)
+        let clear = try await backend.changeLocal(peer:peer.id, change:.draft("", nil)); precondition(clear.draft.isEmpty && clear.draft_reply == nil)
+        let unpin = try await backend.changeLocal(peer:peer.id, change:.pinMessage(nil)); precondition(unpin.pinned_message == nil)
+        try await backend.hideMessage(peer:peer.id, id:"in")
+        do { _ = try await backend.localState(peer:host.own); preconditionFailure("unverified peer accepted") } catch {}
+        do { try await backend.sendReply(peer:host.own, text:"wrong", reply:"in", clientID:"reply-id"); preconditionFailure("unverified peer accepted") } catch {}
+        print("PASS Block 03 bridge: reply, edit, reaction/removal, state, contact favorites/hide, archive, pin, draft, hide, activity, peer scope (test transport)")
         try await backend.markRead(peer:peer.id,ids:["in","out","unknown"])
         try await backend.send(peer:peer.id,text:"hello",clientID:"fixed-id")
         let payload = Data([0,1,255]); let mediaID = try await backend.sendAttachment(peer:peer.id, clientID:String(repeating:"a",count:32),kind:.document,filename:"test.bin",mime:"application/octet-stream",data:payload)
@@ -70,7 +167,30 @@ private actor HostDouble {
         do { _ = try await backend.sendAttachment(peer:peer.id,clientID:"bad",kind:.document,filename:"test.bin",mime:"application/octet-stream",data:payload); preconditionFailure() } catch {}
         do { _ = try await backend.sendAttachment(peer:peer.id,clientID:String(repeating:"b",count:32),kind:.document,filename:"test.bin",mime:"application/octet-stream",data:Data(count:1_048_577)); preconditionFailure() } catch {}
         print("PASS attachment bridge: commit, fetch state, export bytes, invalid ID and size (test transport only)")
+        let info = SpyderNativeAttachmentInfo(kind:"document",filename:"test.bin",mime:"application/octet-stream",bytes:3)
+        precondition(info.valid)
+        for name in ["../unsafe", "a\\b", "a:b", ".", "..", "a\u{202e}b", String(repeating:"é",count:128)] {
+            precondition(!SpyderNativeAttachmentInfo(kind:"document",filename:name,mime:"application/octet-stream",bytes:3).valid)
+        }
+        var updates: [Int] = []
+        let downloaded = try await backend.downloadAttachment(peer:peer.id,id:mediaID,outgoing:false,info:info) { done,total in precondition(total == 1); updates.append(done) }
+        precondition(downloaded == payload && updates == [0,0,1,1])
+        let ownFile = try await backend.downloadAttachment(peer:peer.id,id:mediaID,outgoing:true,info:info) { _,_ in }
+        precondition(ownFile == payload)
+        await host.corruptMediaExport()
+        do { _ = try await backend.downloadAttachment(peer:peer.id,id:mediaID,outgoing:true,info:info) { _,_ in }; preconditionFailure("corrupt export accepted") } catch {}
+        await host.resetMediaExport()
+        do { _ = try await backend.downloadAttachment(peer:host.own,id:mediaID,outgoing:true,info:info) { _,_ in }; preconditionFailure("wrong peer accepted") } catch {}
+        do { _ = try await backend.downloadAttachment(peer:peer.id,id:mediaID,outgoing:true,info:info) { _,_ in throw CancellationError() }; preconditionFailure("cancel ignored") } catch is CancellationError {}
+        await host.enableMediaHistory()
+        let mediaRows = try await backend.history(peer:peer.id)
+        precondition(mediaRows.first(where: { $0.id == mediaID })?.nativeAttachment == info)
+        precondition(mediaRows.first(where: { $0.id == "invalid-media" })?.nativeAttachment == nil)
+        print("PASS Block 04: metadata validation, progress, resume, local export, malformed file, peer isolation and cancellation (test transport)")
+
         await host.rejectCommit()
+        do { try await backend.editMessage(peer:peer.id, target:"out", text:"edited", revision:2, clientID:"edit-id"); preconditionFailure("failed edit shown as committed") } catch {}
+        do { try await backend.reactMessage(peer:peer.id, target:"in", emoji:nil, revision:1, clientID:"react-id"); preconditionFailure("failed reaction shown as committed") } catch {}
         do { try await backend.send(peer:peer.id,text:"hello",clientID:"fixed-id"); preconditionFailure() } catch {}
         let stream = backend.changes(); var iterator = stream.makeAsyncIterator(); let first: Void? = await iterator.next(); precondition(first != nil)
         try backend.register(expectedIdentity:host.own)

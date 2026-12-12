@@ -1,0 +1,32 @@
+[Unit]
+Description=Spider encrypted temporary mailbox
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=spyder-mailbox
+Group=spyder-mailbox
+EnvironmentFile=/etc/spyder/mailbox.env
+StateDirectory=spyder-mailbox
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/spyder-mailbox
+ExecStart=/usr/local/bin/spyder-mailbox /var/lib/spyder-mailbox/mailbox.sqlite /var/lib/spyder-mailbox/key.protobuf /var/lib/spyder-mailbox/admission.hex ${LISTEN_ADDRESS}
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+LimitNOFILE=4096
+TasksMax=128
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

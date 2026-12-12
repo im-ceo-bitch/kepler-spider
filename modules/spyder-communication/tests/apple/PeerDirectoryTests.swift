@@ -37,6 +37,14 @@ private actor Mirror {
         let dir=try SpyderPeerDirectory(origins:[a,c],fetch:{try await mirror.fetch($0,$1)})
         let result=try await dir.lookup(name:"alex.spyder",identity:id);precondition(result.addresses == plan.addresses)
         let calls=await mirror.calls;precondition(calls == ["first.example","second.example"])
+        let third=URL(string:"https://third.example")!
+        let lazyMirror=Mirror(bytes)
+        let lazyDir=try SpyderPeerDirectory(origins:[c,third],fetch:{try await lazyMirror.fetch($0,$1)})
+        let first=try await lazyDir.lookup(name:"alex.spyder",identity:id)
+        let beforeFallback=await lazyMirror.calls;precondition(beforeFallback == ["second.example"])
+        guard let next=first.nextMirror else {preconditionFailure("missing mirror continuation")}
+        let last=try await next();precondition(last.nextMirror == nil)
+        let afterFallback=await lazyMirror.calls;precondition(afterFallback == ["second.example","third.example"])
         for origins in [[a,a],[URL(string:"http://example.org")!],[URL(string:"https://user@example.org")!],[URL(string:"https://example.org/path")!]] {
             do { _ = try SpyderPeerDirectory(origins:origins);preconditionFailure() } catch { rejected += 1 }
         }

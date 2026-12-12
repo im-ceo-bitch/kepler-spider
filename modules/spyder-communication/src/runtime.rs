@@ -126,9 +126,13 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
     pub fn history(&self,peer:PeerId,now:u64,before:Option<u64>,limit:usize)->R<(Vec<Message>,Option<u64>)>{let(a,b)=self.endpoints(&peer,now)?;self.messenger.history(&a,&b,now,before,limit)}
     pub fn conversation_handle(&self,peer:PeerId,now:u64)->R<String>{let(a,b)=self.endpoints(&peer,now)?;Messenger::conversation_handle(&a,&b,now)}
     pub fn history_local(&self,handle:&str,before:Option<u64>,limit:usize)->R<(Vec<Message>,Option<u64>)>{self.messenger.history_local(handle,before,limit)}
+    pub fn local_chat_state(&self,handle:&str)->R<crate::messaging::LocalChatState>{self.messenger.local_chat_state(handle)}
+    pub fn local_preferences(&self,handle:&str)->R<crate::messaging::Preferences>{self.messenger.local_preferences(handle)}
+    pub fn change_local_chat(&mut self,handle:&str,change:crate::messaging::LocalChatChange)->R<crate::messaging::LocalChatState>{self.messenger.change_local_chat(handle,change)}
+    pub fn hide_local(&mut self,handle:&str,id:&str)->R<()>{self.messenger.hide_local(handle,id)}
     pub async fn mark_read(&mut self,peer:PeerId,target:&str,now:u64)->R<()> {let(a,b)=self.endpoints(&peer,now)?;self.messenger.mark_read(&self.session,&a,&b,now,target).await}
     /// Only currently verified endpoints can authorize call control or expose caller identity.
-    pub(crate) fn call_context(&self,peer:PeerId,now:u64)->R<([u8;32],String)>{let(a,b)=self.endpoints(&peer,now)?;Ok((crate::calls::scope(&a,&b,now)?,b.binding().identity_id.clone()))}
+    pub(crate) fn call_context(&self,peer:PeerId,now:u64)->R<([u8;32],String)>{let(a,b)=self.endpoints(&peer,now)?;if self.messenger.preferences(&a,&b,now)?.blocked{return Err("blocked contact".into())}Ok((crate::calls::scope(&a,&b,now)?,b.binding().identity_id.clone()))}
     pub async fn live_signal(&mut self,peer:PeerId,signal:crate::calls::Signal,now:u64)->R<()> {let(a,b)=self.endpoints(&peer,now)?;let frame=self.messenger.call_signal(&self.session,&a,&b,now,signal).await?;transport::send(&mut self.swarm,&b,now,frame)?;Ok(())}
     pub async fn activity(&mut self,peer:PeerId,action:Action,now:u64)->R<()> {let(a,b)=self.endpoints(&peer,now)?;let frame=self.messenger.activity(&self.session,&a,&b,now,action).await?;transport::send(&mut self.swarm,&b,now,frame)?;Ok(())}
     /// Standard mode only. Host provisions the independent mailbox leases and
@@ -183,7 +187,7 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
     }
     /// Host drives on wakeup/reconnect/timer, at bounded cadence. No global API.
     pub fn fetch_mailboxes(&mut self,peer:PeerId,now:u64)->R<usize>{
-        self.endpoints(&peer,now)?;self.restore_mailbox_plan(peer,now)?;let mut n=0;
+        let(a,b)=self.endpoints(&peer,now)?;if self.messenger.preferences(&a,&b,now)?.blocked{return Ok(0)}self.restore_mailbox_plan(peer,now)?;let mut n=0;
         if let Some(routes)=self.mailboxes.get(&peer){for route in &routes.read{if self.fetches.fetch(&mut self.swarm,route){n+=1}}}Ok(n)
     }
     pub fn dispatch(&mut self,peer:PeerId,now:u64)->R<usize>{let(a,b)=self.endpoints(&peer,now)?;self.restore_mailbox_plan(peer,now)?;
@@ -202,6 +206,17 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
     pub(crate) fn take_incoming(&mut self)->Option<(PeerId,Incoming)>{self.incoming.pop_front()}
     pub(crate) async fn process_network(&mut self,event:SwarmEvent<BehaviourEvent>,now:u64)->R<Option<(PeerId,Incoming)>>{
         match event {
+            SwarmEvent::ConnectionEstablished{peer_id,num_established,..}=>{
+                // Only first authenticated connection to a known, currently
+                // verified peer wakes its journal; extra circuits do not.
+                if num_established.get()==1 {
+                    if let Ok((a,b))=self.endpoints(&peer_id,now){
+                        self.messenger.network_reconnected(&a,&b,now)?;
+                        self.dispatch(peer_id,now)?;
+                    }
+                }
+                Ok(None)
+            },
             SwarmEvent::ListenerClosed{listener_id,..}=>{self.direct_network.closed(listener_id);Ok(None)},
             SwarmEvent::Behaviour(BehaviourEvent::Messages(NetworkEvent::Message{peer,message,..}))=>match message {
                 NetworkMessage::Request{request,channel,..}=>{

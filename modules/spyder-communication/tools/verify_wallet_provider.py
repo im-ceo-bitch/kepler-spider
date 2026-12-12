@@ -9,7 +9,7 @@ def extract(path,name):
     return s[start:i]
 # Avatar and privacy are unrelated UI types; only their Codable/Hashable shape is needed.
 parts=['import Foundation','enum SpyderPersonaPrivacy: String, Codable, Hashable { case `private` }','struct SpyderPersonaAvatar: Codable, Hashable {}']
-for name in ['SpyderChatPerson','SpyderServerMessage','SpyderContactPreferences']:
+for name in ['SpyderChatPerson','SpyderNativeAttachmentInfo','SpyderServerMessage','SpyderContactPreferences']:
     parts.append(extract('Console/ChatLive/SpyderChatService.swift',name))
 parts.append(extract('Console/Security/SpyderMessageCrypto.swift','SpyderEncryptedMessage'))
 parts.append(extract('Console/Features/Chats/SpyderConversationModels.swift','SpyderConversationSummary'))

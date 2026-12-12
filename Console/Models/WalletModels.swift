@@ -21,4 +21,4 @@ struct WalletChatMessage: Identifiable {
     let outgoing: Bool
 }
 
-enum WalletTab: Hashable { case chats, vault, identity }
+enum WalletTab: Hashable { case chats, contacts, vault, identity }

@@ -1,0 +1,74 @@
+{
+  "Console/ConsoleApp.swift": {
+    "before": "03c37568c881bc58d0a6f5a6e571fa5f3509018c0cbe2d05e4a4f14b5c293b26",
+    "after": "2444e959e2ea3ae96cb24cdf20e9412ddb57a9cb15e08e4e4e28e4514c4dda48"
+  },
+  "Console/ChatLive/SpyderChatService.swift": {
+    "before": "59a4b5ffb95503660477afccc863c1a4908cc66e092732e85dcf242e5f24f866",
+    "after": "a62d4b51c66c0c3f3f40590ff85e16d9edd997e63f701fc927d7a131cfb12d0f"
+  },
+  "Console/ChatLive/SpyderPushAppDelegate.swift": {
+    "before": "36975b446b521404dc10d50485aa12eb91aabe4db134e2dc83b3054af7523781",
+    "after": "367bf35821d8f48db313ea10519c2e0a9ed17fa3b275664b82fbcd680342b49c"
+  },
+  "Console/ChatLive/SpyderNativeWalletBackend.swift": {
+    "before": "072d7ed05f3c3a02e2d31f9511114eaa8633d868ddc4efb47830f8fbc2faf8a0",
+    "after": "54096fe6fbad99760a4347b4374a4fe443420fb352a7e2b525f08b3701d02f62"
+  },
+  "Console/Features/Settings/SpyderNotificationSettingsView.swift": {
+    "before": "bcac60596a015892da991d0a9266c5761033cad61e3722bcbfe261c147d6ef3b",
+    "after": "f638a7f7972bd8b0702036bb0f3393da17d0d4a5127f51c3335f94b062cf7cb8"
+  },
+  "Console/Features/Chats/SpyderCandidateChatsRoot.swift": {
+    "before": "f2e0af0c054a3ce084e323b5ae827b478812ed617de4ccc4a43df46fe84d21ce",
+    "after": "e0f351f446c79878f9d521c36bc3104f441e3de3bd46ebcbf56d14660e070fb1"
+  },
+  "Console/Features/Chats/ChatDetailView.swift": {
+    "before": "264f7894b7e4dbee0ff1678a2afb1682838b2fb53df12653f7adc1d2df365291",
+    "after": "39320ebfff79f27e9f70985dddaccef53e933831e0105fe34f468e5f017b2b3f"
+  },
+  "Console/Features/Onboarding/SpyderIdentityOnlyRootView.swift": {
+    "before": "2b84850ed20233b3b7cc29b024f44da4a4fdbf36c318c861ec5f0e9a282bbcc9",
+    "after": "2358e271e3a1cc1070aa280d2804b079e69aba7a6b6d9a7eb415df02bb105a55"
+  },
+  "Console/Resources/ru.lproj/Localizable.strings": {
+    "before": "e407f5a92ffa11c7209ce783d747022ff3f5023d4f6d8fe17f3c829dc43a6f24",
+    "after": "b1f45014152a2cb7180dd1694de0ebbc2b70fa4370c85d1cb753c9920c32aba4"
+  },
+  "Console/Resources/en.lproj/Localizable.strings": {
+    "before": "79083304bda823ac0be95501c29393b6152101935a848610cb28c1a072da3be3",
+    "after": "f8708fa5ac771c80fa901e5b4485b0dcb9074c56da5b1677d770ddf791457616"
+  },
+  "modules/spyder-communication/src/bin/spyder-push.rs": {
+    "before": "6762da5c61262bf0f1523ca05ef03adabb0d346b7e8736a174c7eb4ac860bd66",
+    "after": "db48f4c073a4661ea972bcf387389ad8dc5bed22cbdd591d2be1cff70f504b4b"
+  },
+  "modules/spyder-communication/tools/push_routes.py": {
+    "before": "04a040a9a601765031ef4f0fdecab8b51399c91f11bf9289e98a63f324104bde",
+    "after": "15543b135dab2ede02aa1fe2f44c77e0ada4105b8a57545c1c631966e64683b1"
+  },
+  "modules/spyder-communication/tools/test_production_security.py": {
+    "before": "d0ce6a1ef91bcd65add9bd5b8e7245521c7abfa301f46605ecb1ffe5cfb2c928",
+    "after": "cd5391baedf3b215e94a0ddfc6080fa6818eee0091bf83bed2e1eaf1d71e3f16"
+  },
+  "modules/spyder-communication/tools/test_push_sql.py": {
+    "before": "486a5a6fe6720347db9d45af6c8fbdac2d23d8511458d454bc049da62da40382",
+    "after": "5dc009f93118dcd5f46b59fd0efdb31e4dd9d08e0c1d988285b09115c8e373f4"
+  },
+  "deploy/messenger/build-nodes.sh": {
+    "before": "5bd4fa8cdb13a24fd31d7be99d23a99a7a1c7a05c80d34364ba06989e5443107",
+    "after": "43272433e489012752734c187e3249e46a5ad0be1a30b10ffb36f8dbb97ace4a"
+  },
+  "docs/messenger/push-media/README_RU.md": {
+    "before": "9949ab9b1691dffdc40f88430f15c31c363adae86310190ea74f6066fa203b17",
+    "after": "c9a900dbf240d467545f763a85837ae16ddabf0585d7e1b5b19bb3a0034c7c50"
+  },
+  "ci/verify_messenger_testflight.sh": {
+    "before": "166652c8a672b31d3148f4bb5f751db9f2b22e69f1ae23ddb3e3630d1b0721a7",
+    "after": "81c9c2d6f987223402c87124c63a2f7ca7f1d55300a8eafbbc83bc53bd821d12"
+  },
+  "docs/messenger/production-experience/block05/README_RU.md": {
+    "before": null,
+    "after": "a7054a0810d0e6fb3aa44f5f5608c0e9fcc95537bcaedf906d8d07062af6e2d0"
+  }
+}

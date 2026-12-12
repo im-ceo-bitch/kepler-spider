@@ -25,34 +25,43 @@ struct SpyderNotificationSettingsView: View {
     var body: some View {
         List {
             Section {
-                Toggle("Сообщения и приглашения", isOn: Binding(
+                Toggle(chat.usesCandidateEvents ? sidText("Разрешить уведомления", "Allow notifications") : sidText("Сообщения и приглашения", "Messages and invitations"), isOn: Binding(
                     get: { chat.pushEnabled },
                     set: { enabled in Task {
                         if enabled { await chat.enablePush() } else { await chat.disablePush() }
                         await reloadDiagnostics()
                     }})).disabled(!chat.hasIdentity)
             } header: { Text("Чаты") } footer: {
-                Text("Push мессенджера не содержит текст сообщения.")
+                Text(chat.usesCandidateEvents ? sidText("Текст переписки не передаётся в APNs. Для доставки пока требуется отдельная регистрация маршрута у оператора независимого шлюза.", "Message content is not sent to APNs. Delivery still requires separate route enrollment by the independent gateway operator.") : sidText("Push мессенджера не содержит текст сообщения.", "Push notifications do not contain message text."))
             }
             Section("Звуки") {
+                if !chat.usesCandidateEvents {
                 Picker("Звук входящих", selection: $tone) {
                     ForEach(SpyderAlertTone.allCases) { option in Text(option.label).tag(option.rawValue) }
                 }
                 .onChange(of: tone) { _, selected in Task { await chat.updatePushSound(selected) } }
                 Button { SpyderSonicPlayer.shared.preview("spyder_receive") } label: { Label("Прослушать Spyder Pulse", systemImage: "play.circle") }
+                } else {
+                    Text(sidText("Пилотный шлюз использует системный звук. Его можно отключить в настройках iOS.", "The pilot gateway uses the system sound. You can disable it in iOS Settings.")).font(.footnote).foregroundStyle(.secondary)
+                }
                 Toggle("Звук отправки сообщения", isOn: $sendingSound)
                 Button { SpyderSonicPlayer.shared.preview("spyder_sent") } label: { Label("Прослушать звук отправки", systemImage: "play.circle") }
             }
             Section("Диагностика доставки") {
                 LabeledContent("Разрешение iOS", value: permission)
+                if chat.usesCandidateEvents {
+                    LabeledContent(sidText("Токен APNs", "APNs token"), value: chat.candidateAPNsTokenReady ? sidText("Получен", "Received") : sidText("Не получен", "Not received"))
+                    LabeledContent(sidText("Подписка шлюза", "Gateway enrollment"), value: sidText("Не подтверждена", "Not confirmed"))
+                } else {
                 LabeledContent("Messenger → APNs", value: chat.pushProviderReady.map { $0 ? "Настроено" : "Не настроено" } ?? "Не проверено")
                 LabeledContent("Подписка чатов", value: chat.pushRegisteredOnServer.map { $0 ? "Зарегистрирована" : "Нет" } ?? "Не проверена")
                 if let serverTone = chat.pushSoundOnServer { LabeledContent("Звук на сервере", value: SpyderAlertTone(rawValue: serverTone)?.label ?? serverTone) }
                 if let status = chat.lastAPNsResponse { LabeledContent("Последний ответ Apple", value: status == 200 ? "200 · принято APNs" : "HTTP \(status)") }
                 if let attempted = chat.lastAPNsAttempt { Text("Последняя попытка: " + attempted).font(.caption).foregroundStyle(.secondary) }
+                }
                 if let pushStatus = chat.pushStatus { Text(pushStatus).font(.footnote).foregroundStyle(.secondary) }
                 Button(checking ? "Проверяем…" : "Проверить подключение") { Task { await reloadDiagnostics() } }.disabled(checking)
-                Button("Отправить тестовое уведомление чата") { Task { await chat.sendTestPush() } }.disabled(!chat.pushEnabled || chat.pushRegisteredOnServer != true)
+                if !chat.usesCandidateEvents { Button("Отправить тестовое уведомление чата") { Task { await chat.sendTestPush() } }.disabled(!chat.pushEnabled || chat.pushRegisteredOnServer != true) }
             }
             Section { Text("Принятие запроса APNs не гарантирует появление баннера. Показ и звук зависят от настроек iOS и Фокусирования.").font(.footnote).foregroundStyle(.secondary) }
         }
@@ -74,6 +83,7 @@ struct SpyderNotificationSettingsView: View {
         case .ephemeral: permission = "Временное"
         @unknown default: permission = "Неизвестно"
         }
+        if chat.usesCandidateEvents { await chat.resumeCandidatePushRegistration() }
         await chat.refreshPushDiagnostics()
         checking = false
     }

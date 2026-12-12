@@ -31,6 +31,8 @@ impl Rate{fn new()->Self{Self{start:Instant::now(),total:0,peers:HashMap::new()}
 #[serde(deny_unknown_fields)]
 struct Registration {read:String,write_commitment:String}
 impl Drop for Registration {fn drop(&mut self){self.read.zeroize();}}
+struct RegistrationBatch(Vec<([u8;32],[u8;32])>);
+impl Drop for RegistrationBatch {fn drop(&mut self){for (read,writer) in &mut self.0 {read.zeroize();writer.zeroize();}}}
 fn private_file(path:&str)->Result<(),Box<dyn Error>>{
     #[cfg(unix)] {use std::os::unix::fs::PermissionsExt;let meta=std::fs::symlink_metadata(path)?;if !meta.is_file()||meta.permissions().mode()&0o077!=0{return Err("secret file must be private and regular".into())}}
     Ok(())
@@ -53,6 +55,21 @@ async fn main()->Result<(),Box<dyn Error>>{
     }
     // Offline administrative registration/renewal. No admission token is sent
     // to clients. Stop the daemon first; repeat with same caps to renew lease.
+    // Batch registration is local only and uses a single SQLite transaction.
+    if args.len()==5&&args[1]=="register-batch-local"{
+        private_file(&args[3])?;private_file(&args[4])?;
+        let admission=secret_hex(&Zeroizing::new(std::fs::read_to_string(&args[3])?))?;
+        if std::fs::metadata(&args[4])?.len()>128*1024{return Err("registration batch too large".into())}
+        let bytes=Zeroizing::new(std::fs::read(&args[4])?);
+        let regs:Vec<Registration>=serde_json::from_slice(&bytes).map_err(|_|"invalid registration batch")?;
+        if regs.is_empty()||regs.len()>128{return Err("invalid registration count".into())}
+        let mut values=RegistrationBatch(Vec::with_capacity(regs.len()));
+        for reg in &regs {let read=secret_hex(&reg.read)?;let writer=secret_hex(&reg.write_commitment)?;values.0.push((*read,*writer));}
+        private_db(&args[2])?;
+        let mut store=MailboxStore::open(Path::new(&args[2]),&admission)?;
+        store.register_batch_local(&values.0,&admission,now()?)?;
+        println!("registered or renewed {} mailboxes",regs.len());return Ok(())
+    }
     if args.len()==5&&args[1]=="register-local"{
         private_file(&args[3])?;private_file(&args[4])?;
         let admission=secret_hex(&Zeroizing::new(std::fs::read_to_string(&args[3])?))?;
@@ -88,6 +105,7 @@ async fn main()->Result<(),Box<dyn Error>>{
         _=timer.tick()=>{if store.purge(now()?).is_err(){eprintln!("mailbox cleanup failed");}},
         event=swarm.select_next_some()=>match event{
             SwarmEvent::NewListenAddr{address,..}=>println!("listening {address}"),
+            SwarmEvent::ListenerClosed{..}=>return Err("mailbox listener closed".into()),
             SwarmEvent::Behaviour(BehaviourEvent::Mailbox(Event::Message{peer,message:Message::Request{request,channel,..},..}))=>{let response=if rate.allow(peer){store.handle_network(request,now()?).unwrap_or(Response::Rejected)}else{Response::Rejected};let _=swarm.behaviour_mut().mailbox.send_response(channel,response);},_=>{}
         }
     }}

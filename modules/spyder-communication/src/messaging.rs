@@ -5,7 +5,7 @@ use crate::{binding::VerifiedBinding, storage::Store, wire::CipherFrame};
 use rand_core::{OsRng,RngCore};
 use serde::{Deserialize,Serialize,de::DeserializeOwned};
 use sha2::{Digest,Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap,HashSet};
 use zeroize::Zeroizing;
 const MAX_TEXT:usize=16*1024;
 const MAX_EVENT:usize=24*1024;
@@ -73,6 +73,11 @@ pub struct Dispatch {pub event_id:String,pub frame:CipherFrame,pub attempt:u32,p
 pub struct Preferences {pub blocked:bool,pub muted:bool,pub share_read:bool,pub share_activity:bool}
 impl Default for Preferences {fn default()->Self{Self::normal()}}
 impl Preferences { pub fn normal()->Self{Self{blocked:false,muted:false,share_read:true,share_activity:true}} }
+#[derive(Clone,Debug,Default,Serialize,Deserialize)]
+pub struct LocalChatState {#[serde(default)] pub favorite_contact:bool, #[serde(default)] pub hidden_contact:bool, pub pinned:bool,pub archived:bool,pub pinned_message:Option<String>,pub draft:String,pub draft_reply:Option<String>}
+#[derive(Clone,Debug,Deserialize)]
+#[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
+pub enum LocalChatChange {BlockContact{value:bool},ShareRead{value:bool},ShareActivity{value:bool},FavoriteContact{value:bool},HideContact{value:bool},Pin{value:bool},Archive{value:bool},PinMessage{id:Option<String>},Draft{text:String,reply:Option<String>}}
 #[derive(Clone,Debug)]
 pub enum Incoming { Duplicate, Content {event:Event, muted:bool}, Receipt {target:String,level:ReceiptLevel}, Activity {event:Event,expires_ms:u64}, CallSignal {signal:crate::calls::Signal,expires_ms:u64}, Ignored }
 
@@ -208,8 +213,19 @@ impl Messenger {
     /// Host persists this opaque handle with local contact state. It is NOT a
     /// remote identity proof. Offline access requires an unlocked local DB.
     pub fn conversation_handle(local:&VerifiedBinding,peer:&VerifiedBinding,now:u64)->R<String>{Ok(Scope::verified(local,peer,now)?.conversation)}
-    pub fn set_preferences_local(&mut self,handle:&str,p:Preferences)->R<()>{let c=Scope::from_local_handle(handle)?;let mut b=Batch::new();b.put(c.key("prefs",""),&p)?;b.commit(&mut self.store,BTreeMap::new())}
-    pub fn set_preferences(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,p:Preferences)->R<()>{let c=Scope::verified(local,peer,now)?;let mut b=Batch::new();b.put(c.key("prefs",""),&p)?;b.commit(&mut self.store,BTreeMap::new())}
+    pub fn local_preferences(&self,handle:&str)->R<Preferences>{self.prefs(&Scope::from_local_handle(handle)?)}
+    fn stage_preferences(&self,c:&Scope,b:&mut Batch,p:&Preferences)->R<()> {
+        // Cancel unsent read receipts in the same transaction, including when
+        // sharing is immediately re-enabled. Already transmitted frames cannot be recalled.
+        if !p.share_read || p.blocked {
+            let mut entries=queue(&self.store,b,c)?;
+            let cancelled:Vec<_>=entries.iter().filter(|e|e.read_receipt).map(|e|e.id.clone()).collect();
+            if !cancelled.is_empty(){entries.retain(|e|!e.read_receipt);for id in cancelled{b.put(c.key("packet",&id),&Option::<Pending>::None)?;}b.put(c.key("pending",""),&entries)?;}
+        }
+        b.put(c.key("prefs",""),p)
+    }
+    pub fn set_preferences_local(&mut self,handle:&str,p:Preferences)->R<()>{let c=Scope::from_local_handle(handle)?;let mut b=Batch::new();self.stage_preferences(&c,&mut b,&p)?;b.commit(&mut self.store,BTreeMap::new())}
+    pub fn set_preferences(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,p:Preferences)->R<()>{let c=Scope::verified(local,peer,now)?;self.set_preferences_local(&c.conversation,p)}
     pub fn preferences(&self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64)->R<Preferences>{self.prefs(&Scope::verified(local,peer,now)?)}
     pub(crate) fn stage_attachment(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,client_id:&str,kind:crate::media::MediaKind,filename:String,mime:String,data:&[u8])->R<crate::media::Manifest>{
         use crate::media::{Manifest,PILOT_BYTES};
@@ -265,8 +281,21 @@ impl Messenger {
                 if !local_author||old.action!=action{return Err("client id conflicts with committed action".into())}return Ok(old)
             }
         }
-        if self.prefs(&c)?.blocked{return Err("send disallowed".into())}let e=Event::new(action,now)?;
+        if self.prefs(&c)?.blocked{return Err("send disallowed".into())}
+        match &action {
+            Action::Text{reply_to:Some(target),..}=>{if message(&self.store,&b,&c,target)?.hidden{return Err("hidden reply".into())}},
+            Action::Edit{target,..}=>{let m=message(&self.store,&b,&c,target)?;if m.hidden||!m.outgoing||m.attachment.is_some(){return Err("invalid edit target or revision".into())}},
+            Action::Reaction{target,..}=>{let m=message(&self.store,&b,&c,target)?;if m.hidden{return Err("invalid reaction target or revision".into())}},
+            _=>{}
+        }
+        let e=Event::new(action,now)?;
         append(&self.store,&mut b,&c,&e,true)?;
+        if let Action::Text{text,reply_to}=&e.action {
+            let mut draft=self.local_chat_state(&c.conversation)?;
+            if !draft.draft.is_empty() && draft.draft.trim()==text.as_str() && &draft.draft_reply==reply_to {
+                draft.draft.clear();draft.draft_reply=None;b.put(c.key("local-chat-state",""),&draft)?;
+            }
+        }
         let mut tx=RatchetTxn::new(&self.store,c.local.clone());let bytes=e.wire_bytes()?;let frame=engine.seal(&mut tx,local,peer,&bytes).await?;
         enqueue(&self.store,&mut b,&c,e.clone(),frame,now)?;
         if let Some(k)=client_key{b.put(k,&(e.id.clone(),c.crypto_context.clone()))?;}
@@ -323,6 +352,11 @@ impl Messenger {
     /// backoff once; the host should call only on a real offline->online transition.
     pub fn network_reconnected(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64)->R<()>{let c=Scope::verified(local,peer,now)?;let prev:u64=load(&self.store,NS,&c.key("wake",""))?.unwrap_or(0);if now<=prev{return Ok(())}let mut b=Batch::new();b.put(c.key("wake",""),&now)?;b.commit(&mut self.store,BTreeMap::new())}
     pub fn due(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,limit:usize)->R<Vec<Dispatch>>{
+        self.due_excluding(local,peer,now,limit,&HashSet::new())
+    }
+    /// Exclude outstanding network requests BEFORE mutating the durable queue.
+    /// A timer tick is not a new attempt; only selected frames advance backoff.
+    pub fn due_excluding(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,limit:usize,inflight:&HashSet<String>)->R<Vec<Dispatch>>{
         let c=Scope::verified(local,peer,now)?;if limit==0||limit>16{return Err("invalid dispatch limit".into())}let prefs=self.prefs(&c)?;if prefs.blocked{return Ok(vec![])}
         let mut b=Batch::new();let mut entries=queue(&self.store,&b,&c)?;let wake:u64=load(&self.store,NS,&c.key("wake",""))?.unwrap_or(0);let mut result=vec![];let mut cancel=vec![];
         // Receipt priority; stable FIFO order within each class. Inspect the
@@ -330,6 +364,7 @@ impl Messenger {
         let mut order:Vec<usize>=(0..entries.len()).collect();order.sort_by_key(|i|!entries[*i].receipt);
         for i in order {if result.len()==limit||cancel.len()>=32{break}let entry=&mut entries[i];
             if !prefs.share_read&&entry.read_receipt{cancel.push(entry.id.clone());continue}
+            if inflight.contains(&entry.id){continue}
             if entry.next_ms>now&&!entry.last_attempt_ms.is_some_and(|last|last<wake&&wake<=now){continue}
             let p:Pending=b.get(&self.store,&c.key("packet",&entry.id))?.ok_or("missing queued packet")?;p.frame.validate()?;if p.crypto_context!=c.crypto_context{return Err("queued session changed; explicit rekey required".into())}
             entry.attempts=entry.attempts.saturating_add(1);let delay=500u64.saturating_mul(1u64<<entry.attempts.min(7)).min(60_000);entry.next_ms=now.saturating_add(delay);entry.last_attempt_ms=Some(now);result.push(Dispatch{event_id:entry.id.clone(),frame:p.frame,attempt:entry.attempts,direct_accepted:entry.direct_accepted,created_ms:p.event.created_ms});
@@ -342,9 +377,25 @@ impl Messenger {
     pub fn direct_ack(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,event_id:&str)->R<()> {check_id(event_id)?;let c=Scope::verified(local,peer,now)?;let mut b=Batch::new();let Some(entry)=queue(&self.store,&b,&c)?.into_iter().find(|i|i.id==event_id)else{return Ok(())};let p:Pending=b.get(&self.store,&c.key("packet",event_id))?.ok_or("missing queued packet")?;
         if entry.attempts==0||p.crypto_context!=c.crypto_context{return Err("invalid ack context".into())}if matches!(p.event.action,Action::Receipt{..}){remove_pending(&self.store,&mut b,&c,event_id)?;}else if matches!(p.event.action,Action::Text{..}|Action::Attachment{..}){let mut m=message(&self.store,&b,&c,event_id)?;m.status=m.status.max(Status::Sent);b.put(c.key("message",event_id),&m)?;let mut entries=queue(&self.store,&b,&c)?;if let Some(e)=entries.iter_mut().find(|e|e.id==event_id){e.direct_accepted=true;}b.put(c.key("pending",""),&entries)?;}else{return Ok(())}b.commit(&mut self.store,BTreeMap::new())
     }
+    pub fn local_chat_state(&self,handle:&str)->R<LocalChatState>{let c=Scope::from_local_handle(handle)?;Ok(load(&self.store,NS,&c.key("local-chat-state",""))?.unwrap_or_default())}
+    pub fn change_local_chat(&mut self,handle:&str,change:LocalChatChange)->R<LocalChatState>{
+        let c=Scope::from_local_handle(handle)?;let mut state=self.local_chat_state(handle)?;let mut b=Batch::new();
+        match change{
+            LocalChatChange::BlockContact{value}=>{let mut p=self.prefs(&c)?;p.blocked=value;self.stage_preferences(&c,&mut b,&p)?;},
+            LocalChatChange::ShareRead{value}=>{let mut p=self.prefs(&c)?;p.share_read=value;self.stage_preferences(&c,&mut b,&p)?;},
+            LocalChatChange::ShareActivity{value}=>{let mut p=self.prefs(&c)?;p.share_activity=value;self.stage_preferences(&c,&mut b,&p)?;},
+            LocalChatChange::FavoriteContact{value}=>state.favorite_contact=value,
+            LocalChatChange::HideContact{value}=>state.hidden_contact=value,
+            LocalChatChange::Pin{value}=>state.pinned=value,
+            LocalChatChange::Archive{value}=>state.archived=value,
+            LocalChatChange::PinMessage{id}=>{if let Some(ref id)=id{check_id(id)?;if message(&self.store,&b,&c,id)?.hidden{return Err("hidden message".into())}}state.pinned_message=id;},
+            LocalChatChange::Draft{text,reply}=>{if text.len()>MAX_TEXT{return Err("draft too long".into())}if let Some(ref id)=reply{check_id(id)?;if message(&self.store,&b,&c,id)?.hidden{return Err("hidden reply".into())}}state.draft=text;state.draft_reply=reply;}
+        }
+        b.put(c.key("local-chat-state",""),&state)?;b.commit(&mut self.store,BTreeMap::new())?;Ok(state)
+    }
     /// Local-only hide. Does not pretend to delete a remote copy or erase backups.
     pub fn hide(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,target:&str)->R<()> {let c=Scope::verified(local,peer,now)?;self.hide_local(&c.conversation,target)}
-    pub fn hide_local(&mut self,handle:&str,target:&str)->R<()> {check_id(target)?;let c=Scope::from_local_handle(handle)?;let mut b=Batch::new();let mut m=message(&self.store,&b,&c,target)?;m.hidden=true;b.put(c.key("message",target),&m)?;b.commit(&mut self.store,BTreeMap::new())}
+    pub fn hide_local(&mut self,handle:&str,target:&str)->R<()> {check_id(target)?;let c=Scope::from_local_handle(handle)?;let mut b=Batch::new();let mut m=message(&self.store,&b,&c,target)?;m.hidden=true;b.put(c.key("message",target),&m)?;let mut state=self.local_chat_state(handle)?;if state.pinned_message.as_deref()==Some(target){state.pinned_message=None;}if state.draft_reply.as_deref()==Some(target){state.draft_reply=None;}b.put(c.key("local-chat-state",""),&state)?;b.commit(&mut self.store,BTreeMap::new())}
     /// Newest-first history, bounded scanning even when all records are hidden.
     /// Cursor is the last inspected local sequence; pass it as `before` next time.
     pub fn history(&self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,before:Option<u64>,limit:usize)->R<(Vec<Message>,Option<u64>)>{let c=Scope::verified(local,peer,now)?;self.history_local(&c.conversation,before,limit)}

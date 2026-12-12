@@ -1,0 +1,32 @@
+[Unit]
+Description=Spider independent communication relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=spyder-relay
+Group=spyder-relay
+EnvironmentFile=/etc/spyder/relay.env
+StateDirectory=spyder-relay
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/spyder-relay
+ExecStart=/usr/local/bin/spyder-relay /var/lib/spyder-relay/key.protobuf ${LISTEN_TCP} ${PUBLIC_TCP} ${LISTEN_QUIC}
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+LimitNOFILE=4096
+TasksMax=128
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

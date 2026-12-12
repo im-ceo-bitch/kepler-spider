@@ -43,12 +43,20 @@ struct SpyderPeerDirectory: Sendable {
     func lookup(name: String, identity: String) async throws -> SpyderNativePeerPlan {
         _ = try SpyderMessengerCutoverPolicy.name(name, prefix: false)
         guard Self.hex(identity, bytes: 32) else { throw SpyderMessengerCutoverPolicy.Failure.invalidName }
-        for origin in origins {
+        return try await lookup(identity: identity, start: 0)
+    }
+    private func lookup(identity: String, start: Int) async throws -> SpyderNativePeerPlan {
+        for index in start..<origins.count {
+            let origin = origins[index]
             try Task.checkCancellation()
             do {
                 let url = origin.appendingPathComponent("v1").appendingPathComponent("messenger").appendingPathComponent("devices").appendingPathComponent(identity)
                 let result = try Self.decode(await fetch(url, Self.limit), identity: identity)
-                try Task.checkCancellation(); return result
+                try Task.checkCancellation()
+                if index + 1 < origins.count {
+                    return .init(signedBinding: result.signedBinding, addresses: result.addresses, nextMirror: { try await self.lookup(identity: identity, start: index + 1) })
+                }
+                return result
             } catch is CancellationError { throw CancellationError() }
             catch { try Task.checkCancellation(); continue }
         }

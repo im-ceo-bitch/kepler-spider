@@ -5,18 +5,27 @@ cd "$(dirname "$0")/.."
 mode=${1:-local}
 module=modules/spyder-communication
 chain=modules/spyder-light-node/chain
+python3 ci/verify_production_snapshot.py
 if [[ "$mode" == rust ]]; then
+  command -v cargo >/dev/null || { echo "BLOCKED: Cargo unavailable" >&2; exit 2; }
   cargo check --manifest-path "$chain/Cargo.toml" --locked --no-default-features --lib
   cargo test --manifest-path modules/spyder-light-node/ffi/Cargo.toml --locked --lib
   cargo test --manifest-path "$module/Cargo.toml" --locked --no-default-features --features transport,signal-lab --lib
   cargo test --manifest-path "$module/Cargo.toml" --locked --no-default-features --features transport,signal-lab,server-fixtures --test binding
   cargo test --manifest-path "$module/Cargo.toml" --locked --no-default-features --features transport,signal-lab --tests
+  cargo test --manifest-path "$module/Cargo.toml" --locked --no-default-features --features transport --bin spyder-push
   exit 0
 fi
 [[ "$mode" == local ]] || { echo 'Usage: verify_messenger_testflight.sh [local|rust]'; exit 64; }
 python3 ci/verify_repo.py
 python3 "$module/tools/test_apple_candidate.py"
 python3 "$module/tools/test_mailbox_plan.py"
+python3 "$module/tools/verify_mailbox_sql.py"
+python3 deploy/messenger/test_inventory.py
+python3 deploy/messenger/test_provision_batch.py
+python3 -m unittest discover -s ci/tests -p test_spider_genesis.py
+python3 -m unittest discover -s ci/tests -p test_spider_block07.py
+python3 -m unittest discover -s ci/tests -p test_spider_block08.py
 python3 "$module/tools/test_push_sql.py"
 python3 "$module/tools/test_production_security.py"
 if [[ "$(uname -s)" == Darwin ]]; then
@@ -25,6 +34,8 @@ fi
 python3 "$module/tools/verify_media_vector.py"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 swiftc -D SPYDER_MESSENGER_V2 Console/ChatLive/SpyderMessengerCutoverPolicy.swift "$module/tests/apple/CutoverPolicyTests.swift" -o "$tmp/cutover"
+swiftc -warnings-as-errors -swift-version 6 Console/ChatLive/SpyderMessengerCutoverPolicy.swift Console/Features/Chats/SpyderInviteLink.swift "$module/tests/apple/IdentityInviteTests.swift" -o "$tmp/identity-invite"
+"$tmp/identity-invite"
 "$tmp/cutover"
 swiftc -warnings-as-errors -swift-version 6 modules/spyder-light-node/apple/SpyderCheckpointPolicy.swift "$module/apple/SpyderMessengerNetworkConfig.swift" "$module/tests/apple/NetworkConfigTests.swift" -o "$tmp/network-config"
 "$tmp/network-config"
@@ -35,6 +46,26 @@ provider=("$tmp/wallet-models.swift" Console/ChatLive/SpyderMessengerCandidateBa
 for suite in NativeWalletBackendTests ProvisioningLifecycleTests PeerDirectoryTests; do
   swiftc -warnings-as-errors -swift-version 6 -D SPYDER_MESSENGER_V2 "${provider[@]}" "$module/tests/apple/$suite.swift" -o "$tmp/$suite"
   "$tmp/$suite"
+done
+# Calls remain disabled until the actual WebRTC/CallKit build and live tests.
+swiftc -warnings-as-errors -swift-version 6 "$module/apple/SpyderCallPolicy.swift" "$module/tests/apple/CallPolicyTests.swift" -o "$tmp/call-policy"
+"$tmp/call-policy"
+swiftc -warnings-as-errors -swift-version 6 "$module/apple/SpyderForegroundCalls.swift" "$module/tests/apple/ForegroundCallTests.swift" -o "$tmp/call-foreground"
+"$tmp/call-foreground"
+# Keep portable boundary checks from the historical candidate verifier.
+clang -c -I "$module/include" "$module/tests/apple/NativeHostBridgeStub.c" -o "$tmp/native-stub.o"
+swiftc -warnings-as-errors -swift-version 6 -I "$module/include" "$module/apple/SpyderNativeHost.swift" "$module/tests/apple/NativeHostBridgeTests.swift" "$tmp/native-stub.o" -o "$tmp/native-bridge"
+"$tmp/native-bridge"
+swiftc -warnings-as-errors -swift-version 5 -typecheck "${provider[@]}"
+swiftc -warnings-as-errors -swift-version 6 -D SPYDER_MESSENGER_V2 -I "$module/include" -typecheck "${provider[@]}" "$module/apple/SpyderNativeHost.swift" "$module/apple/SpyderWalletNativeChannel.swift" "$module/apple/SpyderMessengerKeyMaterial.swift" "$module/apple/SpyderMessengerKeychain.swift"
+swiftc -warnings-as-errors -swift-version 6 -D SPYDER_MESSENGER_V2 -D SPYDER_MESSENGER_CALLS -typecheck "${provider[@]}" "$module/apple/SpyderForegroundCalls.swift"
+swiftc -warnings-as-errors -swift-version 6 modules/spyder-light-node/apple/SpyderCheckpointPolicy.swift modules/spyder-light-node/tests/apple/CheckpointPolicyTests.swift -o "$tmp/checkpoint"
+"$tmp/checkpoint"
+swiftc -warnings-as-errors -swift-version 6 Packages/SpyderCore/Sources/SpyderCore/IdentityNetworkOperation.swift "$module/tests/apple/IdentityNetworkOperationTests.swift" -o "$tmp/account-operation"
+"$tmp/account-operation"
+for version in 5 6; do
+  swiftc -warnings-as-errors -swift-version "$version" Console/Security/WalletSessionPolicy.swift Console/ChatLive/SpyderMessengerSessionPolicy.swift ci/tests/spyder_messenger_session_driver.swift -o "$tmp/session-policy"
+  "$tmp/session-policy"
 done
 # Actual Apple SDK typecheck/link is performed by xcodebuild in the workflow.
 find Console Shared/SpyderID "$module/apple" -name '*.swift' -print0 | xargs -0 swiftc -parse -D SPYDER_MESSENGER_V2

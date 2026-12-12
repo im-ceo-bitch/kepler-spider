@@ -3,6 +3,7 @@ import Security
 import SwiftUI
 import UIKit
 import UserNotifications
+import UniformTypeIdentifiers
 
 // Spyder Chat Devnet identity is separate from the BIP-39 wallet. Never upload recovery words.
 // Chat v2 stores only encrypted envelopes. Legacy v1 server may have historic plaintext;
@@ -42,6 +43,23 @@ struct SpyderChatPerson: Identifiable, Codable, Hashable {
     var avatar: SpyderPersonaAvatar? = nil
 }
 
+/// Public attachment metadata only. Keys and capabilities never leave the Rust journal.
+struct SpyderNativeAttachmentInfo: Codable, Hashable {
+    let kind: String
+    let filename: String
+    let mime: String
+    let bytes: Int
+    static let maxBytes = 1_048_576
+    var valid: Bool {
+        ["photo", "video", "voice", "document"].contains(kind) && (1...Self.maxBytes).contains(bytes) &&
+        !filename.isEmpty && filename.utf8.count <= 255 && filename != "." && filename != ".." &&
+        !filename.contains("/") && !filename.contains("\\") && !filename.contains(":") &&
+        !filename.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) || $0.value == 0x202e } &&
+        !mime.isEmpty && mime.utf8.count <= 127 && mime.contains("/") &&
+        mime.utf8.allSatisfy { (33...126).contains($0) }
+    }
+}
+
 struct SpyderServerMessage: Codable, Identifiable, Hashable {
     let id: String
     let client_id: String
@@ -53,6 +71,13 @@ struct SpyderServerMessage: Codable, Identifiable, Hashable {
     var read_at: String? = nil
     var verified = true
     var queued: Bool? = nil // new backend: durable local commit, not sent
+    var replyTo: String? = nil
+    var editRevision: UInt64? = nil
+    var localReaction: String? = nil
+    var remoteReaction: String? = nil
+    var localReactionRevision: UInt64? = nil
+    var hasAttachment: Bool? = nil
+    var nativeAttachment: SpyderNativeAttachmentInfo? = nil
 }
 
 struct SpyderContactPreferences: Decodable {
@@ -149,6 +174,10 @@ final class SpyderChatStore: ObservableObject {
     private var encryptedCache: [String: [String: SpyderEncryptedMessage]] = [:]
     private var cacheEpoch = 0
     private var candidateRefreshToken: UUID?
+    @Published private(set) var nativeChatState: [String: SpyderNativeWalletBackend.LocalState] = [:]
+    private var nativeStateBusy: Set<String> = []
+    private var nativeActionBusy: Set<String> = []
+    @Published private(set) var nativeMoreHistory: Set<String> = []
     @Published private(set) var candidateStartupAttempt = UUID()
     @Published private(set) var candidateStarting = false
     var candidateReady: Bool {
@@ -208,7 +237,9 @@ final class SpyderChatStore: ObservableObject {
     @Published private(set) var encryptionReady = false
     @Published private(set) var discoverable = false
     @Published private(set) var serverStatus: String?
-    @Published private(set) var pushEnabled = UserDefaults.standard.bool(forKey: "spyder.chat.push.optin")
+    @Published private(set) var pushEnabled = UserDefaults.standard.bool(forKey: SpyderMessengerCutoverPolicy.candidate ? "spyder.messenger.push.optin.v2" : "spyder.chat.push.optin")
+    @Published private(set) var candidateAPNsTokenReady = false
+    private var pushPermissionGeneration = UUID()
     @Published private(set) var pushStatus: String?
     @Published private(set) var pushProviderReady: Bool? = nil
     @Published private(set) var pushRegisteredOnServer: Bool? = nil
@@ -336,6 +367,7 @@ final class SpyderChatStore: ObservableObject {
     }
 
     private func perform<T: Decodable>(_ path: String, method: String = "GET", payload: Data? = nil, anonymous: Bool = false) async throws -> T {
+        guard !usesCandidateEvents else { throw SpyderMessengerCutoverPolicy.Failure.unsupported }
         var request = URLRequest(url: try endpoint(path))
         request.httpMethod = method
         request.timeoutInterval = 18
@@ -517,7 +549,14 @@ final class SpyderChatStore: ObservableObject {
 
     /// APNs token is never cached on disk. The app delegate gives us a fresh token.
     func registerPushToken(_ data: Data) async {
-        guard !usesCandidateEvents, pushEnabled, hasIdentity, hasConfiguredServer, personaKind != "private" else { return }
+        if usesCandidateEvents {
+            guard pushEnabled, (16...128).contains(data.count) else { return }
+            lastPushToken = data
+            candidateAPNsTokenReady = true
+            pushStatus = sidText("Токен APNs получен. Регистрация на независимом шлюзе ещё не подтверждена.", "APNs token received. Independent gateway enrollment is not confirmed.")
+            return
+        }
+        guard pushEnabled, hasIdentity, hasConfiguredServer, personaKind != "private" else { return }
         if lastPushToken != data { lastRegisteredPushToken = nil }
         lastPushToken = data
         guard lastRegisteredPushToken != data else { return }
@@ -541,6 +580,12 @@ final class SpyderChatStore: ObservableObject {
     }
 
     func refreshPushDiagnostics() async {
+        if usesCandidateEvents {
+            // APNs permission/token is not a gateway acknowledgment. Never use legacy routes.
+            pushProviderReady = nil; pushRegisteredOnServer = nil; pushSoundOnServer = nil
+            lastAPNsResponse = nil; lastAPNsAttempt = nil
+            return
+        }
         guard hasIdentity && hasConfiguredServer else {
             pushProviderReady = nil
             pushRegisteredOnServer = nil
@@ -570,6 +615,7 @@ final class SpyderChatStore: ObservableObject {
     func updatePushSound(_ sound: String) async {
         guard ["pulse", "system", "mute"].contains(sound) else { return }
         UserDefaults.standard.set(sound, forKey: Self.soundKey)
+        guard !usesCandidateEvents else { return }
         guard hasIdentity && hasConfiguredServer && pushEnabled else { return }
         struct Payload: Encodable { let sound: String }
         do {
@@ -581,6 +627,7 @@ final class SpyderChatStore: ObservableObject {
     }
 
     func sendTestPush() async {
+        guard !usesCandidateEvents else { return }
         guard pushEnabled && hasIdentity else { return }
         do {
             let _: SpyderChatKeysAck = try await perform("/v2/push/test", method: "POST")
@@ -612,10 +659,50 @@ final class SpyderChatStore: ObservableObject {
     }
 
     func reportPushFailure(_ detail: String) {
+        if usesCandidateEvents {
+            guard pushEnabled else { return }
+            candidateAPNsTokenReady = false; lastPushToken = nil
+            pushStatus = sidText("Не удалось получить токен APNs. Повтори попытку при подключении.", "Could not obtain an APNs token. Retry when connected.")
+            return
+        }
         pushStatus = "APNs: " + detail
     }
 
+    /// Request a fresh token after each launch/foreground. No permission prompt here.
+    func resumeCandidatePushRegistration() async {
+        guard usesCandidateEvents, pushEnabled else { return }
+        let generation = pushPermissionGeneration
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        guard !Task.isCancelled, pushEnabled, generation == pushPermissionGeneration else { return }
+        switch settings.authorizationStatus {
+        case .authorized, .provisional, .ephemeral:
+            UIApplication.shared.registerForRemoteNotifications()
+        default:
+            candidateAPNsTokenReady = false; lastPushToken = nil
+            pushStatus = sidText("Уведомления запрещены в настройках iOS.", "Notifications are disabled in iOS settings.")
+        }
+    }
+
     func enablePush() async {
+        if usesCandidateEvents {
+            let generation = UUID(); pushPermissionGeneration = generation
+            do {
+                let allowed = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])
+                guard !Task.isCancelled, generation == pushPermissionGeneration else { return }
+                guard allowed else {
+                    pushStatus = sidText("Разреши уведомления в настройках iPhone.", "Allow notifications in iPhone Settings.")
+                    return
+                }
+                pushEnabled = true
+                UserDefaults.standard.set(true, forKey: "spyder.messenger.push.optin.v2")
+                pushStatus = sidText("Запрашиваем токен APNs…", "Requesting APNs token…")
+                await resumeCandidatePushRegistration()
+            } catch {
+                guard generation == pushPermissionGeneration else { return }
+                pushStatus = sidText("Не удалось запросить разрешение iOS.", "Could not request iOS permission.")
+            }
+            return
+        }
         guard hasIdentity, hasConfiguredServer, personaKind != "private" else {
             pushStatus = "Push доступен только публичной личности: приватные не отправляют APNs-токен"
             return
@@ -637,6 +724,17 @@ final class SpyderChatStore: ObservableObject {
     }
 
     func disablePush() async {
+        if usesCandidateEvents {
+            pushPermissionGeneration = UUID()
+            pushEnabled = false; candidateAPNsTokenReady = false; lastPushToken = nil
+            UserDefaults.standard.set(false, forKey: "spyder.messenger.push.optin.v2")
+            UserDefaults.standard.removeObject(forKey: "spyder.chat.push.open.pending")
+            UIApplication.shared.unregisterForRemoteNotifications()
+            UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+            try? await UNUserNotificationCenter.current().setBadgeCount(0)
+            pushStatus = sidText("Локальная подписка отключена. Для пилотного маршрута требуется отзыв у оператора шлюза.", "Local subscription disabled. A pilot route must also be revoked by the gateway operator.")
+            return
+        }
         guard personaKind != "private" else {
             pushStatus = "У приватной личности нет APNs-подписки"
             return
@@ -650,7 +748,7 @@ final class SpyderChatStore: ObservableObject {
     }
 
     private func retryPushUnregister() async {
-        guard UserDefaults.standard.bool(forKey: Self.pendingUnregisterKey),
+        guard !usesCandidateEvents, UserDefaults.standard.bool(forKey: Self.pendingUnregisterKey),
               !pushEnabled, hasIdentity, hasConfiguredServer else { return }
         do {
             let ack: SpyderChatKeysAck = try await perform("/v2/push/unregister", method: "POST")
@@ -689,6 +787,7 @@ final class SpyderChatStore: ObservableObject {
 
     /// Removal revokes the contact link server-side. Locally cached plaintext is forgotten.
     func block(_ peer: String) async -> Bool {
+        if usesCandidateEvents { return await changeNativeState(peer: peer, change: .blockContact(true)) }
         do {
             struct Payload: Encodable { let peer_id: String }
             let _: SpyderChatKeysAck = try await perform("/v2/contacts/block", method: "POST",
@@ -806,6 +905,7 @@ final class SpyderChatStore: ObservableObject {
         searchResults = []
         if SpyderMessengerCutoverPolicy.candidate {
             candidateRefreshToken = nil; refreshing = false; candidateStarting = false
+            nativeChatState = [:]; nativeStateBusy = []; nativeActionBusy = []; nativeMoreHistory = []
             searchGeneration = UUID(); searching = false; pendingRead = []; acknowledgedRead = []
             conversations = []; contacts = []; requests = []; contactPreferences = [:]; lastConnectedPerson = nil
             activePersonaID = nil; personaIDs = []; hasIdentity = false; connected = false; encryptionReady = false
@@ -939,6 +1039,7 @@ final class SpyderChatStore: ObservableObject {
     }
 
     func setContactPreferences(peer: String, muted: Bool, hidden: Bool) async {
+        guard !usesCandidateEvents else { return }
         let expected = identity?.id
         do {
             struct Payload: Encodable { let peer_id: String; let muted: Bool; let hidden: Bool }
@@ -995,6 +1096,7 @@ final class SpyderChatStore: ObservableObject {
                 // Backend only supplies authenticated records. Defense in depth:
                 // reject records crossing the selected conversation or account.
                 messageByPeer[peer] = history.filter { $0.verified && (($0.sender_id == peer && $0.recipient_id == owner) || ($0.sender_id == owner && $0.recipient_id == peer)) }
+                if (backend as? SpyderNativeWalletBackend)?.canLoadOlder(peer: peer) == true { nativeMoreHistory.insert(peer) } else { nativeMoreHistory.remove(peer) }
             } catch { if candidateCurrent(epoch, owner) { errorMessage = error.localizedDescription } }
             return
         }
@@ -1060,8 +1162,11 @@ final class SpyderChatStore: ObservableObject {
         return request
     }
 
+    var attachmentLimit: Int { usesCandidateEvents ? SpyderNativeAttachmentInfo.maxBytes : SpyderChatAttachment.maxBytes }
     func mediaSupported() async -> Bool {
-        if SpyderMessengerCutoverPolicy.candidate { return false } // native attachment adapter not registered
+        if usesCandidateEvents {
+            return candidateReady && SpyderMessengerCandidateRegistry.provider is SpyderNativeWalletBackend
+        }
         struct Capabilities: Decodable { let version: Int; let max_bytes: Int; let retention_days: Int }
         let expected = identity?.id, origin = serverAddress
         guard let caps: Capabilities = try? await perform("/v4/media/capabilities"), expected != nil,
@@ -1069,7 +1174,20 @@ final class SpyderChatStore: ObservableObject {
         return caps.version == 1 && caps.max_bytes >= SpyderChatAttachment.maxBytes && caps.retention_days >= 7
     }
 
-    func sendAttachment(to peer: String, data: Data, kind: SpyderChatAttachment.Kind, name: String) async throws {
+    func sendAttachment(to peer: String, data: Data, kind: SpyderChatAttachment.Kind, name: String, clientID: String = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()) async throws {
+        if usesCandidateEvents {
+            let epoch = cacheEpoch, owner = activePersonaID
+            guard candidateReady, candidateCurrent(epoch, owner), !Task.isCancelled,
+                  let native = SpyderMessengerCandidateRegistry.provider as? SpyderNativeWalletBackend else { throw SpyderChatAttachment.Error.stale }
+            let mediaKind: SpyderNativeWalletBackend.AttachmentKind
+            switch kind { case .photo: mediaKind = .photo; case .video: mediaKind = .video; case .audio: mediaKind = .voice; case .document: mediaKind = .document }
+            let mime = UTType(filenameExtension: (name as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+            _ = try await native.sendAttachment(peer: peer, clientID: clientID, kind: mediaKind, filename: name, mime: mime, data: data)
+            guard candidateCurrent(epoch, owner), !Task.isCancelled else { throw SpyderChatAttachment.Error.stale }
+            await loadMessages(peer: peer)
+            guard candidateCurrent(epoch, owner), !Task.isCancelled else { throw SpyderChatAttachment.Error.stale }
+            return
+        }
         try SpyderMessengerCutoverPolicy.requireLegacy()
         guard let owner = identity?.id, decryptionAllowed else { throw SpyderChatAttachment.Error.stale }
         let epoch = cacheEpoch
@@ -1084,6 +1202,27 @@ final class SpyderChatStore: ObservableObject {
         guard (response as? HTTPURLResponse)?.statusCode == 201 else { throw SpyderChatAttachment.Error.unavailable }
         guard owner == identity?.id, epoch == cacheEpoch, decryptionAllowed, !Task.isCancelled else { throw SpyderChatAttachment.Error.stale }
         guard await sendMessage(to: peer, text: payload, requiredEpoch: epoch) else { throw SpyderChatAttachment.Error.unavailable }
+    }
+
+    /// Explicit pull of encrypted chunks. Closing the preview cancels polling;
+    /// the durable verified chunks remain available for a later retry.
+    func downloadNativeAttachment(message: SpyderServerMessage, peer: String, progress: (Int, Int) -> Void) async throws -> Data {
+        let epoch = cacheEpoch, owner = activePersonaID
+        guard usesCandidateEvents, candidateCurrent(epoch, owner), let owner,
+              let info = message.nativeAttachment, info.valid, message.verified, message.hasAttachment == true,
+              (message.sender_id == owner && message.recipient_id == peer) || (message.sender_id == peer && message.recipient_id == owner),
+              let native = SpyderMessengerCandidateRegistry.provider as? SpyderNativeWalletBackend else { throw SpyderChatAttachment.Error.stale }
+        func checkScope() throws {
+            guard candidateCurrent(epoch, owner), !Task.isCancelled,
+                  messageByPeer[peer]?.contains(where: { $0.id == message.id && $0.verified && $0.sender_id == message.sender_id && $0.recipient_id == message.recipient_id && $0.nativeAttachment == info }) == true else { throw SpyderChatAttachment.Error.stale }
+        }
+        try checkScope()
+        let outgoing = message.sender_id == owner
+        let bytes = try await native.downloadAttachment(peer: peer, id: message.id, outgoing: outgoing, info: info) { done, total in
+            try checkScope(); progress(done, total)
+        }
+        try checkScope()
+        return bytes
     }
 
     func downloadAttachment(_ item: SpyderChatAttachment, message: SpyderServerMessage, peer: String) async throws -> Data {
@@ -1101,7 +1240,7 @@ final class SpyderChatStore: ObservableObject {
         return try item.open(encrypted)
     }
 
-    func sendMessage(to peer: String, text: String, clientID: String = UUID().uuidString.lowercased(), requiredEpoch: Int? = nil) async -> Bool {
+    func sendMessage(to peer: String, text: String, clientID: String = UUID().uuidString.lowercased(), requiredEpoch: Int? = nil, replyTo: String? = nil) async -> Bool {
         if SpyderMessengerCutoverPolicy.candidate {
             let epoch = cacheEpoch, owner = activePersonaID
             let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1109,7 +1248,10 @@ final class SpyderChatStore: ObservableObject {
                   !clean.isEmpty, clean.utf8.count <= 10_000, !Task.isCancelled else { return false }
             do {
                 let backend = try SpyderMessengerCandidateRegistry.require()
-                try await backend.send(peer: peer, text: clean, clientID: clientID)
+                if let replyTo {
+                    guard let native = backend as? SpyderNativeWalletBackend else { throw SpyderMessengerCutoverPolicy.Failure.unsupported }
+                    try await native.sendReply(peer: peer, text: clean, reply: replyTo, clientID: clientID)
+                } else { try await backend.send(peer: peer, text: clean, clientID: clientID) }
                 guard candidateCurrent(epoch, owner), !Task.isCancelled else { return false }
                 await loadMessages(peer: peer)
                 return candidateCurrent(epoch, owner) && !Task.isCancelled // durable commit, not a recipient ACK
@@ -1154,6 +1296,8 @@ final class SpyderChatStore: ObservableObject {
                 for item in items {
                     contactPreferences[item.peer.id] = item.preferences
                     conversationPreviews[item.peer.id] = item.nativeLastMessage.map { ($0.sender_id == owner ? "Ты: " : "") + $0.text }
+                    if nativeChatState[item.peer.id] == nil { await refreshNativeState(peer: item.peer.id) }
+                    guard candidateCurrent(epoch, owner), !Task.isCancelled else { return }
                 }
             } catch { if candidateCurrent(epoch, owner) { errorMessage = error.localizedDescription } }
             return
@@ -1321,6 +1465,90 @@ final class SpyderChatStore: ObservableObject {
         "spyder.chat.conversation.persona.v1." + owner + "." + peer
     }
 
+    func loadOlderNative(peer: String) async {
+        let epoch = cacheEpoch, owner = activePersonaID
+        guard candidateCurrent(epoch, owner), let native = SpyderMessengerCandidateRegistry.provider as? SpyderNativeWalletBackend else { return }
+        do { try native.expandHistory(peer: peer); await loadMessages(peer: peer) }
+        catch { if candidateCurrent(epoch, owner) { errorMessage = error.localizedDescription } }
+    }
+    func searchNativeHistory(_ term: String) async -> [String: [SpyderServerMessage]] {
+        let epoch = cacheEpoch, owner = activePersonaID
+        let clean = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard clean.count >= 2, candidateCurrent(epoch, owner), let native = SpyderMessengerCandidateRegistry.provider else { return [:] }
+        var result: [String: [SpyderServerMessage]] = [:]
+        for person in contacts {
+            guard candidateCurrent(epoch, owner), !Task.isCancelled else { return [:] }
+            if let history = try? await native.history(peer: person.id) {
+                let matches = history.filter { $0.verified && (($0.sender_id == person.id && $0.recipient_id == owner) || ($0.sender_id == owner && $0.recipient_id == person.id)) && $0.text.localizedCaseInsensitiveContains(clean) }
+                if !matches.isEmpty { result[person.id] = Array(matches.suffix(20).reversed()) }
+            }
+        }
+        return candidateCurrent(epoch, owner) && !Task.isCancelled ? result : [:]
+    }
+    func refreshNativeState(peer: String) async {
+        let epoch = cacheEpoch, owner = activePersonaID
+        guard candidateCurrent(epoch, owner), !nativeStateBusy.contains(peer), let native = SpyderMessengerCandidateRegistry.provider as? SpyderNativeWalletBackend else { return }
+        nativeStateBusy.insert(peer)
+        defer { if candidateCurrent(epoch, owner) { nativeStateBusy.remove(peer) } }
+        do {
+            let state = try await native.localState(peer: peer)
+            guard candidateCurrent(epoch, owner), !Task.isCancelled else { return }
+            nativeChatState[peer] = state
+        } catch { if candidateCurrent(epoch, owner), !Task.isCancelled { errorMessage = error.localizedDescription } }
+    }
+    func waitNativeState(peer: String, epoch: Int) async -> Bool {
+        let owner = activePersonaID
+        while nativeStateBusy.contains(peer) {
+            guard candidateCurrent(epoch, owner), !Task.isCancelled else { return false }
+            do { try await Task.sleep(for: .milliseconds(40)) } catch { return false }
+        }
+        return candidateCurrent(epoch, owner) && !Task.isCancelled
+    }
+    @discardableResult func changeNativeState(peer: String, change: SpyderNativeWalletBackend.LocalChange, requiredEpoch: Int? = nil) async -> Bool {
+        let epoch = cacheEpoch, owner = activePersonaID
+        guard candidateCurrent(epoch, owner), requiredEpoch == nil || requiredEpoch == epoch, !Task.isCancelled,
+              let native = SpyderMessengerCandidateRegistry.provider as? SpyderNativeWalletBackend else { return false }
+        while nativeStateBusy.contains(peer) {
+            guard candidateCurrent(epoch, owner), !Task.isCancelled else { return false }
+            do { try await Task.sleep(for: .milliseconds(40)) } catch { return false }
+        }
+        guard candidateCurrent(epoch, owner), !Task.isCancelled else { return false }
+        nativeStateBusy.insert(peer)
+        defer { if candidateCurrent(epoch, owner) { nativeStateBusy.remove(peer) } }
+        do {
+            let state = try await native.changeLocal(peer: peer, change: change)
+            guard candidateCurrent(epoch, owner), !Task.isCancelled else { return false }
+            nativeChatState[peer] = state; return true
+        } catch { if candidateCurrent(epoch, owner), !Task.isCancelled { errorMessage = error.localizedDescription }; return false }
+    }
+    enum NativeAction { case edit(String, UInt64, String), reaction(String?, UInt64, String), hide }
+    @discardableResult func nativeAction(peer: String, message: SpyderServerMessage, action: NativeAction, requiredEpoch: Int) async -> Bool {
+        let epoch = cacheEpoch, owner = activePersonaID
+        guard requiredEpoch == epoch, candidateCurrent(epoch, owner), !Task.isCancelled, message.verified,
+              messageByPeer[peer]?.contains(where: { $0.id == message.id && $0.verified && $0.sender_id == message.sender_id }) == true, !nativeActionBusy.contains(peer),
+              let native = SpyderMessengerCandidateRegistry.provider as? SpyderNativeWalletBackend else { return false }
+        nativeActionBusy.insert(peer)
+        defer { if candidateCurrent(epoch, owner) { nativeActionBusy.remove(peer) } }
+        do {
+            switch action {
+            case .edit(let text, let revision, let clientID):
+                guard isOutgoing(message), message.hasAttachment != true,
+                      let current = messageByPeer[peer]?.first(where: { $0.id == message.id }),
+                      (current.editRevision ?? 0) == (message.editRevision ?? 0) else {
+                    errorMessage = "Сообщение изменилось. Откройте редактирование снова."; return false
+                }
+                try await native.editMessage(peer: peer, target: message.id, text: text, revision: revision, clientID: clientID)
+            case .reaction(let emoji, let revision, let clientID):
+                guard let current = messageByPeer[peer]?.first(where: { $0.id == message.id }),
+                      (current.localReactionRevision ?? 0) == (message.localReactionRevision ?? 0) else { return false }
+                try await native.reactMessage(peer: peer, target: message.id, emoji: emoji, revision: revision, clientID: clientID)
+            case .hide: try await native.hideMessage(peer: peer, id: message.id)
+            }
+            guard candidateCurrent(epoch, owner), !Task.isCancelled else { return false }
+            await loadMessages(peer: peer); await refreshNativeState(peer: peer); await loadConversationSummaries()
+            return candidateCurrent(epoch, owner) && !Task.isCancelled
+        } catch { if candidateCurrent(epoch, owner), !Task.isCancelled { errorMessage = error.localizedDescription }; return false }
+    }
     func isOutgoing(_ message: SpyderServerMessage) -> Bool { message.sender_id == (SpyderMessengerCutoverPolicy.candidate ? activePersonaID : identity?.id) }
 
     private func candidateCurrent(_ epoch: Int, _ owner: String?) -> Bool {

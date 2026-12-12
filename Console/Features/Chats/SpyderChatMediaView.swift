@@ -18,6 +18,32 @@ private func readAttachment(_ url: URL) throws -> Data {
     guard !data.isEmpty, data.count <= SpyderChatAttachment.maxBytes else { throw SpyderChatAttachment.Error.invalid }
     return data
 }
+/// Keep the native ABI bounded while allowing ordinary camera photos. Large
+/// videos/documents are never truncated or silently converted.
+private func pickedPhoto(_ url: URL) throws -> (Data, String) {
+    let limit = SpyderNativeAttachmentInfo.maxBytes
+    if let original = try? readAttachment(url), original.count <= limit {
+        let ext = url.pathExtension.lowercased()
+        return (original, "photo." + (ext.isEmpty ? "jpg" : ext))
+    }
+    let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+    guard (1...32 * 1024 * 1024).contains(size),
+          let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+          let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+          let width = properties[kCGImagePropertyPixelWidth] as? Double, let height = properties[kCGImagePropertyPixelHeight] as? Double,
+          width > 0, height > 0, width * height <= 64_000_000 else { throw SpyderChatAttachment.Error.invalid }
+    for pixels in [2048, 1600, 1280, 960] {
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: pixels, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary) else { continue }
+        for quality in [0.82, 0.64, 0.46] {
+            let buffer = NSMutableData()
+            guard let destination = CGImageDestinationCreateWithData(buffer as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil) else { continue }
+            CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+            if CGImageDestinationFinalize(destination), buffer.length > 0, buffer.length <= limit { return (Data(referencing: buffer), "photo.jpg") }
+        }
+    }
+    throw SpyderChatAttachment.Error.invalid
+}
 private func safeImage(_ data: Data) -> UIImage? {
     guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -34,10 +60,11 @@ private func temporaryFolder() throws -> URL {
 }
 private struct SpyderPickedMedia: Transferable {
     let bytes: Data; let name: String; let kind: SpyderChatAttachment.Kind
+    let clientID = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(importedContentType: .image) { file in
-            let ext = file.file.pathExtension.lowercased()
-            return Self(bytes: try readAttachment(file.file), name: "photo." + (ext.isEmpty ? "jpg" : ext), kind: .photo)
+            let (data, name) = try pickedPhoto(file.file)
+            return Self(bytes: data, name: name, kind: .photo)
         }
         FileRepresentation(importedContentType: .movie) { file in
             let ext = file.file.pathExtension.lowercased()
@@ -66,12 +93,13 @@ struct SpyderChatMediaComposer: View {
     @State private var job: Task<Void, Never>?
     @State private var generation = UUID()
     @State private var started: Date?
+    @State private var previewPlayer: AVAudioPlayer?
     private var validScope: Bool { phase == .active && owner != nil && owner == chat.activePersonaID && server == chat.serverAddress }
     var body: some View {
         NavigationStack {
             List {
-                if checkingTransport { ProgressView("Проверяем сервер вложений…") }
-                else if !transportReady { Text("Сервер вложений недоступен. Требуется обновление Spyder Chat.").font(.footnote) }
+                if checkingTransport { ProgressView("Проверяем доступность вложений…") }
+                else if !transportReady { Text("Вложения сейчас недоступны. Проверьте подключение.").font(.footnote) }
                 Section {
                     PhotosPicker(selection: $picked, matching: .any(of: [.images, .videos])) { Label("Фото или видео", systemImage: "photo.on.rectangle") }.disabled(!transportReady || busy || recorder != nil || pending != nil)
                     Button { selecting = true } label: { Label("Выбрать файл", systemImage: "doc") }.disabled(!transportReady || busy || recorder != nil || pending != nil)
@@ -83,26 +111,39 @@ struct SpyderChatMediaComposer: View {
                     } else {
                         Button { startRecording() } label: { Label("Записать голосовое", systemImage: "mic") }.disabled(!transportReady || busy || pending != nil)
                     }
-                } footer: { Text("Devnet: до 2 МиБ на файл, не более 8 вложений за период хранения (7 дней). Видео большого размера пока не поддерживается.") }
+                } footer: { Text(LocalizedStringKey(chat.usesCandidateEvents ? "До 1 МиБ на файл. Получение данных требует доступности устройства отправителя. Крупные вложения пока не поддерживаются." : "Devnet: до 2 МиБ на файл, не более 8 вложений за 7 дней.")) }
                 if let pending {
                     Section("Готово к отправке") {
                         Label(pending.name, systemImage: pending.kind.icon).lineLimit(2)
                         Text(ByteCountFormatter.string(fromByteCount: Int64(pending.bytes.count), countStyle: .file)).foregroundStyle(.secondary)
-                        Button("Отправить") { send(pending) }.disabled(!transportReady || busy || !validScope)
-                        Button("Отменить выбор", role: .cancel) { self.pending = nil }.disabled(busy)
+                        if pending.kind == .photo, let image = safeImage(pending.bytes) {
+                            Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 180)
+                        }
+                        if pending.kind == .audio {
+                            Button(LocalizedStringKey(previewPlayer?.isPlaying == true ? "Остановить" : "Прослушать")) { previewVoice(pending.bytes) }.disabled(busy)
+                        }
+                        Button("Отправить") { send(pending) }.disabled(!transportReady || busy || !validScope || pending.bytes.count > chat.attachmentLimit)
+                        if pending.bytes.count > chat.attachmentLimit { Text("Файл превышает допустимый размер.").foregroundStyle(.secondary) }
+                        Button("Отменить выбор", role: .cancel) { stopPreview(); self.pending = nil }.disabled(busy)
                     }
                 }
                 if busy { ProgressView("Обработка…") }
+                if chat.usesCandidateEvents, pending != nil { Text("Фотографии могут быть сжаты. Отправка означает сохранение в защищённой очереди, а не доставку собеседнику.").font(.footnote).foregroundStyle(.secondary) }
                 if let error { Text(error).font(.footnote).foregroundStyle(.secondary) }
             }.navigationTitle("Вложения").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }
             .fileImporter(isPresented: $selecting, allowedContentTypes: [.data]) { result in
                 guard validScope, !busy, recorder == nil else { return }
                 do { let url = try result.get(); let granted = url.startAccessingSecurityScopedResource(); defer { if granted { url.stopAccessingSecurityScopedResource() } }
-                    let data = try readAttachment(url)
                     let type = UTType(filenameExtension: url.pathExtension)
                     let kind: SpyderChatAttachment.Kind = type?.conforms(to: .image) == true ? .photo : type?.conforms(to: .movie) == true ? .video : type?.conforms(to: .audio) == true ? .audio : .document
-                    pending = .init(bytes: data, name: String(url.lastPathComponent.prefix(100)), kind: kind); error = nil
+                    if kind == .photo, chat.usesCandidateEvents {
+                        let (data, name) = try pickedPhoto(url)
+                        pending = .init(bytes: data, name: name, kind: .photo)
+                    } else {
+                        pending = .init(bytes: try readAttachment(url), name: String(url.lastPathComponent.prefix(100)), kind: kind)
+                    }
+                    error = nil
                 } catch { self.error = error.localizedDescription }
             }
             .onChange(of: picked) { _, item in
@@ -120,13 +161,15 @@ struct SpyderChatMediaComposer: View {
             .onDisappear { reset() }
             .onChange(of: chat.activePersonaID) { _, _ in reset(); dismiss() }
             .onChange(of: chat.serverAddress) { _, _ in reset(); dismiss() }
+            .onChange(of: chat.candidateMessageEpoch) { old, new in if chat.usesCandidateEvents, old != new { reset(); dismiss() } }
             .onChange(of: phase) { _, value in if value == .background { reset(); dismiss() } }
         }
     }
     private func send(_ media: SpyderPickedMedia) {
-        guard validScope, !busy else { return }; let token = generation; busy = true; error = nil
+        guard validScope, !busy, media.bytes.count <= chat.attachmentLimit else { return }; let token = generation; busy = true; error = nil
+        stopPreview()
         job = Task {
-            do { try await chat.sendAttachment(to: peer, data: media.bytes, kind: media.kind, name: media.name)
+            do { try await chat.sendAttachment(to: peer, data: media.bytes, kind: media.kind, name: media.name, clientID: media.clientID)
                 guard token == generation, validScope else { return }; pending = nil; busy = false; dismiss()
             } catch { if token == generation { self.error = error.localizedDescription; busy = false } }
         }
@@ -161,7 +204,24 @@ struct SpyderChatMediaComposer: View {
         if let folder { try? FileManager.default.removeItem(at: folder) }; folder = nil
         if hadAudio { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
     }
-    private func reset() { generation = UUID(); job?.cancel(); job = nil; pending = nil; picked = nil; busy = false; stopRecording() }
+    private func previewVoice(_ data: Data) {
+        guard validScope else { return }
+        if previewPlayer?.isPlaying == true { stopPreview(); return }
+        stopPreview()
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback)
+            try AVAudioSession.sharedInstance().setActive(true)
+            let player = try AVAudioPlayer(data: data)
+            guard player.play() else { throw SpyderChatAttachment.Error.invalid }
+            previewPlayer = player
+        } catch { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation); self.error = error.localizedDescription }
+    }
+    private func stopPreview() {
+        guard let previewPlayer else { return }
+        previewPlayer.stop(); self.previewPlayer = nil
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+    private func reset() { stopPreview(); generation = UUID(); job?.cancel(); job = nil; pending = nil; picked = nil; busy = false; stopRecording() }
 }
 
 /// Never automatically downloads, plays, opens links, or writes received bytes.
@@ -169,7 +229,7 @@ struct SpyderChatMediaPreview: View {
     @EnvironmentObject private var chat: SpyderChatStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
-    let item: SpyderChatAttachment
+    let item: SpyderChatAttachment?
     let message: SpyderServerMessage
     let peer: String
     @State private var data: Data?
@@ -181,21 +241,51 @@ struct SpyderChatMediaPreview: View {
     @State private var server = ""
     @State private var job: Task<Void, Never>?
     @State private var busy = false
+    @State private var chunksDone = 0
+    @State private var chunksTotal = 0
+    @State private var generation = UUID()
+    private var kind: SpyderChatAttachment.Kind {
+        if let item { return item.kind }
+        switch message.nativeAttachment?.kind { case "photo": return .photo; case "video": return .video; case "voice": return .audio; default: return .document }
+    }
+    private var filename: String { item?.name ?? message.nativeAttachment?.filename ?? "" }
+    private var byteCount: Int { item?.count ?? message.nativeAttachment?.bytes ?? 0 }
     private var scope: Bool { phase == .active && owner != nil && owner == chat.activePersonaID && server == chat.serverAddress }
     var body: some View {
         NavigationStack {
             VStack(spacing: 18) {
-                Label(item.kind.title, systemImage: item.kind.icon).font(.headline)
-                Text(item.name).lineLimit(2); Text(ByteCountFormatter.string(fromByteCount: Int64(item.count), countStyle: .file)).font(.caption).foregroundStyle(.secondary)
+                Label(LocalizedStringKey(kind.title), systemImage: kind.icon).font(.headline)
+                Text(filename).lineLimit(2); Text(ByteCountFormatter.string(fromByteCount: Int64(byteCount), countStyle: .file)).font(.caption).foregroundStyle(.secondary)
                 if let data {
-                    if item.kind == .photo {
+                    if kind == .photo {
                         if let image = safeImage(data) { Image(uiImage: image).resizable().scaledToFit() }
                         else { Text("Изображение не поддерживается или слишком большое.") }
-                    } else if item.kind == .audio {
-                        Button("Воспроизвести") { play(data) }; Button("Остановить") { stopPlayback() }
+                    } else if kind == .audio {
+                        if let player {
+                            TimelineView(.periodic(from: Date(), by: 0.25)) { _ in
+                                VStack {
+                                    Slider(value: Binding(get: { player.currentTime }, set: { player.currentTime = $0 }), in: 0...max(player.duration, 0.01))
+                                    Text("\(Int(player.currentTime)) / \(Int(player.duration)) с").monospacedDigit().font(.caption)
+                                    Button(LocalizedStringKey(player.isPlaying ? "Пауза" : "Продолжить")) {
+                                        if player.isPlaying { player.pause() }
+                                        else { if player.currentTime >= player.duration { player.currentTime = 0 }; _ = player.play() }
+                                    }
+                                }
+                            }
+                            HStack {
+                                Button("1×") { player.rate = 1 }
+                                Button("1.5×") { player.rate = 1.5 }
+                                Button("2×") { player.rate = 2 }
+                            }.buttonStyle(.bordered)
+                            Button("Остановить") { stopPlayback() }
+                        } else { Button("Воспроизвести") { play(data) } }
                     } else if let file { SpyderQuickLook(url: file) }
                     else { Button("Открыть локальный просмотр") { openFile(data) } }
-                } else if busy { ProgressView("Загрузка и проверка…") }
+                } else if busy {
+                    if chunksTotal > 0 { ProgressView(value: Double(chunksDone), total: Double(chunksTotal)) { Text("Получено \(chunksDone) из \(chunksTotal) блоков") } }
+                    else { ProgressView("Загрузка и проверка…") }
+                    Button("Отменить загрузку") { clear() }
+                }
                 else { Button("Загрузить и расшифровать") { download() }.disabled(!scope) }
                 if let error { Text(error).font(.footnote).foregroundStyle(.secondary) }
             }.padding().navigationTitle("Вложение").navigationBarTitleDisplayMode(.inline)
@@ -205,14 +295,22 @@ struct SpyderChatMediaPreview: View {
                 .onChange(of: phase) { _, value in if value != .active { clear(); dismiss() } }
                 .onChange(of: chat.activePersonaID) { _, _ in clear(); dismiss() }
                 .onChange(of: chat.serverAddress) { _, _ in clear(); dismiss() }
+                .onChange(of: chat.candidateMessageEpoch) { old, new in if chat.usesCandidateEvents, old != new { clear(); dismiss() } }
         }
     }
     private func download() {
         guard scope, !busy else { return }; busy = true; error = nil
-        job = Task { do { let bytes = try await chat.downloadAttachment(item, message: message, peer: peer)
-                guard scope, !Task.isCancelled else { return }; data = bytes
-            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
-            busy = false
+        let token = generation
+        job = Task {
+            defer { if token == generation { busy = false } }
+            do {
+                let bytes: Data
+                if let item { bytes = try await chat.downloadAttachment(item, message: message, peer: peer) }
+                else { bytes = try await chat.downloadNativeAttachment(message: message, peer: peer) { done, total in
+                    guard token == generation else { return }; chunksDone = done; chunksTotal = total
+                } }
+                guard scope, token == generation, !Task.isCancelled else { return }; data = bytes
+            } catch { if token == generation, !Task.isCancelled { self.error = error.localizedDescription } }
         }
     }
     private func play(_ data: Data) {
@@ -222,6 +320,7 @@ struct SpyderChatMediaPreview: View {
             try AVAudioSession.sharedInstance().setCategory(.playback)
             try AVAudioSession.sharedInstance().setActive(true)
             let next = try AVAudioPlayer(data: data)
+            next.enableRate = true
             guard next.play() else { throw SpyderChatAttachment.Error.invalid }
             player = next
         } catch {
@@ -236,7 +335,7 @@ struct SpyderChatMediaPreview: View {
     }
     private func openFile(_ data: Data) {
         guard scope else { return }; do {
-            let ext = (item.name as NSString).pathExtension.lowercased()
+            let ext = (filename as NSString).pathExtension.lowercased()
             let allowed = ["pdf", "txt", "rtf", "csv", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "mov", "mp4", "m4v"]
             guard allowed.contains(ext) else { throw SpyderChatAttachment.Error.invalid }
             let dir = try temporaryFolder(); folder = dir
@@ -244,7 +343,7 @@ struct SpyderChatMediaPreview: View {
             try data.write(to: url, options: [.atomic, .completeFileProtection]); file = url
         } catch { self.error = error.localizedDescription }
     }
-    private func clear() { job?.cancel(); job = nil; stopPlayback(); busy = false; data = nil; file = nil; if let folder { try? FileManager.default.removeItem(at: folder) }; folder = nil }
+    private func clear() { generation = UUID(); job?.cancel(); job = nil; stopPlayback(); chunksDone = 0; chunksTotal = 0; busy = false; data = nil; file = nil; if let folder { try? FileManager.default.removeItem(at: folder) }; folder = nil }
 }
 private struct SpyderQuickLook: UIViewControllerRepresentable {
     let url: URL
