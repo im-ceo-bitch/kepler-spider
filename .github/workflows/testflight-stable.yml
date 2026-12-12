@@ -1,28 +1,7 @@
-name: Spider Messenger - TestFlight Manual Signing
+name: Spider Messenger - TestFlight
 
 on:
-  workflow_dispatch:
-    inputs:
-      preflight_only:
-        description: 'Validate signing certificate, profile and Apple API (no archive or upload)'
-        type: boolean
-        default: false
-      compile_only:
-        description: 'Unsigned native engine compile/link check (no Apple credentials or network config required)'
-        type: boolean
-        default: true
-      upload_internal_pilot:
-        description: 'Upload only for internal TestFlight testing (not App Store approval)'
-        type: boolean
-        default: false
-      use_intel:
-        description: 'Use Intel runner only for compatibility troubleshooting'
-        type: boolean
-        default: false
-      clean_build:
-        description: 'Ignore all workflow caches and disable compilation caching'
-        type: boolean
-        default: false
+  workflow_dispatch: {}
 
 permissions:
   contents: read
@@ -34,40 +13,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  native_compile:
-    name: Compile and verify native Messenger engine (unsigned)
-    if: ${{ inputs.compile_only && !inputs.preflight_only }}
-    runs-on: ${{ inputs.use_intel && 'macos-26-intel' || 'macos-26' }}
-    timeout-minutes: 110
-    steps:
-      - uses: actions/checkout@v4
-      - name: Select Xcode and install build tools
-        shell: bash
-        run: |
-          set -euo pipefail
-          XCODE_APP=/Applications/Xcode_26.6.app
-          test -d "$XCODE_APP/Contents/Developer"
-          export DEVELOPER_DIR="$XCODE_APP/Contents/Developer"
-          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
-          xcodebuild -version
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-          for dep in protobuf cmake ninja xcodegen libsodium; do
-            brew list --versions "$dep" >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install "$dep"
-          done
-      - name: Current source and Rust tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 -m unittest discover -s ci/tests -v
-          bash ci/verify_messenger_testflight.sh local
-          bash ci/verify_messenger_testflight.sh rust
-      - name: Native iPhone compile and ABI link
-        run: python3 modules/spyder-communication/tools/build_apple_candidate.py --platform device
   testflight:
-    if: ${{ !inputs.compile_only || inputs.preflight_only }}
+
     name: Archive and upload Spider Messenger to TestFlight
-    runs-on: ${{ inputs.use_intel && 'macos-26-intel' || 'macos-26' }}
+    runs-on: macos-26
     timeout-minutes: 110
     defaults:
       run:
@@ -83,10 +32,23 @@ jobs:
       - name: Check out Spider Messenger
         uses: actions/checkout@v4
 
+      - name: Check required Messenger distribution configuration
+        env:
+          SPYDER_MESSENGER_NETWORK_JSON: ${{ secrets.SPYDER_MESSENGER_NETWORK_JSON }}
+          SPYDER_SIGNAL_DISTRIBUTION_APPROVED: ${{ vars.SPYDER_SIGNAL_DISTRIBUTION_APPROVED }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$SPYDER_MESSENGER_NETWORK_JSON" ]]; then
+            echo '::error::Missing SPYDER_MESSENGER_NETWORK_JSON: supply reviewed real network config'; exit 1
+          fi
+          if [[ "$SPYDER_SIGNAL_DISTRIBUTION_APPROVED" != true ]]; then
+            echo '::error::libsignal distribution license review required before TestFlight upload'; exit 1
+          fi
+
       - name: Select Xcode 26.6 and identify cache toolchain
         id: toolchain
         env:
-          EXPECTED_ARCH: ${{ inputs.use_intel && 'x86_64' || 'arm64' }}
+          EXPECTED_ARCH: arm64
         run: |
           set -euo pipefail
           test "$(uname -m)" = "$EXPECTED_ARCH" || { echo '::error::Unexpected macOS runner architecture'; exit 1; }
@@ -321,7 +283,6 @@ jobs:
           echo 'Manual signing assets verified.' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Verify source and run unit tests
-        if: ${{ !inputs.preflight_only }}
         run: |
           set -euo pipefail
           test -s project.yml
@@ -339,14 +300,12 @@ jobs:
       # compilation cache; never cache a signed .app, archive, keychain or profile.
       # Exact toolchain/SDK/OS/architecture boundaries; no stale cross-toolchain fallback.
       - name: Cache Swift package dependencies
-        if: ${{ !inputs.preflight_only && !inputs.clean_build }}
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/SpyderSourcePackages
           key: spyder-spm-v2-${{ runner.arch }}-${{ steps.toolchain.outputs.cache_id }}-${{ hashFiles('project.yml', 'Packages/**/Package.swift', '**/Package.resolved') }}
 
       - name: Cache Xcode compilation results
-        if: ${{ !inputs.preflight_only && !inputs.clean_build }}
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/SpyderDerivedData/CompilationCache.noindex
@@ -355,7 +314,6 @@ jobs:
             spyder-cas-v2-${{ runner.arch }}-${{ steps.toolchain.outputs.cache_id }}-${{ hashFiles('project.yml', 'Packages/**/Package.swift', '**/Package.resolved') }}-
 
       - name: Install native Messenger build tools
-        if: ${{ !inputs.preflight_only }}
         run: |
           set -euo pipefail
           rustup toolchain install stable --profile minimal
@@ -366,20 +324,11 @@ jobs:
           bash ci/verify_messenger_testflight.sh rust
 
       - name: Generate Xcode project
-        if: ${{ !inputs.preflight_only }}
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           SPYDER_MESSENGER_NETWORK_JSON: ${{ secrets.SPYDER_MESSENGER_NETWORK_JSON }}
-          SPYDER_SIGNAL_DISTRIBUTION_APPROVED: ${{ vars.SPYDER_SIGNAL_DISTRIBUTION_APPROVED }}
-          UPLOAD_INTERNAL_PILOT: ${{ inputs.upload_internal_pilot }}
         run: |
           set -euo pipefail
-          if [[ "$UPLOAD_INTERNAL_PILOT" == true && "$SPYDER_SIGNAL_DISTRIBUTION_APPROVED" != true ]]; then
-            echo '::error::libsignal distribution license review required before TestFlight upload'; exit 1
-          fi
-          if [[ -z "$SPYDER_MESSENGER_NETWORK_JSON" ]]; then
-            echo '::error::Missing SPYDER_MESSENGER_NETWORK_JSON: supply reviewed real network config'; exit 1
-          fi
           if ! command -v xcodegen >/dev/null 2>&1; then
             HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
           fi
@@ -407,12 +356,11 @@ jobs:
           # Archive resolves packages itself; no separate xcodebuild -list pass.
 
       - name: Compile and archive iOS Release
-        if: ${{ !inputs.preflight_only }}
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-          SPYDER_COMPILATION_CACHE: ${{ inputs.clean_build && 'NO' || 'YES' }}
+          SPYDER_COMPILATION_CACHE: "YES"
         run: |
           set -euo pipefail
           # Sign the archive using the already verified local distribution identity.
@@ -442,7 +390,6 @@ jobs:
           echo "iOS Release compiled and archived: $APP_VERSION ($BUILD_NUMBER)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Validate archive before Apple upload
-        if: ${{ !inputs.preflight_only }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -473,7 +420,6 @@ jobs:
           PY
 
       - name: Prepare manual signing export configuration
-        if: ${{ !inputs.preflight_only }}
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
@@ -484,6 +430,7 @@ jobs:
           options = {
               'method': 'app-store-connect',
               'destination': 'export',
+              'testFlightInternalTestingOnly': True,
               'signingStyle': 'manual',
               'signingCertificate': os.environ['SIGN_CERT_SHA1'],
               'provisioningProfiles': {os.environ['BUNDLE_ID']: os.environ['PROFILE_UUID']},
@@ -498,7 +445,6 @@ jobs:
           plutil -lint "$RUNNER_TEMP/SpyderExportOptions.plist"
 
       - name: Export locally signed IPA
-        if: ${{ !inputs.preflight_only }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/SpyderExport"
@@ -512,7 +458,6 @@ jobs:
           echo "SPYDER_IPA=${files[0]}" >> "$GITHUB_ENV"
 
       - name: Upload signed IPA to App Store Connect (internal pilot only)
-        if: ${{ !inputs.preflight_only && inputs.upload_internal_pilot }}
         env:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
