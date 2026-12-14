@@ -1,6 +1,6 @@
 //! Pinned, independently operated relay infrastructure. Contacts are resolved
 //! by verified device bindings, not untrusted public DHT identity records.
-use libp2p::{core::transport::ListenerId, multiaddr::Protocol, Multiaddr, PeerId, Swarm};
+use libp2p::{core::transport::ListenerId, multiaddr::Protocol, swarm::{ConnectionId, dial_opts::{DialOpts, PeerCondition}}, Multiaddr, PeerId, Swarm};
 use std::{collections::HashSet, time::{Duration, Instant}};
 use crate::transport::{self, Behaviour};
 
@@ -32,7 +32,7 @@ pub fn checked_peer_address(mut addr: Multiaddr, peer: PeerId) -> Result<Multiad
     if !direct_endpoint(&addr.iter().collect::<Vec<_>>()) { return Err("invalid direct address".into()); }
     Ok(addr)
 }
-struct Relay { peer: PeerId, endpoint: Multiaddr, listener: Option<ListenerId>, retry: Instant }
+struct Relay { peer: PeerId, endpoint: Multiaddr, listener: Option<ListenerId>, direct: HashSet<ConnectionId>, retry: Instant }
 #[derive(Default)]
 pub struct DirectNetwork { relays: Vec<Relay> }
 impl DirectNetwork {
@@ -47,7 +47,7 @@ impl DirectNetwork {
             if peer == own || !seen.insert(peer) || !direct_endpoint(&endpoint.iter().collect::<Vec<_>>()) {
                 return Err("invalid or duplicate relay endpoint".into());
             }
-            relays.push(Relay { peer, endpoint, listener: None, retry: Instant::now() });
+            relays.push(Relay { peer, endpoint, listener: None, direct: HashSet::new(), retry: Instant::now() });
         }
         Ok(Self { relays })
     }
@@ -59,10 +59,42 @@ impl DirectNetwork {
             if relay.listener.is_some() || now < relay.retry { continue; }
             relay.retry = now + RETRY;
             let base = relay.endpoint.clone().with(Protocol::P2p(relay.peer));
+            // Establish the pinned, authenticated direct connection first. A
+            // concurrent DHT dial can otherwise reject libp2p's reservation dial.
+            if relay.direct.is_empty() {
+                let _ = swarm.dial(DialOpts::peer_id(relay.peer)
+                    .condition(PeerCondition::NotDialing)
+                    .addresses(vec![relay.endpoint.clone()]).build());
+                continue;
+            }
+            relay.listener = swarm.listen_on(base.with(Protocol::P2pCircuit)).ok();
+        }
+    }
+    /// Call only for a non-relayed, authenticated Swarm connection.
+    pub fn connected(&mut self, swarm: &mut Swarm<Behaviour>, peer: PeerId, id: ConnectionId) {
+        if let Some(relay) = self.relays.iter_mut().find(|r| r.peer == peer) {
+            let first = relay.direct.is_empty();
+            relay.direct.insert(id);
+            if first && relay.listener.is_none() { relay.retry = Instant::now(); }
+        }
+        self.maintain(swarm);
+    }
+    /// Remove the stale listener even if the library never emits ListenerClosed.
+    pub fn disconnected(&mut self, swarm: &mut Swarm<Behaviour>, peer: PeerId, id: ConnectionId) {
+        if let Some(relay) = self.relays.iter_mut().find(|r| r.peer == peer) {
+            if relay.direct.remove(&id) && relay.direct.is_empty() {
+                if let Some(listener) = relay.listener.take() { swarm.remove_listener(listener); }
+                relay.retry = Instant::now() + RETRY;
+            }
+        }
+    }
+    /// Start discovery only after libp2p confirms the reservation; never
+    /// publish user identity/contact addresses into the public DHT.
+    pub fn reservation_ready(&mut self, swarm: &mut Swarm<Behaviour>, peer: PeerId) {
+        if let Some(relay) = self.relays.iter().find(|r| r.peer == peer && r.listener.is_some() && !r.direct.is_empty()) {
             swarm.add_peer_address(relay.peer, relay.endpoint.clone());
             swarm.behaviour_mut().discovery.add_address(&relay.peer, relay.endpoint.clone());
             let _ = swarm.behaviour_mut().discovery.bootstrap();
-            relay.listener = swarm.listen_on(base.with(Protocol::P2pCircuit)).ok();
         }
     }
     pub fn closed(&mut self, id: ListenerId) {

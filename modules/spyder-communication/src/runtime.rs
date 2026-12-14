@@ -212,7 +212,8 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
     pub(crate) fn take_incoming(&mut self)->Option<(PeerId,Incoming)>{self.incoming.pop_front()}
     pub(crate) async fn process_network(&mut self,event:SwarmEvent<BehaviourEvent>,now:u64)->R<Option<(PeerId,Incoming)>>{
         match event {
-            SwarmEvent::ConnectionEstablished{peer_id,num_established,..}=>{
+            SwarmEvent::ConnectionEstablished{peer_id,num_established,connection_id,endpoint,..}=>{
+                if !endpoint.is_relayed() { self.direct_network.connected(&mut self.swarm,peer_id,connection_id); }
                 // Only first authenticated connection to a known, currently
                 // verified peer wakes its journal; extra circuits do not.
                 if num_established.get()==1 {
@@ -222,6 +223,12 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
                     }
                 }
                 Ok(None)
+            },
+            SwarmEvent::ConnectionClosed{peer_id,connection_id,..}=>{
+                self.direct_network.disconnected(&mut self.swarm,peer_id,connection_id);Ok(None)
+            },
+            SwarmEvent::Behaviour(BehaviourEvent::Relay(libp2p::relay::client::Event::ReservationReqAccepted{relay_peer_id,renewal:false,..}))=>{
+                self.direct_network.reservation_ready(&mut self.swarm,relay_peer_id);Ok(None)
             },
             SwarmEvent::ListenerClosed{listener_id,..}=>{self.direct_network.closed(listener_id);Ok(None)},
             SwarmEvent::Behaviour(BehaviourEvent::Messages(NetworkEvent::Message{peer,message,..}))=>match message {
