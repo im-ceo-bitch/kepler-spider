@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "candidate": "spyder-platform-ios-block01-08",
+  "production_ready": false,
+  "gates": [
+    {"id":"apple_archive","state":"blocked","reason":"Xcode SDK compile/link, signed archive, installed app and physical device tests are not available in this environment."},
+    {"id":"native_web_gateway","state":"blocked","reason":"Web v07 snapshot lacks 31 of 35 iOS operations; four shared operations require contract review. No production endpoints or OAuth/Passkey provider configuration have been verified."},
+    {"id":"genesis_network","state":"blocked","reason":"Verified registry, sponsorship, finality, trusted devices, name registration and restart on the deployed network must be tested."},
+    {"id":"recovery_migration","state":"blocked","reason":"Local compatibility checks are not physical Keychain/Pass upgrade, recovery, account switching or cross-platform identity linking acceptance."},
+    {"id":"spaces_cards_signature","state":"blocked","reason":"Local source flows exist; actual publication, role enforcement, NFC link lifecycle, signature receipts and revocation require the real scoped gateway and end-to-end verification."},
+    {"id":"communication","state":"blocked","reason":"Rust compilation, direct P2P/relay/mailbox, APNs and offline first-contact delivery on two real devices require live acceptance."},
+    {"id":"privacy_security_commercial","state":"blocked","reason":"Independent security/licensing review, app privacy labels and SDK manifests, support, account deletion and applicable legal/public policies require review before submission."},
+    {"id":"nfc_wallet","state":"deferred","reason":"Physical NFC write and Apple Wallet signed passes not accepted or advertised as ready."},
+    {"id":"calls","state":"deferred","reason":"Real calling implementation not accepted; hidden in candidate."},
+    {"id":"groups_finance","state":"deferred","reason":"Excluded from this release scope by product decision."}
+  ]
+}

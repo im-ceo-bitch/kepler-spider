@@ -44,7 +44,10 @@ class Block07(unittest.TestCase):
         view = read('Console/Features/SpyderID/SpyderUnifiedIdentityView.swift')
         self.assertIn('loadedAccount == access.identityTicket?.rootAccountID', view)
         self.assertIn('loadedEpoch == access.identitySessionEpoch', view)
-        self.assertIn('profileKey(account: account)', view)
+        policy = read('Console/Features/SpyderID/SpyderIdentityProfilePolicy.swift')
+        self.assertIn('SpyderIdentityProfilePolicy.save(account: account, expected: baseline', view)
+        self.assertIn('profileKey(account: account)', policy)
+        self.assertIn('guard current == expected', policy)
         self.assertIn('Name and bio are not published to the network yet.', view)
         self.assertIn('This is not a network-wide identity ban.', view)
 

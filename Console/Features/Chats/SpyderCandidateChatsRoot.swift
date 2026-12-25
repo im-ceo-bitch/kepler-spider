@@ -11,6 +11,8 @@ import VisionKit
 @MainActor struct SpyderCandidateChatsRoot: View {
     @EnvironmentObject private var chat: SpyderChatStore
     @EnvironmentObject private var access: WalletAccess
+    @AppStorage(SpiderGenesisPolicy.pendingKey) private var pendingAccount = ""
+    @AppStorage(SpiderGenesisPolicy.deferredKey) private var deferredAccount = ""
     @Environment(\.scenePhase) private var phase
     @Environment(\.locale) private var locale
     let isActive: Bool
@@ -33,7 +35,7 @@ import VisionKit
     @State private var resumePeer: String?
 
     private var ready: Bool {
-        chat.candidateReady && access.unlocked && access.sessionReady && access.identityTicket?.identityID == chat.activePersonaID
+        pendingAccount.isEmpty && chat.isCandidateReady(for: access.identityTicket) && access.unlocked && access.sessionReady && access.identityTicket?.identityID == chat.activePersonaID
     }
     private var contacts: [SpyderChatPerson] {
         chat.contacts.filter { person in
@@ -80,7 +82,8 @@ import VisionKit
             }
             .navigationDestination(for: WalletContact.self) { contact in
                 if permits(contact.id) {
-                    ChatDetailView(contact: contact, onBack: { if !path.isEmpty { path.removeLast() } }, initialMessageID: initialMessage)
+                    ChatDetailView(contact: contact, onBack: { if !path.isEmpty { path.removeLast() } }, initialMessageID: initialMessage, runtimeEpoch: chat.candidateMessageEpoch)
+                        .id(chat.candidateMessageEpoch)
                         .environment(\.spyderChatSectionActive, isActive && !directory)
                         .toolbar(.hidden, for: .tabBar)
                 } else {
@@ -115,6 +118,12 @@ import VisionKit
         .onChange(of: ready) { _, value in if value { restoreRoute(); consumeInvite() } else { suspendRoute() } }
         .onChange(of: chat.contacts.map(\.id)) { _, _ in restoreRoute() }
         .onChange(of: phase) { _, value in if value != .active { suspendRoute() } else { restoreRoute(); consumeInvite() } }
+        .onChange(of: access.identitySessionEpoch) { _, _ in
+            // Resume only the same canonical owner after a background pause.
+            // Never carry a directory/search sheet into a different session.
+            suspendRoute()
+            if resumeOwner != access.identityTicket?.identityID { clearResume() }
+        }
         .onChange(of: access.unlocked) { _, value in if !value { clearResume(); reset() } }
         .onChange(of: isActive) { _, value in if !value { clearResume(); reset() } else { consumeInvite() } }
         .onDisappear { clearResume(); reset(); onRootAvailability?(false) }
@@ -210,7 +219,14 @@ import VisionKit
     private var unavailable: some View {
         SIDPage {
             Label("Spider Messenger", systemImage: "message").font(.title2.bold())
-            if !SpyderMessengerCutoverPolicy.nativeLinked {
+            if let ticket = access.identityTicket, SpiderGenesisPolicy.destination(pending: pendingAccount, deferred: deferredAccount, authorizedAccount: ticket.rootAccountID) == .localHome {
+                Text(sidText("Чаты доступны после регистрации ID, устройства и имени в сети Spyder.", "Chats are available after ID, device and name registration on the Spyder network.", "Chat Spyder tarmog‘ida ID, qurilma va nom ro‘yxatdan o‘tgach ishlaydi."))
+                    .foregroundStyle(WalletTheme.secondary)
+                Button(sidText("Продолжить регистрацию", "Continue registration", "Ro‘yxatdan o‘tishni davom ettirish")) {
+                    guard access.isCurrentIdentity(ticket, active: phase == .active), pendingAccount == ticket.rootAccountID else { return }
+                    deferredAccount = ""
+                }.buttonStyle(SpyderActionButtonStyle())
+            } else if !SpyderMessengerCutoverPolicy.nativeLinked {
                 Text(SpyderMessengerCutoverPolicy.Failure.nativeNotLinked.localizedDescription)
                     .foregroundStyle(WalletTheme.secondary)
                 Text("Старый сервер сообщений отключён. Нужна сборка с Rust-движком.")
@@ -289,7 +305,7 @@ import VisionKit
     private var ownInvite: SpyderIdentityInvite? {
         guard current, let owner else { return nil }; return .init(name: chat.myUsername, identity: owner)
     }
-    private var current: Bool { phase == .active && access.unlocked && access.sessionReady && chat.candidateReady && owner != nil && owner == access.identityTicket?.identityID && owner == chat.activePersonaID }
+    private var current: Bool { phase == .active && access.unlocked && access.sessionReady && chat.isCandidateReady(for: access.identityTicket) && owner != nil && owner == access.identityTicket?.identityID && owner == chat.activePersonaID }
     var body: some View {
         NavigationStack {
             List {

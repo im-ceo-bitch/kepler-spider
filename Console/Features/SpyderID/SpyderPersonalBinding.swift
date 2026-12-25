@@ -57,3 +57,22 @@ struct SpyderPassOpenTicket {
         return initialBinding == nil && accounts == authorizedIDs
     }
 }
+
+/// In-memory ownership of a pending or published Pass open. This has no
+/// effect on the existing on-disk binding/owner record or encryption keys.
+struct SpyderPassWalletEpoch {
+    private(set) var epoch: UUID?
+    mutating func begin(_ current: UUID) { epoch = current }
+    /// Only the synchronous, already-verified publication callback may adopt
+    /// a new epoch (e.g. first legacy binding). A cancelled open cannot adopt.
+    mutating func adopt(initial: UUID, accepted: UUID) -> Bool {
+        guard epoch == initial else { return false }
+        epoch = accepted
+        return true
+    }
+    func matches(_ current: UUID?) -> Bool {
+        guard let current else { return false }
+        return epoch == current
+    }
+    mutating func clear() { epoch = nil }
+}

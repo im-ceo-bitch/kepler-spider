@@ -1,0 +1,244 @@
+{
+  "expected_paths": 29,
+  "shared_paths": 4,
+  "expected_operations": 35,
+  "counts": {
+    "missing": 31,
+    "review_required": 4,
+    "matched": 0
+  },
+  "operations": [
+    {
+      "path": "/api/v1/identity/browser/authorize",
+      "method": "GET",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/browser/exchange",
+      "method": "POST",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/device/challenge",
+      "method": "POST",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/device/exchange",
+      "method": "POST",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/session/logout",
+      "method": "POST",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/signatures",
+      "method": "GET",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/signatures",
+      "method": "POST",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/signatures/context",
+      "method": "GET",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/signatures/device/challenge",
+      "method": "POST",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/signatures/device/exchange",
+      "method": "POST",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/signatures/requests",
+      "method": "GET",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/signatures/requests",
+      "method": "POST",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/signatures/requests/{requestId}",
+      "method": "DELETE",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/signatures/{receiptId}",
+      "method": "DELETE",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/signatures/{receiptId}/complete",
+      "method": "POST",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/spaces",
+      "method": "GET",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/spaces",
+      "method": "POST",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/spaces/{spaceId}/archive",
+      "method": "POST",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/spaces/{spaceId}/assets",
+      "method": "POST",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/spaces/{spaceId}/assets/{assetId}",
+      "method": "GET",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/spaces/{spaceId}/cards",
+      "method": "GET",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/spaces/{spaceId}/cards",
+      "method": "POST",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/spaces/{spaceId}/cards/{cardId}",
+      "method": "DELETE",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/spaces/{spaceId}/draft",
+      "method": "GET",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/spaces/{spaceId}/draft",
+      "method": "PUT",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/spaces/{spaceId}/members",
+      "method": "GET",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/spaces/{spaceId}/members/{handle}",
+      "method": "DELETE",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/spaces/{spaceId}/members/{handle}",
+      "method": "PUT",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/spaces/{spaceId}/publish",
+      "method": "POST",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/spaces/{spaceId}/restore",
+      "method": "POST",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/api/v1/identity/spaces/{spaceId}/unpublish",
+      "method": "POST",
+      "state": "missing",
+      "differences": []
+    },
+    {
+      "path": "/v1/public/cards/{cardId}",
+      "method": "GET",
+      "state": "review_required",
+      "differences": [
+        "responses",
+        "servers",
+        "referenced_components"
+      ]
+    },
+    {
+      "path": "/v1/public/signatures/{receiptId}",
+      "method": "GET",
+      "state": "review_required",
+      "differences": [
+        "responses",
+        "servers",
+        "referenced_components"
+      ]
+    },
+    {
+      "path": "/v1/public/{handle}",
+      "method": "GET",
+      "state": "review_required",
+      "differences": [
+        "responses",
+        "servers",
+        "referenced_components"
+      ]
+    },
+    {
+      "path": "/v1/public/{handle}/{slug}/assets/{assetId}",
+      "method": "GET",
+      "state": "review_required",
+      "differences": [
+        "responses",
+        "servers",
+        "referenced_components"
+      ]
+    }
+  ],
+  "documentation_matches": false,
+  "production_ready": false,
+  "schema": 1,
+  "expected_sha256": "94aba95240da71eaff0292522742b699c0b3b86d257166286b05f6f49c7987cf",
+  "web_sha256": "1e5626e556df9fa371a4352e75907aaac93f847a76c254a9bedfbcb41f679c92",
+  "note": "Offline documentation comparison; not an HTTP test or release approval."
+}

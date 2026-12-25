@@ -15,6 +15,16 @@ final class SpyderIDStore: ObservableObject {
     private var context: LAContext?
     private var generation = UUID()
     var passSession: UUID { generation }
+    private var walletEpochLease = SpyderPassWalletEpoch()
+    private var walletEpochReader: (@MainActor () -> UUID?)?
+    func matchesWalletEpoch(_ epoch: UUID) -> Bool { walletEpochLease.matches(epoch) }
+    var authorizedVault: Bool {
+        guard unlocked else { return false }
+        return walletEpochLease.matches(walletEpochReader?())
+    }
+    func invalidateWalletSession(epoch: UUID) {
+        if walletEpochLease.epoch != nil, !walletEpochLease.matches(epoch) { lock() }
+    }
     @Published private(set) var passLogos: [String: Data] = [:]
     private var passLogosLoaded = false
     private var passLogoJobs: [String: Task<Void, Never>] = [:]
@@ -58,8 +68,10 @@ final class SpyderIDStore: ObservableObject {
         }
     }
     var hasVault: Bool { SpyderIDRepository.hasVault() }
-    func unlock(accounts: [String], accept: @MainActor (SpyderPersonalBinding?) -> Bool) async {
-        guard !busy else { return }
+    func unlock(accounts: [String], epoch: UUID, currentEpoch: @escaping @MainActor () -> UUID?,
+                accept: @MainActor (SpyderPersonalBinding?) -> Bool) async {
+        guard !busy, !unlocked, currentEpoch() == epoch else { return }
+        walletEpochLease.begin(epoch); walletEpochReader = currentEpoch
         error = nil; busy = true
         let token = generation
         let auth = LAContext()
@@ -67,14 +79,20 @@ final class SpyderIDStore: ObservableObject {
         context = auth // lock() can invalidate even while the system prompt is open.
         defer {
             auth.invalidate()
-            if token == generation { context = nil; busy = false }
+            if token == generation {
+                context = nil; busy = false
+                if !unlocked { walletEpochLease.clear(); walletEpochReader = nil }
+            }
         }
         do {
             let result: (SymmetricKey, SpyderPersonalBinding?, [SpyderIDRecord]) = try await withTaskCancellationHandler(operation: {
                 try await SpyderPersonalSetup.shared.openForPass(accounts: accounts, context: auth)
             }, onCancel: { auth.invalidate() })
             guard token == generation, !Task.isCancelled else { return }
-            guard accept(result.1) else { throw SpyderIDFailure.identityMismatch }
+            guard accept(result.1), let acceptedEpoch = currentEpoch(),
+                  walletEpochLease.adopt(initial: epoch, accepted: acceptedEpoch) else { throw SpyderIDFailure.identityMismatch }
+            // First verified provisioning may rotate the wallet epoch. Adopt it
+            // synchronously after acceptance and before publishing any records.
             // Finish the authentication context before exposing any sensitive SwiftUI content.
             auth.invalidate(); context = nil
             key = result.0; binding = result.1; records = result.2
@@ -92,31 +110,32 @@ final class SpyderIDStore: ObservableObject {
         }
     }
     private func refreshSystemIndex() {
-        guard unlocked, PassSystemExtensions.autoFillInstalled else { return }
+        guard authorizedVault, PassSystemExtensions.autoFillInstalled else { return }
         SpyderIDRepository.index(records)
     }
     func lock() {
         cancelPassLogoDownloads(); passLogos = [:]; passLogosLoaded = false; passLogoFailures = []
         passAutoJob?.cancel(); passAutoJob = nil; passAutoStatus = nil
         generation = UUID(); context?.invalidate(); context = nil
+        walletEpochLease.clear(); walletEpochReader = nil
         unlocked = false; key = nil; binding = nil; records = []; busy = false; error = nil
         PassTemporaryMedia.cleanStale()
     }
     // Require fresh user presence for password disclosure; do not reuse the vault-open context.
     func authorizeSensitiveAccess() async throws {
-        guard unlocked else { throw SpyderIDFailure.locked }
+        guard authorizedVault else { throw SpyderIDFailure.locked }
         let token = generation
         let auth = try await SpyderIDRepository.authenticate()
         defer { auth.invalidate() }
-        guard unlocked, token == generation, !Task.isCancelled else { throw SpyderIDFailure.locked }
+        guard unlocked, token == generation, !Task.isCancelled, authorizedVault else { throw SpyderIDFailure.locked }
     }
     func reload() {
-        guard let key, unlocked else { return }
+        guard let key, authorizedVault else { return }
         do { records = try SpyderIDRepository.load(key: key) }
         catch { self.error = error.localizedDescription }
     }
     func save(_ value: SpyderIDRecord, replacingExisting: Bool = false) throws {
-        guard let key, unlocked else { throw SpyderIDFailure.locked }
+        guard let key, authorizedVault else { throw SpyderIDFailure.locked }
         var value = value
         value.title = value.title.trimmingCharacters(in: .whitespacesAndNewlines)
         try SpyderIDRepository.validate(value)
@@ -137,7 +156,7 @@ final class SpyderIDStore: ObservableObject {
     }
     /// One encrypted transaction: no partial batch saves and no credential replacement.
     func savePassMediaBatch(_ items: [SpyderIDRecord]) throws -> [UUID] {
-        guard let key, unlocked else { throw SpyderIDFailure.locked }
+        guard let key, authorizedVault else { throw SpyderIDFailure.locked }
         guard !items.isEmpty, items.count <= PassMediaBatch.maxCount * (PassMediaBatch.maxExtractedPerFile + 1) else { throw SpyderIDFailure.tooLarge }
         for item in items { try SpyderIDRepository.validate(item) }
         var ids: [UUID] = []
@@ -148,7 +167,7 @@ final class SpyderIDStore: ObservableObject {
         return ids
     }
     func delete(_ id: UUID) throws {
-        guard let key, unlocked else { throw SpyderIDFailure.locked }
+        guard let key, authorizedVault else { throw SpyderIDFailure.locked }
         let expected = records.first { $0.id == id }?.modified
         records = try SpyderIDRepository.mutate(key: key) { current in
             if let item = current.first(where: { $0.id == id }), item.modified != expected { throw SpyderIDFailure.conflict }
@@ -168,7 +187,7 @@ final class SpyderIDStore: ObservableObject {
     }
     private var passChatAAD: Data { Data("com.spyder.pass.chat.history.v1".utf8) }
     func passChatHistory() throws -> PassChatArchive {
-        guard let key, unlocked else { throw SpyderIDFailure.locked }
+        guard let key, authorizedVault else { throw SpyderIDFailure.locked }
         let url = try passChatHistoryURL()
         guard FileManager.default.fileExists(atPath: url.path) else { return PassChatArchive() }
         guard (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) <= 12 * 1024 * 1024 else { throw SpyderIDFailure.tooLarge }
@@ -177,7 +196,7 @@ final class SpyderIDStore: ObservableObject {
         guard result.version == 1 else { throw SpyderIDFailure.incompatible }; return result
     }
     func savePassChatThread(_ thread: PassChatThread) throws {
-        guard let key, unlocked else { throw SpyderIDFailure.locked }
+        guard let key, authorizedVault else { throw SpyderIDFailure.locked }
         var archive = try passChatHistory(); guard try archive.put(thread) else { return }
         let data = try JSONEncoder().encode(archive)
         guard data.count <= 10 * 1024 * 1024, let sealed = try AES.GCM.seal(data, using: key, authenticating: passChatAAD).combined else { throw SpyderIDFailure.tooLarge }
@@ -188,7 +207,7 @@ final class SpyderIDStore: ObservableObject {
         try passChatHistoryURL().deletingLastPathComponent().appendingPathComponent("logos.v1.bin")
     }
     func preparePassLogos() {
-        guard unlocked, let key, !passLogosLoaded else { return }
+        guard authorizedVault, let key, !passLogosLoaded else { return }
         do {
             let url = try passLogoURL()
             if FileManager.default.fileExists(atPath: url.path) {
@@ -206,7 +225,7 @@ final class SpyderIDStore: ObservableObject {
         passLogoJobs.removeAll(); passLogoPending.removeAll()
     }
     func requestPassLogo(_ brand: PassBrand) {
-        guard unlocked, PassBrand.registered(brand.id) == brand else { return }
+        guard authorizedVault, PassBrand.registered(brand.id) == brand else { return }
         preparePassLogos()
         guard passLogosLoaded, passLogos[brand.id] == nil, passLogoJobs[brand.id] == nil, !passLogoFailures.contains(brand.id) else { return }
         if passLogoJobs.count >= 3 {
@@ -223,7 +242,7 @@ final class SpyderIDStore: ObservableObject {
             }
             do {
                 let icon = try await PassLogoFetch.download(brand.id)
-                guard let self, !Task.isCancelled, self.unlocked, self.generation == token, let key = self.key else { return }
+                guard let self, !Task.isCancelled, self.authorizedVault, self.generation == token, let key = self.key else { return }
                 var updated = self.passLogos; updated[brand.id] = icon
                 guard PassBrand.validCache(updated) else { return }
                 let data = try JSONEncoder().encode(updated)
@@ -237,14 +256,14 @@ final class SpyderIDStore: ObservableObject {
         }
     }
     func backup() throws -> (data: Data, recovery: String, passkeyIDs: [UUID]) {
-        guard let key, unlocked else { throw SpyderIDFailure.locked }
+        guard let key, authorizedVault else { throw SpyderIDFailure.locked }
         let latest = try SpyderIDRepository.load(key: key)
         let recovery = SymmetricKey(size: .bits256)
         let bytes = recovery.withUnsafeBytes { Data($0) }
         return (try SpyderIDCodec.seal(latest, key: recovery), bytes.base64EncodedString(), latest.filter { $0.passkey != nil }.map(\.id))
     }
     func seedBackup() throws -> (data: Data, passkeyIDs: [UUID]) {
-        guard let key, let binding, unlocked else { throw SpyderIDFailure.locked }
+        guard let key, let binding, authorizedVault else { throw SpyderIDFailure.locked }
         let latest = try SpyderIDRepository.load(key: key)
         let bytes = try SpyderSeedRecovery.withWallet(binding.accountID) { phrase in
             guard try PersonalIdentity.identityID(phrase) == binding.identityID else { throw SpyderIDFailure.identityMismatch }
@@ -253,14 +272,14 @@ final class SpyderIDStore: ObservableObject {
         return (bytes, latest.filter { $0.passkey != nil }.map(\.id))
     }
     func seedRestore(_ data: Data) throws -> Int {
-        guard let binding, unlocked else { throw SpyderIDFailure.locked }
+        guard let binding, authorizedVault else { throw SpyderIDFailure.locked }
         return try SpyderSeedRecovery.withWallet(binding.accountID) { phrase in
             guard try PersonalIdentity.identityID(phrase) == binding.identityID else { throw SpyderIDFailure.identityMismatch }
             return try restore(data, recoveryKey: SpyderSeedRecovery.vaultKey(phrase))
         }
     }
     func markPasskeysBackedUp(_ ids: [UUID]) throws {
-        guard let key, unlocked else { throw SpyderIDFailure.locked }
+        guard let key, authorizedVault else { throw SpyderIDFailure.locked }
         records = try SpyderIDRepository.mutate(key: key) { current in
             for i in current.indices where ids.contains(current[i].id) && current[i].passkey != nil {
                 current[i].passkey?.backedUp = true
@@ -273,17 +292,17 @@ final class SpyderIDStore: ObservableObject {
         return try restore(data, recoveryKey: SymmetricKey(data: bytes))
     }
     private func restore(_ data: Data, recoveryKey: SymmetricKey) throws -> Int {
-        guard let key, unlocked else { throw SpyderIDFailure.locked }
+        guard let key, authorizedVault else { throw SpyderIDFailure.locked }
         guard data.count <= 31 * 1024 * 1024 else { throw SpyderIDFailure.tooLarge }
         let imported = try SpyderIDCodec.open(data, key: recoveryKey)
         return try mergePortable(imported)
     }
     func latestPassRecords() throws -> [SpyderIDRecord] {
-        guard let key, unlocked else { throw SpyderIDFailure.locked }
+        guard let key, authorizedVault else { throw SpyderIDFailure.locked }
         return try SpyderIDRepository.load(key: key)
     }
     func mergePortable(_ imported: [SpyderIDRecord]) throws -> Int {
-        guard let key, unlocked else { throw SpyderIDFailure.locked }
+        guard let key, authorizedVault else { throw SpyderIDFailure.locked }
         for item in imported { try SpyderIDRepository.validate(item) }
         records = try SpyderIDRepository.mutate(key: key) { current in
             // Exact duplicates skipped; conflicts imported as independent records, never overwrite.
@@ -309,7 +328,7 @@ final class SpyderIDStore: ObservableObject {
         return imported.count
     }
     func replacePassSnapshot(_ imported: [SpyderIDRecord], expected: [SpyderIDRecord], session: UUID) throws {
-        guard let key, unlocked, session == generation, !Task.isCancelled else { throw SpyderIDFailure.locked }
+        guard let key, authorizedVault, session == generation, !Task.isCancelled else { throw SpyderIDFailure.locked }
         records = try SpyderIDRepository.mutate(key: key) { current in
             guard current == expected else { throw SpyderIDFailure.conflict }
             current = imported
@@ -317,13 +336,13 @@ final class SpyderIDStore: ObservableObject {
         refreshSystemIndex()
     }
     func readPassCloudState() throws -> PassCloudState? {
-        guard let key, unlocked else { throw SpyderIDFailure.locked }
+        guard let key, authorizedVault else { throw SpyderIDFailure.locked }
         let url = try SpyderIDRepository.directory().appendingPathComponent("pass-cloud-v1.bin")
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
         return try PassPortable.open(PassCloudState.self, PassPortable.readFile(url), key: key, domain: "cloud-settings")
     }
     func savePassCloudState(_ state: PassCloudState, session: UUID) throws {
-        guard let key, unlocked, session == generation, !Task.isCancelled else { throw SpyderIDFailure.locked }
+        guard let key, authorizedVault, session == generation, !Task.isCancelled else { throw SpyderIDFailure.locked }
         let url = try SpyderIDRepository.directory().appendingPathComponent("pass-cloud-v1.bin")
         try PassPortable.seal(state, key: key, domain: "cloud-settings").write(to: url, options: [.atomic, .completeFileProtection])
     }
@@ -339,14 +358,14 @@ final class SpyderIDStore: ObservableObject {
     }
     private func schedulePassSync() {
         guard PassCloudAvailability.enabled else { return }
-        guard unlocked, let state = try? readPassCloudState(), state.autoSync == true else { return }
+        guard authorizedVault, let state = try? readPassCloudState(), state.autoSync == true else { return }
         passAutoJob?.cancel()
         passAutoStatus = sidText("Ожидает синхронизации", "Waiting to sync")
         let session = generation
         passAutoJob = Task { @MainActor [weak self] in
             do {
                 try await Task.sleep(nanoseconds: 2_000_000_000)
-                guard let self, self.unlocked, self.generation == session,
+                guard let self, self.authorizedVault, self.generation == session,
                       let current = try self.readPassCloudState(), current.autoSync == true else { return }
                 self.passAutoStatus = sidText("Синхронизация…", "Syncing…")
                 let outcome = try await PassCloud.sync(store: self, recovery: current.recovery, authenticate: false)

@@ -80,6 +80,7 @@ struct SpyderChatMediaComposer: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     let peer: String
+    var runtimeEpoch: Int? = nil
     @State private var owner: String?
     @State private var server = ""
     @State private var picked: [PhotosPickerItem] = []
@@ -97,7 +98,7 @@ struct SpyderChatMediaComposer: View {
     @State private var generation = UUID()
     @State private var started: Date?
     @State private var previewPlayer: AVAudioPlayer?
-    private var validScope: Bool { phase == .active && owner != nil && owner == chat.activePersonaID && server == chat.serverAddress }
+    private var validScope: Bool { phase == .active && owner != nil && owner == chat.activePersonaID && server == chat.serverAddress && (!chat.usesCandidateEvents || (runtimeEpoch != nil && runtimeEpoch == chat.candidateMessageEpoch)) }
     private var selectionLimit: Int { chat.usesCandidateEvents ? 4 : 1 }
     private var batchByteLimit: Int { chat.usesCandidateEvents ? 16 * 1024 * 1024 : chat.attachmentLimit }
     private func validBatch(_ items: [SpyderPickedMedia]) -> Bool {
@@ -208,7 +209,7 @@ struct SpyderChatMediaComposer: View {
                 // Preserve stable client IDs for retries; remove only successfully committed items.
                 while let media = pending.first {
                     guard token == generation, validScope, !Task.isCancelled else { return }
-                    try await chat.sendAttachment(to: peer, data: media.bytes, kind: media.kind, name: media.name, clientID: media.clientID)
+                    try await chat.sendAttachment(to: peer, data: media.bytes, kind: media.kind, name: media.name, clientID: media.clientID, requiredEpoch: runtimeEpoch)
                     guard token == generation, validScope, !Task.isCancelled else { return }
                     pending.removeAll { $0.clientID == media.clientID }; queuedCount += 1
                 }
@@ -274,6 +275,7 @@ struct SpyderChatMediaPreview: View {
     let item: SpyderChatAttachment?
     let message: SpyderServerMessage
     let peer: String
+    var runtimeEpoch: Int? = nil
     @State private var data: Data?
     @State private var player: AVAudioPlayer?
     @State private var file: URL?
@@ -292,7 +294,7 @@ struct SpyderChatMediaPreview: View {
     }
     private var filename: String { item?.name ?? message.nativeAttachment?.filename ?? "" }
     private var byteCount: Int { item?.count ?? message.nativeAttachment?.bytes ?? 0 }
-    private var scope: Bool { phase == .active && owner != nil && owner == chat.activePersonaID && server == chat.serverAddress }
+    private var scope: Bool { phase == .active && owner != nil && owner == chat.activePersonaID && server == chat.serverAddress && (!chat.usesCandidateEvents || (runtimeEpoch != nil && runtimeEpoch == chat.candidateMessageEpoch)) }
     var body: some View {
         NavigationStack {
             VStack(spacing: 18) {
@@ -348,7 +350,7 @@ struct SpyderChatMediaPreview: View {
             do {
                 let bytes: Data
                 if let item { bytes = try await chat.downloadAttachment(item, message: message, peer: peer) }
-                else { bytes = try await chat.downloadNativeAttachment(message: message, peer: peer) { done, total in
+                else { bytes = try await chat.downloadNativeAttachment(message: message, peer: peer, requiredEpoch: runtimeEpoch) { done, total in
                     guard token == generation else { return }; chunksDone = done; chunksTotal = total
                 } }
                 guard scope, token == generation, !Task.isCancelled else { return }; data = bytes

@@ -85,6 +85,7 @@ struct SpyderIDVisualPreview: View {
     @State private var quickSheet = false
     @State private var unlockJob: Task<Void, Never>?
     @State private var connectShown = false
+    @State private var connectionEpoch: UUID?
     @State private var openAfterConnection = false
     @State private var openLibraryAfterUnlock = false
     @State private var query = ""
@@ -97,7 +98,7 @@ struct SpyderIDVisualPreview: View {
         // A concrete container owns lifecycle. Group would distribute onDisappear
         // to the locked/unlocked branches and can relock during their replacement.
         ZStack {
-            if store.unlocked {
+            if store.authorizedVault {
                 NavigationStack(path: $path) {
                     SpyderVaultChatView(root: tabRoot, onLock: reset)
                         .environmentObject(store)
@@ -139,12 +140,12 @@ struct SpyderIDVisualPreview: View {
                 // navigation tree containing secret-bearing destinations or editors.
                 SIDPage {
                     if tabRoot {
-                        SpyderRootInlineHeader(title: "Сейф")
+                        SpyderRootInlineHeader(title: sidText("Сейф", "Vault", "Seyf"))
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     if !tabRoot { Button(sidText("Закрыть", "Close")) { reset(); dismiss() }.frame(minHeight: 44) }
                     if store.passVerifiedModel == nil && !store.busy {
-                        PassProviderCards(checking: store.passConnectionChecking, connect: { connectShown = true }, library: { openVault(library: true) })
+                        PassProviderCards(checking: store.passConnectionChecking, connect: { connectionEpoch = wallet.identitySessionEpoch; connectShown = true }, library: { openVault(library: true) })
                         if let error = store.error { Text(error).foregroundStyle(.red).font(.footnote) }
                     } else {
                         locked
@@ -157,6 +158,8 @@ struct SpyderIDVisualPreview: View {
         .onDisappear { onRootAvailability?(false) }
         .privacySensitive().modifier(SIDPrivacyShield())
         .sheet(isPresented: $connectShown, onDismiss: {
+            let expected = connectionEpoch; connectionEpoch = nil
+            guard expected == wallet.identitySessionEpoch else { return }
             if store.passVerifiedModel != nil && !store.unlocked {
                 if scenePhase == .active { openVault() } else { openAfterConnection = true }
             }
@@ -204,6 +207,9 @@ struct SpyderIDVisualPreview: View {
         .onChange(of: wallet.identityBinding) { _, binding in
             if store.unlocked && store.binding != binding { reset() }
         }
+        .onChange(of: wallet.identitySessionEpoch) { _, epoch in
+            if !store.matchesWalletEpoch(epoch) { reset() }
+        }
     }
     private func openVault(library: Bool = false) {
         guard !store.busy, !store.unlocked, scenePhase == .active else { return }
@@ -212,10 +218,17 @@ struct SpyderIDVisualPreview: View {
         do { ticket = try wallet.passOpenTicket() }
         catch { store.error = error.localizedDescription; return }
         unlockJob?.cancel(); unlockJob = Task {
-            await store.unlock(accounts: ticket.accounts) { binding in
-                wallet.canPublishPass(ticket, binding: binding, foreground: scenePhase != .background)
+            let access = wallet
+            await store.unlock(accounts: ticket.accounts, epoch: ticket.epoch, currentEpoch: { [weak access] in
+                guard let access, access.sessionReady, access.unlocked else { return nil }
+                return access.identitySessionEpoch
+            }) { binding in
+                guard wallet.canPublishPass(ticket, binding: binding, foreground: scenePhase != .background) else { return false }
+                // Accept first, then refresh synchronously; no late continuation
+                // may adopt an unrelated wallet epoch.
+                wallet.refreshIdentityBinding()
+                return wallet.identityBinding == binding
             }
-            if store.unlocked { wallet.refreshIdentityBinding() }
         }
     }
     private func routeQuick(_ request: PassQuickRouter.Request) {
@@ -224,10 +237,15 @@ struct SpyderIDVisualPreview: View {
             if request.mode == .library { openVault(library: true) }
             return
         }
-        guard store.unlocked, handledQuickID != request.id else { return }
+        guard store.authorizedVault, handledQuickID != request.id else { return }
         handledQuickID = request.id; editor = nil; query = ""; path = request.mode == .library ? [.library] : []; quickSheet = request.mode == .capture
     }
-    private func reset() { unlockJob?.cancel(); unlockJob = nil; editor = nil; path = []; query = ""; chatOpened = false; quickSheet = false; store.lock() }
+    private func reset() {
+        unlockJob?.cancel(); unlockJob = nil
+        editor = nil; path = []; query = ""; chatOpened = false; quickSheet = false
+        openLibraryAfterUnlock = false; openAfterConnection = false; connectionEpoch = nil; connectShown = false
+        store.lock()
+    }
     private var passActions: some View {
         HStack(spacing: 12) {
             Button { path.append(.capture) } label: {

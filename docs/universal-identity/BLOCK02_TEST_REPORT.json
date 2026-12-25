@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "block": "universal-identity-ios-02",
+  "base_commit": "41a8a2406667141454637aaea200480420ea90dd",
+  "base_archive_sha256": "8add8e0ffee929cddcb2e354b9bcd72cb416bd50c33bed58e93d4400dd3ea8dd",
+  "production_ready": false,
+  "checks": {
+    "repository_static": {"state":"passed","swift_files_under_console":130,"asset_manifests":8},
+    "ci_unittest":{"state":"passed_with_skips","total":74,"passed":58,"skipped":16,"failed":0},
+    "block02_suite":{"state":"passed_with_skips","total":6,"passed":5,"skipped":1,"failed":0},
+    "node_existing_messagechain_relay":{"state":"passed","passed":7},
+    "supplementary_network_tools":{"state":"passed","passed":51},
+    "mailbox_sql":{"state":"passed"},
+    "media_vector":{"state":"passed"},
+    "browser_grant_openapi":{"state":"passed","valid":2,"rejected":10,"note":"Independent JSON schema validation, not Swift runtime"},
+    "apple_candidate_suite":{"state":"environment_blocked","total":10,"passed":6,"failed":1,"errors":3,"reason":"swiftc/clang/ruby unavailable; reproduced on unchanged Block 01"},
+    "swift_driver":{"state":"not_run","reason":"swiftc unavailable"},
+    "swift_syntax_typecheck":{"state":"not_run","reason":"swiftc unavailable"},
+    "xcode_build":{"state":"not_run","reason":"Apple SDK and xcodebuild unavailable"},
+    "rust_compile":{"state":"not_run","reason":"cargo unavailable; Rust source unchanged"},
+    "simulator":{"state":"not_run"},
+    "physical_device":{"state":"not_run"},
+    "live_web_end_to_end":{"state":"not_run","reason":"new endpoint deployment not confirmed, configuration disabled"}
+  },
+  "workflows_changed": false,
+  "deleted_files": 0
+}

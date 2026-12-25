@@ -9,10 +9,15 @@ import PhotosUI
 /// expiry metadata persist; root material remains in the authenticated Keychain.
 @MainActor struct SpiderGenesisView: View {
     @EnvironmentObject private var access: WalletAccess
+    @EnvironmentObject private var chat: SpyderChatStore
     @Environment(\.scenePhase) private var phase
     @AppStorage(SpiderGenesisPolicy.pendingKey) private var pendingAccount = ""
+    @AppStorage(SpiderGenesisPolicy.deferredKey) private var deferredAccount = ""
     let ticket: SpyderIdentitySessionTicket
     @State private var profile = SpiderGenesisPolicy.Profile()
+    @State private var baseline = SpiderGenesisPolicy.Profile()
+    @State private var avatarBytes: Data?
+    @State private var avatarReadable = false
     @State private var photo: PhotosPickerItem?
     @State private var avatar: UIImage?
     @State private var loaded = false
@@ -25,6 +30,8 @@ import PhotosUI
     @State private var generation = UUID()
     @State private var auth: LAContext?
     @State private var showRecovery = false
+    @State private var needsResumeCheck = false
+    @State private var handedOff = false
     private var label: String? { try? IdentityNetworkOperation.label(profile.domain) }
     private var stages: [String] { [sidText("Создание приватной идентичности", "Create private identity"), sidText("Регистрация Spider ID в блокчейне", "Register Spider ID on blockchain"), sidText("Регистрация доверенного устройства", "Enroll trusted device"), sidText("Подтверждение имени .spyder", "Confirm .spyder name"), sidText("Настройка защищённой связи", "Prepare secure communication"), sidText("Запуск коммуникационного движка", "Activate communication engine")] }
     var body: some View {
@@ -32,12 +39,14 @@ import PhotosUI
             VStack(alignment: .leading, spacing: 24) {
                 VStack(spacing: 12) {
                     Image("SpyderLaunchLogo").renderingMode(.template).resizable().scaledToFit().frame(width: 72, height: 72).foregroundStyle(WalletTheme.accent).accessibilityHidden(true)
-                    Text("SPIDER GENESIS").font(.caption.weight(.semibold)).tracking(2).foregroundStyle(WalletTheme.secondary)
+                    Text("SPYDER GENESIS").font(.caption.weight(.semibold)).tracking(2).foregroundStyle(WalletTheme.secondary)
+                    Label(sidText("Тестовая сеть", "Test network"), systemImage: "network")
+                        .font(.subheadline).foregroundStyle(WalletTheme.secondary)
                     Text(completed == 6 ? sidText("Твой Spider ID готов", "Your Spider ID is ready") : sidText("Создаём твою цифровую идентичность", "Creating your digital identity"))
                         .font(.largeTitle.bold()).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
                     Text(sidText("Не просто аккаунт на сервере. Собственная криптографическая идентичность в проверяемой сети.", "Not just a server account. Your own cryptographic identity on a verifiable network.")).font(.subheadline).foregroundStyle(WalletTheme.secondary).multilineTextAlignment(.center)
                 }.frame(maxWidth: .infinity)
-                if completed < 4 { profileForm }
+                if completed < 4 && loaded { profileForm }
                 if let verifiedName {
                     Label(verifiedName, systemImage: "at").font(.title2.weight(.semibold)).textSelection(.enabled)
                 }
@@ -52,49 +61,84 @@ import PhotosUI
                             }.accessibilityElement(children: .combine).accessibilityValue(index < completed ? sidText("Подтверждено", "Confirmed") : sidText("Ожидает", "Pending"))
                         }
                         ProgressView(value: Double(completed), total: 6).tint(WalletTheme.accent)
-                        Text(sidText("Завершено \(completed) из 6 этапов", "\(completed) of 6 stages complete")).font(.footnote).foregroundStyle(WalletTheme.secondary)
+                        Text(sidText("Завершено \(completed) из 6 этапов", "\(completed) of 6 stages complete", "6 bosqichdan \(completed) tasi yakunlandi")).font(.footnote).foregroundStyle(WalletTheme.secondary)
                     }
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     Text(sidText("Стоимость для тебя", "Cost to you")).font(.subheadline).foregroundStyle(WalletTheme.secondary)
                     Text(verbatim: "$0.00").font(.largeTitle.weight(.semibold))
-                    Text(sidText("Регистрация в сети бесплатна. Не нужны SPD, комиссии или финансовый кошелёк.", "Network registration is free. No SPD, fees or financial wallet required.")).font(.subheadline).foregroundStyle(WalletTheme.secondary)
+                    Text(sidText("В текущей тестовой сети регистрация не требует от тебя оплаты, SPD или финансового кошелька.", "Registration on the current test network does not require payment, SPD or a financial wallet.")).font(.subheadline).foregroundStyle(WalletTheme.secondary)
                 }
                 if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(WalletTheme.secondary).accessibilityAddTraits(.updatesFrequently) }
                 if completed == 6 {
                     Text(sidText("ID, устройство и имя подтверждены сетью. Защищённый движок запущен. Доставка между устройствами проверяется отдельно.", "Identity, device and name are verified by the network. The secure engine is running. Peer delivery is verified separately.")).font(.subheadline)
                     Button(sidText("Настроить восстановление", "Set up recovery")) { showRecovery = true }.buttonStyle(SpyderActionButtonStyle(.secondary))
-                    Button(sidText("Начать общение", "Start messaging")) {
-                        guard access.isCurrentIdentity(ticket, active: phase != .background), SpyderMessengerCandidateRegistry.provider != nil else { reset(); return }
-                        pendingAccount = ""
+                    Button(sidText("Продолжить в Spyder", "Continue to Spyder")) {
+                        guard access.isCurrentIdentity(ticket, active: phase != .background),
+                              pendingAccount == ticket.rootAccountID, chat.isCandidateReady(for: ticket),
+                              chat.myUsername == verifiedName else { reset(); return }
+                        // The same runtime lease continues into the main app.
+                        // No second provider or duplicate encrypted DB open.
+                        handedOff = true; deferredAccount = ""; pendingAccount = ""
                     }.buttonStyle(SpyderActionButtonStyle())
                 } else {
                     Button(sidText("Продолжить регистрацию", "Continue registration")) { run(write: true) }.buttonStyle(SpyderActionButtonStyle()).disabled(busy || !loaded)
                     Button(sidText("Проверить сеть", "Check network")) { run(write: false) }.buttonStyle(SpyderActionButtonStyle(.secondary)).disabled(busy || !loaded)
+                    if busy {
+                        Button(sidText("Приостановить", "Pause")) {
+                            reset()
+                            notice = sidText("Проверка приостановлена. Локальный ID сохранён. Перед повторной отправкой проверим предыдущие операции.", "Verification paused. Your local ID is saved. Previous operations will be checked before resubmission.")
+                        }.buttonStyle(SpyderActionButtonStyle(.tertiary))
+                    }
+                    if !busy {
+                        Button(sidText("Настроить восстановление", "Set up recovery")) { showRecovery = true }
+                            .buttonStyle(SpyderActionButtonStyle(.tertiary))
+                        Button(sidText("Продолжить локально", "Continue locally", "Mahalliy rejimda davom etish")) { continueLocally() }
+                            .buttonStyle(SpyderActionButtonStyle(.secondary))
+                        Text(sidText("Профиль, черновики пространств, локальные визитки, подписи устройства и Spider Pass доступны до регистрации. Чаты и публикация потребуют подтверждения сети.", "Profile, space drafts, local cards, device signatures and Spider Pass are available before registration. Chats and publishing require network confirmation.", "Profil, makon qoralamalari, mahalliy kartalar, qurilma imzolari va Spider Pass ro‘yxatdan oldin mavjud. Chat va e’lon uchun tarmoq tasdig‘i kerak."))
+                            .font(.footnote).foregroundStyle(WalletTheme.secondary)
+                    }
+                    Text(sidText("Можно закрыть приложение и вернуться: при следующей проверке прогресс восстановится по состоянию сети. Имя не считается зарегистрированным до финализации.", "You can close the app and return: the next check restores progress from the network. Your name is not registered until finality."))
+                        .font(.footnote).foregroundStyle(WalletTheme.secondary)
                 }
             }.padding(WalletTheme.pageInset).frame(maxWidth: 540).frame(maxWidth: .infinity)
         }.background(WalletTheme.canvas.ignoresSafeArea()).foregroundStyle(WalletTheme.ink)
         .sheet(isPresented: $showRecovery) { NavigationStack { SpiderRecoveryPhraseView() } }
-        .onAppear { load(); if !busy && completed != 6 { run(write: false) } }
-        .onDisappear { cancel() }
+        .onAppear { load(); if phase == .active, loaded, !busy && completed != 6 { run(write: false) } }
+        .onDisappear {
+            cancel()
+            if !handedOff, pendingAccount == ticket.rootAccountID { chat.endCandidateSession(ticket: ticket) }
+        }
         .onChange(of: ticket.epoch) { _, _ in reset() }
-        .onChange(of: phase) { _, value in if value == .background { reset() } }
+        .onChange(of: phase) { _, value in
+            if value == .background {
+                if loaded, access.isCurrentIdentity(ticket, active: true) { try? saveProfile() }
+                needsResumeCheck = true; reset()
+            } else if value == .active, needsResumeCheck {
+                needsResumeCheck = false
+                if loaded, !busy, access.isCurrentIdentity(ticket, active: true) { run(write: false) }
+            }
+        }
         .onChange(of: access.unlocked) { _, value in if !value { reset() } }
+        .onChange(of: chat.candidateReady) { _, ready in
+            if !ready, completed == 6, pendingAccount == ticket.rootAccountID { reset() }
+        }
         .onChange(of: profile.domain) { _, _ in availableName = nil }
         .onChange(of: photo) { _, item in
-            guard let item else { return }
+            guard let item, avatarReadable else { return }
+            let token = generation
+            let expected = avatarBytes
             Task { @MainActor in
-                guard let bytes = try? await item.loadTransferable(type: Data.self), bytes.count <= 20 * 1024 * 1024,
-                      let image = UIImage(data: bytes), photo == item, phase != .background,
-                      access.isCurrentIdentity(ticket, active: true) else { return }
-                let size = CGSize(width: 256, height: 256)
-                let scale = min(size.width / max(1, image.size.width), size.height / max(1, image.size.height))
-                let target = CGSize(width: image.size.width * scale, height: image.size.height * scale)
-                let renderer = UIGraphicsImageRenderer(size: target)
-                let small = renderer.image { _ in image.draw(in: CGRect(origin: .zero, size: target)) }
-                if let data = small.jpegData(compressionQuality: 0.8), let url = try? avatarURL() {
-                    do { try data.write(to: url, options: [.atomic, .completeFileProtection]); avatar = small }
-                    catch { notice = sidText("Не удалось сохранить фотографию.", "Could not save the photo.") }
+                do {
+                    guard let bytes = try await item.loadTransferable(type: Data.self),
+                          generation == token, photo == item, phase == .active,
+                          pendingAccount == ticket.rootAccountID, deferredAccount != ticket.rootAccountID,
+                          access.isCurrentIdentity(ticket, active: true) else { return }
+                    let data = try SpyderIdentityAvatarStore.prepare(bytes)
+                    try SpyderIdentityAvatarStore.save(identity: ticket.identityID, expected: expected, replacement: data)
+                    avatarBytes = data; avatar = SpyderIdentityAvatarStore.image(data)
+                } catch {
+                    if generation == token, photo == item { notice = sidText("Не удалось сохранить фотографию.", "Could not save the photo.") }
                 }
             }
         }
@@ -108,7 +152,7 @@ import PhotosUI
                     else { Image(systemName: "person.crop.circle.badge.plus").font(.largeTitle) }
                     Text(sidText("Фото профиля", "Profile photo"))
                 }.frame(minHeight: 52)
-            }.disabled(busy)
+            }.disabled(busy || !avatarReadable)
             TextField(sidText("Имя (необязательно)", "Name (optional)"), text: $profile.name).textContentType(.name).padding(14).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 16))
             HStack {
                 TextField(sidText("Имя пользователя", "Username"), text: $profile.domain).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -122,37 +166,55 @@ import PhotosUI
             Text(sidText("Имя .spyder публично. Фото, имя профиля и описание пока сохраняются только на этом устройстве. 3–32 латинские буквы, цифры или дефис внутри имени.", "Your .spyder name is public. Photo, display name and bio are stored on this device only for now. Use 3–32 Latin letters, digits or an internal hyphen.")).font(.footnote).foregroundStyle(WalletTheme.secondary)
         }.disabled(busy)
     }
-    private func avatarURL() throws -> URL {
-        let folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("SpiderGenesis", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        var protectedFolder = folder
-        var values = URLResourceValues(); values.isExcludedFromBackup = true
-        try protectedFolder.setResourceValues(values)
-        return folder.appendingPathComponent(ticket.identityID + ".jpg")
-    }
     private func load() {
         guard !loaded else { return }
-        if let data = UserDefaults.standard.data(forKey: SpiderGenesisPolicy.profileKey(account: ticket.rootAccountID)), let saved = try? JSONDecoder().decode(SpiderGenesisPolicy.Profile.self, from: data) { profile = saved }
-        if let url = try? avatarURL() { avatar = UIImage(contentsOfFile: url.path) }
-        loaded = true
+        do {
+            profile = try SpyderIdentityProfilePolicy.read(account: ticket.rootAccountID)
+            baseline = profile; loaded = true
+        } catch {
+            notice = sidText("Не удалось прочитать сохранённый профиль. Локальные данные не перезаписаны.", "Could not read the saved profile. Local data was not overwritten.")
+            return
+        }
+        do {
+            avatarBytes = try SpyderIdentityAvatarStore.read(identity: ticket.identityID)
+            avatar = SpyderIdentityAvatarStore.image(avatarBytes)
+            avatarReadable = true
+        } catch { avatarReadable = false }
     }
     private func saveProfile() throws {
+        guard loaded else { throw SpyderIdentityProfilePolicy.Failure.corrupt }
         profile.name = String(profile.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
         profile.bio = String(profile.bio.prefix(160))
         profile.domain = String(profile.domain.prefix(64))
-        UserDefaults.standard.set(try JSONEncoder().encode(profile), forKey: SpiderGenesisPolicy.profileKey(account: ticket.rootAccountID))
+        baseline = try SpyderIdentityProfilePolicy.saveGenesis(account: ticket.rootAccountID, expected: baseline, draft: profile)
+    }
+    private func continueLocally() {
+        guard !busy, access.isCurrentIdentity(ticket, active: phase == .active),
+              pendingAccount == ticket.rootAccountID else { return }
+        // Do not erase a corrupted saved profile or claim that it was recovered.
+        if loaded {
+            do { try saveProfile() }
+            catch { notice = sidText("Не удалось сохранить изменения профиля. Проверь введённые данные и попробуй снова.", "Could not save profile changes. Check the entered data and try again."); return }
+        }
+        cancel()
+        chat.endCandidateSession(ticket: ticket)
+        deferredAccount = ticket.rootAccountID // Keep pendingAccount intact.
     }
     private func cancel() { generation = UUID(); job?.cancel(); job = nil; auth?.invalidate(); auth = nil; busy = false }
-    private func reset() { cancel(); completed = 1; verifiedName = nil; availableName = nil; notice = sidText("Проверь состояние сети, чтобы продолжить.", "Check network status to continue.") }
+    private func reset() {
+        cancel(); chat.endCandidateSession(ticket: ticket)
+        completed = 1; verifiedName = nil; availableName = nil
+        notice = sidText("Проверь состояние сети, чтобы продолжить.", "Check network status to continue.")
+    }
     private func run(write: Bool) {
-        guard !busy, access.isCurrentIdentity(ticket, active: phase != .background), pendingAccount == ticket.rootAccountID else { return }
+        guard !busy, loaded, access.isCurrentIdentity(ticket, active: phase != .background), pendingAccount == ticket.rootAccountID, deferredAccount != ticket.rootAccountID else { return }
         if write && !profile.domain.isEmpty && label == nil { notice = sidText("Проверь формат имени .spyder.", "Check the .spyder name format."); return }
         do { try saveProfile() } catch { notice = sidText("Не удалось сохранить профиль.", "Could not save profile."); return }
         let token = UUID(); generation = token; busy = true; notice = ""; availableName = nil
         let requested = label
         let session = ticket
         job = Task { @MainActor in
-            let current: () -> Bool = { generation == token && !Task.isCancelled && pendingAccount == session.rootAccountID && access.isCurrentIdentity(session, active: phase != .background) }
+            let current: () -> Bool = { generation == token && !Task.isCancelled && pendingAccount == session.rootAccountID && deferredAccount != session.rootAccountID && access.isCurrentIdentity(session, active: phase != .background) }
             defer { if generation == token { busy = false; job = nil; auth?.invalidate(); auth = nil } }
             do {
                 let context = LAContext(); auth = context
@@ -188,12 +250,32 @@ import PhotosUI
                     if state.stage == "device_blocked" { notice = sidText("Устройство отозвано или имеет неподходящую роль. Нужна отдельная процедура восстановления.", "Device revoked or wrong role. A separate recovery procedure is required."); return }
                     if state.stage == "device_active", verifiedName != nil {
                         guard write else { notice = sidText("Имя подтверждено. Продолжи для запуска защищённой связи.", "Name verified. Continue to activate secure communication."); return }
-                        if SpyderMessengerCandidateRegistry.provider == nil {
-                            try await SpyderMessengerStartup.activate(wallet: access, ticket: session, active: { phase != .background && generation == token })
+                        if !chat.isCandidateReady(for: session) {
+                            let wallet = access
+                            guard let attempt = chat.beginCandidateStartup(ticket: session, authorized: { [weak wallet] in
+                                wallet?.isCurrentIdentity(session, active: true) == true
+                            }) else { throw SpyderMessengerCutoverPolicy.Failure.contextChanged }
+                            do {
+                                try await SpyderMessengerStartup.activate(wallet: access, ticket: session, active: {
+                                    current() && chat.ownsCandidateStartup(session, attempt: attempt)
+                                })
+                                guard current(), chat.resumeCandidateStartup(ticket: session, attempt: attempt)
+                                    else { throw SpyderMessengerCutoverPolicy.Failure.contextChanged }
+                                await chat.refresh()
+                                guard current(), chat.isCandidateReady(for: session)
+                                    else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+                                chat.finishCandidateStartup(ticket: session, attempt: attempt, failed: false)
+                            } catch {
+                                if current() { chat.finishCandidateStartup(ticket: session, attempt: attempt, failed: true) }
+                                throw error
+                            }
                         }
-                        guard current(), let provider = SpyderMessengerCandidateRegistry.provider else { return }
+                        guard current(), chat.isCandidateReady(for: session), let provider = SpyderMessengerCandidateRegistry.provider else { return }
                         let own = try await provider.profile()
-                        guard current(), own.id == session.identityID, own.username == verifiedName else { throw SpyderAccountNetwork.Failure.changed }
+                        guard current(), own.id == session.identityID, own.username == verifiedName else {
+                            chat.endCandidateSession(ticket: session)
+                            throw SpyderAccountNetwork.Failure.changed
+                        }
                         // Startup verifies chain/name, installs local binding, prepares
                         // Signal and starts configured listeners. It does not prove delivery.
                         completed = 6; notice = ""; UINotificationFeedbackGenerator().notificationOccurred(.success); return

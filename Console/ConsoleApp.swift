@@ -7,6 +7,7 @@ struct ConsoleApp: App {
     @AppStorage("spyder.wallet.appearance") private var appearance = WalletAppearance.system.rawValue
     @AppStorage("spyder.wallet.language") private var language = SpiderGenesisPolicy.systemLanguage
     @AppStorage(SpiderGenesisPolicy.pendingKey) private var genesisPending = ""
+    @AppStorage(SpiderGenesisPolicy.deferredKey) private var genesisDeferred = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage(SpyderMotionKeys.accent) private var signalAccent = SpyderSignalAccent.red.rawValue
     @AppStorage(SpyderMotionKeys.enabled) private var motionEnabled = true
@@ -42,6 +43,15 @@ struct ConsoleApp: App {
     @StateObject private var spyderChat = SpyderChatStore()
     @Environment(\.scenePhase) private var scenePhase
 
+    // Genesis and normal Messenger share one runtime owner. Only the normal
+    // automatic startup task requires finished registration.
+    private var authorizedCandidateTicket: SpyderIdentitySessionTicket? {
+        scenePhase != .background ? walletAccess.identityTicket : nil
+    }
+    private var desiredCandidateTicket: SpyderIdentitySessionTicket? {
+        scenePhase != .background && genesisPending.isEmpty && !SpiderGenesisPolicy.registrationPending() ? walletAccess.identityTicket : nil
+    }
+
     private var preferredScheme: ColorScheme? {
         (WalletAppearance(rawValue: appearance) ?? .system).colorScheme
     }
@@ -53,12 +63,21 @@ struct ConsoleApp: App {
             case .unlock: WalletUnlockView()
             case .home:
 #if SPYDER_MESSENGER_V2
-                if let ticket = walletAccess.identityTicket, genesisPending == ticket.rootAccountID {
-                    SpiderGenesisView(ticket: ticket).id(ticket.rootAccountID)
-                } else if !genesisPending.isEmpty {
+                let ticket = walletAccess.identityTicket
+                let destination = genesisPending.isEmpty && SpiderGenesisPolicy.registrationPending()
+                    ? SpiderGenesisPolicy.Destination.invalid
+                    : SpiderGenesisPolicy.destination(pending: genesisPending, deferred: genesisDeferred, authorizedAccount: ticket?.rootAccountID)
+                switch destination {
+                case .genesis:
+                    if let ticket, genesisPending == ticket.rootAccountID {
+                        SpiderGenesisView(ticket: ticket).id(ticket.rootAccountID)
+                    }
+                case .localHome, .registeredHome:
+                    SpyderIdentityOnlyRootView(externalInvite: $externalInvite)
+                case .invalid:
                     Text(sidText("Не удалось подтвердить локальный Spider ID. Перезапусти приложение или обратись в поддержку.", "Could not verify your local Spider ID. Restart the app or contact support."))
                         .padding(WalletTheme.pageInset)
-                } else { SpyderIdentityOnlyRootView(externalInvite: $externalInvite) }
+                }
 #else
                 SpyderIdentityOnlyRootView(externalInvite: $externalInvite)
 #endif
@@ -101,27 +120,35 @@ struct ConsoleApp: App {
                 externalInvite = SpyderPendingIdentityInvite(invite: invite)
             }
 #if SPYDER_MESSENGER_V2
-            .task(id: SpyderMessengerStartupRequest(ticket: scenePhase != .background && genesisPending.isEmpty ? walletAccess.identityTicket : nil, retry: spyderChat.candidateStartupAttempt)) {
-                guard scenePhase != .background, genesisPending.isEmpty, let ticket = walletAccess.identityTicket else { return }
-                spyderChat.beginCandidateStartup()
+            .onChange(of: authorizedCandidateTicket) { _, _ in
+                spyderChat.synchronizeCandidateSession(authorizedCandidateTicket)
+            }
+            .task(id: SpyderMessengerStartupRequest(ticket: desiredCandidateTicket, retry: spyderChat.candidateStartupAttempt)) {
+                guard !Task.isCancelled else { return }
+                // nil during Genesis is not a request to close its verified
+                // provider. Teardown follows authorization, not presentation.
+                guard let ticket = desiredCandidateTicket else { return }
+                let wallet = walletAccess
+                guard let attempt = spyderChat.beginCandidateStartup(ticket: ticket, authorized: { [weak wallet] in
+                    wallet?.isCurrentIdentity(ticket, active: true) == true
+                }) else { return }
+                let current: @MainActor () -> Bool = {
+                    !Task.isCancelled && genesisPending.isEmpty && !SpiderGenesisPolicy.registrationPending() &&
+                    walletAccess.isCurrentIdentity(ticket, active: scenePhase != .background) &&
+                    spyderChat.ownsCandidateStartup(ticket, attempt: attempt)
+                }
                 do {
-                    if let provider = SpyderMessengerCandidateRegistry.provider {
-                        let profile = try await provider.profile()
-                        guard profile.id == ticket.identityID else { throw SpyderMessengerCutoverPolicy.Failure.contextChanged }
-                    } else {
-                        try await SpyderMessengerStartup.activate(wallet: walletAccess, ticket: ticket, active: { scenePhase != .background })
+                    try await SpyderMessengerStartup.activate(wallet: walletAccess, ticket: ticket, active: current)
+                    guard current() else { return }
+                    guard spyderChat.resumeCandidateStartup(ticket: ticket, attempt: attempt) else {
+                        throw SpyderMessengerCutoverPolicy.Failure.unavailable
                     }
-                    guard !Task.isCancelled, walletAccess.isCurrentIdentity(ticket, active: scenePhase != .background) else { return }
-                    spyderChat.resumeDecryption()
                     await spyderChat.refresh()
-                    guard !Task.isCancelled, walletAccess.isCurrentIdentity(ticket, active: scenePhase != .background) else { return }
-                    if !spyderChat.candidateReady { SpyderMessengerCandidateRegistry.lock() }
-                    spyderChat.finishCandidateStartup(failed: !spyderChat.candidateReady)
+                    guard current() else { return }
+                    spyderChat.finishCandidateStartup(ticket: ticket, attempt: attempt, failed: !spyderChat.isCandidateReady(for: ticket))
                 } catch {
-                    guard !Task.isCancelled, walletAccess.isCurrentIdentity(ticket, active: scenePhase != .background) else { return }
-                    SpyderMessengerCandidateRegistry.lock()
-                    spyderChat.clearDecryptedCache()
-                    spyderChat.finishCandidateStartup(failed: true)
+                    guard current() else { return }
+                    spyderChat.finishCandidateStartup(ticket: ticket, attempt: attempt, failed: true)
                 }
             }
 #endif
@@ -135,30 +162,30 @@ struct ConsoleApp: App {
 #if SPYDER_MESSENGER_V2
             // One app-wide inbox stream, even when Pass or ID is selected.
             // Only a verified, unlocked foreground session can consume it.
-            .task(id: "native-inbox-\(scenePhase == .active)-\(spyderChat.candidateMessageEpoch ?? -1)-\(walletAccess.identitySessionEpoch)") {
-                guard scenePhase == .active, let ticket = walletAccess.identityTicket,
-                      spyderChat.candidateReady else { return }
+            .task(id: "native-inbox-\(genesisPending.isEmpty)-\(scenePhase == .active)-\(spyderChat.candidateMessageEpoch ?? -1)-\(walletAccess.identitySessionEpoch)") {
+                guard scenePhase == .active, genesisPending.isEmpty, !SpiderGenesisPolicy.registrationPending(), let ticket = walletAccess.identityTicket,
+                      spyderChat.isCandidateReady(for: ticket) else { return }
                 for await _ in spyderChat.candidateChanges() {
-                    guard !Task.isCancelled, walletAccess.isCurrentIdentity(ticket, active: scenePhase == .active), spyderChat.candidateReady else { return }
+                    guard !Task.isCancelled, genesisPending.isEmpty, !SpiderGenesisPolicy.registrationPending(), walletAccess.isCurrentIdentity(ticket, active: scenePhase == .active), spyderChat.isCandidateReady(for: ticket) else { return }
                     await spyderChat.refresh()
                 }
             }
-            .task(id: "native-presence-\(scenePhase == .active)-\(spyderChat.candidateMessageEpoch ?? -1)-\(walletAccess.identitySessionEpoch)") {
-                guard scenePhase == .active, let ticket = walletAccess.identityTicket, spyderChat.candidateReady else { return }
-                while !Task.isCancelled, walletAccess.isCurrentIdentity(ticket, active: scenePhase == .active), spyderChat.candidateReady {
+            .task(id: "native-presence-\(genesisPending.isEmpty)-\(scenePhase == .active)-\(spyderChat.candidateMessageEpoch ?? -1)-\(walletAccess.identitySessionEpoch)") {
+                guard scenePhase == .active, genesisPending.isEmpty, !SpiderGenesisPolicy.registrationPending(), let ticket = walletAccess.identityTicket, spyderChat.isCandidateReady(for: ticket) else { return }
+                while !Task.isCancelled, genesisPending.isEmpty, !SpiderGenesisPolicy.registrationPending(), walletAccess.isCurrentIdentity(ticket, active: scenePhase == .active), spyderChat.isCandidateReady(for: ticket) {
                     (SpyderMessengerCandidateRegistry.provider as? SpyderNativeWalletBackend)?.retryKnownContacts()
                     await spyderChat.updatePresence(active: true)
                     do { try await Task.sleep(for: .seconds(20)) } catch { return }
                 }
             }
             .task(id: "native-retry-\(scenePhase == .active)-\(walletAccess.identitySessionEpoch)-\(genesisPending.isEmpty)") {
-                guard scenePhase == .active, genesisPending.isEmpty, let ticket = walletAccess.identityTicket else { return }
+                guard scenePhase == .active, genesisPending.isEmpty, !SpiderGenesisPolicy.registrationPending(), let ticket = walletAccess.identityTicket else { return }
                 // Bounded retry after a startup/refresh failure. Never reopen a locked session.
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .seconds(30)) } catch { return }
-                    guard !Task.isCancelled, genesisPending.isEmpty,
+                    guard !Task.isCancelled, genesisPending.isEmpty, !SpiderGenesisPolicy.registrationPending(),
                           walletAccess.isCurrentIdentity(ticket, active: scenePhase == .active) else { return }
-                    if !spyderChat.candidateReady { spyderChat.requestCandidateRestart() }
+                    if !spyderChat.isCandidateReady(for: ticket) { spyderChat.requestCandidateRestart() }
                 }
             }
             .task(id: scenePhase == .active) {
@@ -169,8 +196,11 @@ struct ConsoleApp: App {
             .onChange(of: walletAccess.unlocked) { _, unlocked in
                 if !unlocked {
                     externalInvite = nil
-                    SpyderMessengerCandidateRegistry.lock()
-                    spyderChat.clearDecryptedCache()
+                    if spyderChat.usesCandidateEvents { spyderChat.synchronizeCandidateSession(nil) }
+                    else {
+                        SpyderMessengerCandidateRegistry.lock()
+                        spyderChat.clearDecryptedCache()
+                    }
                 }
             }
             .onChange(of: scenePhase) { _, phase in
@@ -178,8 +208,11 @@ struct ConsoleApp: App {
                 if phase == .background {
                     externalInvite = nil
                     walletAccess.suspendForBackground()
-                    SpyderMessengerCandidateRegistry.lock()
-                    spyderChat.clearDecryptedCache()
+                    if spyderChat.usesCandidateEvents { spyderChat.synchronizeCandidateSession(nil) }
+                    else {
+                        SpyderMessengerCandidateRegistry.lock()
+                        spyderChat.clearDecryptedCache()
+                    }
                 }
             }
             .task {

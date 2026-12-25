@@ -19,6 +19,7 @@ struct ChatDetailView: View {
     let contact: WalletContact
     let onBack: () -> Void
     var initialMessageID: String? = nil
+    var runtimeEpoch: Int? = nil
     var onOpenContact: () -> Void = {}
     var isVisible = true
     @State private var pageVisible = false
@@ -42,7 +43,10 @@ struct ChatDetailView: View {
     @State private var lastTypingAt = Date.distantPast
     @FocusState private var composerFocused: Bool
 
-    private var allMessages: [SpyderServerMessage] { chat.messageByPeer[contact.id] ?? [] }
+    private var currentRuntime: Bool {
+        !chat.usesCandidateEvents || (runtimeEpoch != nil && runtimeEpoch == chat.candidateMessageEpoch)
+    }
+    private var allMessages: [SpyderServerMessage] { currentRuntime ? chat.messageByPeer[contact.id] ?? [] : [] }
     private var messages: [SpyderServerMessage] { chat.usesCandidateEvents ? allMessages : allMessages.filter { !$0.verified || !($0.text.hasPrefix(SpyderChatReaction.prefix)) } }
     private var syncedReactions: [String: [String: String]] { SpyderChatReaction.state(allMessages) }
     @State private var sendingReaction = false
@@ -58,7 +62,7 @@ struct ChatDetailView: View {
     @State private var loadingOlder = false
     @State private var nativeWorking = false
     @State private var showingProfile = false
-    private var nativeState: SpyderNativeWalletBackend.LocalState? { chat.nativeChatState[contact.id] }
+    private var nativeState: SpyderNativeWalletBackend.LocalState? { currentRuntime ? chat.nativeChatState[contact.id] : nil }
     private var pinnedMessage: SpyderServerMessage? { messages.first { $0.id == nativeState?.pinned_message } }
     private var replyPreview: SpyderServerMessage? { messages.first { $0.id == replyTarget } }
     private var draftKey: String { "\(chat.candidateMessageEpoch ?? -1):\(replyTarget ?? ""):\(draft):\(sending):\(draftRestored)" }
@@ -66,10 +70,10 @@ struct ChatDetailView: View {
     private var summary: SpyderConversationSummary? { chat.conversations.first(where: { $0.id == contact.id }) }
     private var cleanDraft: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var draftFits: Bool { cleanDraft.count <= 2000 && cleanDraft.utf8.count <= 10000 }
-    private var canSend: Bool { (!chat.usesCandidateEvents || (chat.candidateReady && draftRestored && nativeState?.privacy?.blocked == false)) && chat.encryptionReady && !sending && !changingPersona && !cleanDraft.isEmpty && draftFits }
+    private var canSend: Bool { currentRuntime && (!chat.usesCandidateEvents || (chat.candidateReady && draftRestored && nativeState?.privacy?.blocked == false)) && chat.encryptionReady && !sending && !changingPersona && !cleanDraft.isEmpty && draftFits }
     private var reactionScope: String? { SpyderMessengerFolderStore.key(persona: chat.activePersonaID, server: chat.serverAddress) }
     private var atBottom: Bool { !bottomFrame.isEmpty && !viewport.isEmpty && bottomFrame.minY <= viewport.maxY + 60 && bottomFrame.maxY >= viewport.minY - 60 }
-    private var readable: Bool { sectionActive && pageVisible && scenePhase == .active && isVisible && !choosingPersona && !showingSecurity && !showingSearch && !showingMediaComposer && mediaMessage == nil && editTarget == nil && forwardTarget == nil && hidingTarget == nil && !showingProfile }
+    private var readable: Bool { currentRuntime && sectionActive && pageVisible && scenePhase == .active && isVisible && !choosingPersona && !showingSecurity && !showingSearch && !showingMediaComposer && mediaMessage == nil && editTarget == nil && forwardTarget == nil && hidingTarget == nil && !showingProfile }
 
     private var conversationContent: some View {
         VStack(spacing: 0) {
@@ -218,13 +222,13 @@ struct ChatDetailView: View {
             Button("Удалить у себя", role: .destructive) { hidingTarget = nil; performNative(message, .hide) }
             Button("Отмена", role: .cancel) { hidingTarget = nil }
         } message: { _ in Text("Сообщение исчезнет из вашей истории. Копия собеседника не удаляется.") }
-        .sheet(isPresented: $showingMediaComposer) { SpyderChatMediaComposer(peer: contact.id) }
+        .sheet(isPresented: $showingMediaComposer) { SpyderChatMediaComposer(peer: contact.id, runtimeEpoch: runtimeEpoch) }
         .sheet(item: $mediaMessage) { message in
             if message.verified {
                 if chat.usesCandidateEvents, message.nativeAttachment?.valid == true {
-                    SpyderChatMediaPreview(item: nil, message: message, peer: contact.id)
+                    SpyderChatMediaPreview(item: nil, message: message, peer: contact.id, runtimeEpoch: runtimeEpoch)
                 } else if !chat.usesCandidateEvents, let item = SpyderChatAttachment.decode(message.text) {
-                    SpyderChatMediaPreview(item: item, message: message, peer: contact.id)
+                    SpyderChatMediaPreview(item: item, message: message, peer: contact.id, runtimeEpoch: runtimeEpoch)
                 }
             }
         }
@@ -235,22 +239,22 @@ struct ChatDetailView: View {
     var body: some View {
         presentedContent
         .task(id: "\(chat.activePersonaID ?? "")-\(scenePhase == .active)-\(isVisible)-\(pageVisible)-\(sectionActive)") {
-            guard sectionActive, pageVisible, scenePhase == .active, isVisible else { return }
+            guard currentRuntime, sectionActive, pageVisible, scenePhase == .active, isVisible else { return }
             chat.resumeDecryption()
             await chat.loadMessages(peer: contact.id)
             if chat.usesCandidateEvents && !draftRestored {
                 await chat.refreshNativeState(peer: contact.id)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, currentRuntime else { return }
                 if let state = nativeState { draft = state.draft; replyTarget = state.draft_reply; draftRestored = true }
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, currentRuntime else { return }
             loadedOnce = true
             await chat.loadConversationSummaries()
             acknowledgeVisible()
             if chat.usesCandidateEvents {
                 // New engine publishes local journal changes; no HTTP polling.
                 for await _ in chat.candidateChanges() {
-                    guard !Task.isCancelled, sectionActive, pageVisible, scenePhase == .active, isVisible else { break }
+                    guard !Task.isCancelled, currentRuntime, sectionActive, pageVisible, scenePhase == .active, isVisible else { break }
                     await chat.loadMessages(peer: contact.id)
                     acknowledgeVisible()
                 }
@@ -259,7 +263,7 @@ struct ChatDetailView: View {
             while !Task.isCancelled {
                 await chat.updatePresence(active: true)
                 do { try await Task.sleep(for: .seconds(3)) } catch { break }
-                guard !Task.isCancelled, sectionActive, pageVisible, scenePhase == .active, isVisible else { break }
+                guard !Task.isCancelled, currentRuntime, sectionActive, pageVisible, scenePhase == .active, isVisible else { break }
                 await chat.loadMessages(peer: contact.id)
                 await chat.loadConversationSummaries()
                 acknowledgeVisible()
@@ -267,19 +271,19 @@ struct ChatDetailView: View {
             }
         }
         .task(id: draftKey) {
-            guard chat.usesCandidateEvents, draftRestored, readable, !sending, let epoch = chat.candidateMessageEpoch else { return }
+            guard chat.usesCandidateEvents, draftRestored, readable, !sending, let epoch = runtimeEpoch else { return }
             do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
             guard !Task.isCancelled, readable, !sending, draft.utf8.count <= 10000 else { return }
             if nativeState?.draft != draft || nativeState?.draft_reply != replyTarget {
                 _ = await chat.changeNativeState(peer: contact.id, change: .draft(draft, replyTarget), requiredEpoch: epoch)
             }
         }
-        .task(id: "typing-\(readable)-\(!draft.isEmpty)") {
-            guard chat.usesCandidateEvents, readable, !draft.isEmpty else { return }
+        .task(id: "typing-\(chat.candidateMessageEpoch ?? -1)-\(readable)-\(!draft.isEmpty)") {
+            guard chat.usesCandidateEvents, readable, !draft.isEmpty, let epoch = runtimeEpoch else { return }
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
-                guard readable, !draft.isEmpty, !Task.isCancelled else { return }
-                await chat.updateTyping(peer: contact.id, active: true)
+                guard readable, !draft.isEmpty, !Task.isCancelled, chat.candidateMessageEpoch == epoch else { return }
+                await chat.updateTyping(peer: contact.id, active: true, requiredEpoch: epoch)
             }
         }
         .onChange(of: nativeState) { _, state in
@@ -294,14 +298,15 @@ struct ChatDetailView: View {
             guard readable else { return }
             if value.isEmpty || Date().timeIntervalSince(lastTypingAt) > 2 {
                 lastTypingAt = Date()
-                Task { await chat.updateTyping(peer: contact.id, active: !value.isEmpty) }
+                let epoch = runtimeEpoch
+                Task { await chat.updateTyping(peer: contact.id, active: !value.isEmpty, requiredEpoch: epoch) }
             }
         }
         .onChange(of: showingSearch) { _, active in if active { stopTyping() } }
         .onAppear { pageVisible = true; reloadLocalReactions() }
         .onChange(of: reactionScope) { _, _ in reloadLocalReactions() }
         .onDisappear {
-            if chat.usesCandidateEvents, draftRestored, !sending, let epoch = chat.candidateMessageEpoch, draft.utf8.count <= 10000 {
+            if chat.usesCandidateEvents, currentRuntime, draftRestored, !sending, let epoch = runtimeEpoch, draft.utf8.count <= 10000 {
                 let text = draft, reply = replyTarget
                 if nativeState?.draft != text || nativeState?.draft_reply != reply {
                     Task { _ = await chat.changeNativeState(peer: contact.id, change: .draft(text, reply), requiredEpoch: epoch) }
@@ -407,7 +412,8 @@ struct ChatDetailView: View {
         let selected = syncedReactions[message.id]?[owner]
         guard let payload = SpyderChatReaction(target: message.id, emoji: selected == emoji ? nil : emoji).payload else { return }
         sendingReaction = true
-        Task { _ = await chat.sendMessage(to: contact.id, text: payload); sendingReaction = false }
+        let epoch = runtimeEpoch
+        Task { _ = await chat.sendMessage(to: contact.id, text: payload, requiredEpoch: epoch); sendingReaction = false }
     }
 
     private func messageRow(_ message: SpyderServerMessage) -> some View {
@@ -490,7 +496,7 @@ struct ChatDetailView: View {
                     Menu("Реакция для обоих") { ForEach(SpyderChatReaction.choices, id: \.self) { emoji in
                         Button(emoji) { reactNative(message, emoji: message.localReaction == emoji ? nil : emoji) }
                     } }
-                    Button { if readable, let epoch = chat.candidateMessageEpoch { let next = nativeState?.pinned_message == message.id ? nil : message.id; Task { _ = await chat.changeNativeState(peer: contact.id, change: .pinMessage(next), requiredEpoch: epoch) } } } label: { Label(nativeState?.pinned_message == message.id ? "Открепить у себя" : "Закрепить у себя", systemImage: "pin") }
+                    Button { if readable, let epoch = runtimeEpoch { let next = nativeState?.pinned_message == message.id ? nil : message.id; Task { _ = await chat.changeNativeState(peer: contact.id, change: .pinMessage(next), requiredEpoch: epoch) } } } label: { Label(nativeState?.pinned_message == message.id ? "Открепить у себя" : "Закрепить у себя", systemImage: "pin") }
                     Button(role: .destructive) { if readable { hidingTarget = message } } label: { Label("Удалить у себя", systemImage: "trash") }
                 }
                 if !chat.usesCandidateEvents, message.verified, chat.activePersonaID != nil {
@@ -552,7 +558,7 @@ struct ChatDetailView: View {
         }
     }
     private func performNative(_ message: SpyderServerMessage, _ action: SpyderChatStore.NativeAction) {
-        guard readable, !nativeWorking, let epoch = chat.candidateMessageEpoch else { return }; nativeWorking = true
+        guard readable, !nativeWorking, let epoch = runtimeEpoch else { return }; nativeWorking = true
         Task {
             if await chat.nativeAction(peer: contact.id, message: message, action: action, requiredEpoch: epoch), case .hide = action, replyTarget == message.id { replyTarget = nil }
             nativeWorking = false
@@ -565,34 +571,38 @@ struct ChatDetailView: View {
     }
     private func commitEdit(_ message: SpyderServerMessage) {
         let text = editText.trimmingCharacters(in: .whitespacesAndNewlines), rev = message.editRevision ?? 0
-        guard !nativeWorking, rev < UInt64.max, scenePhase == .active, pageVisible, sectionActive, let epoch = chat.candidateMessageEpoch, text != message.text else { if text == message.text { editTarget = nil }; return }
+        guard currentRuntime, !nativeWorking, rev < UInt64.max, scenePhase == .active, pageVisible, sectionActive, let epoch = runtimeEpoch, text != message.text else { if text == message.text { editTarget = nil }; return }
         nativeWorking = true; let id = editClient.identifier(for: text)
         Task { if await chat.nativeAction(peer: contact.id, message: message, action: .edit(text, rev + 1, id), requiredEpoch: epoch) { editTarget = nil; editText = "" }; nativeWorking = false }
     }
     private func forward(_ message: SpyderServerMessage, to peer: String) {
-        guard !nativeWorking, scenePhase == .active, pageVisible, sectionActive, let epoch = chat.candidateMessageEpoch, messages.contains(message) else { return }
+        guard currentRuntime, !nativeWorking, scenePhase == .active, pageVisible, sectionActive, let epoch = runtimeEpoch, messages.contains(message) else { return }
         if forwardPeer != peer { forwardClient = SpyderMessengerDraftRetry(); forwardPeer = peer }
         let id = forwardClient.identifier(for: message.text); nativeWorking = true
         Task { if await chat.sendMessage(to: peer, text: message.text, clientID: id, requiredEpoch: epoch) { forwardTarget = nil }; nativeWorking = false }
     }
-    private func stopTyping() { Task { await chat.updateTyping(peer: contact.id, active: false) } }
+    private func stopTyping() {
+        let epoch = runtimeEpoch
+        Task { await chat.updateTyping(peer: contact.id, active: false, requiredEpoch: epoch) }
+    }
     private func acknowledgeVisible() {
         guard readable, !viewport.isEmpty else { return }
         let ids = SpyderReadViewport.visibleIDs(frames: messageFrames, viewport: viewport)
         let events = allMessages.filter { $0.verified && SpyderChatReaction.decode($0.text).map { ids.contains($0.target) } == true }.map(\.id)
-        Task { await chat.markRead(peer: contact.id, visibleIDs: ids.union(events)) }
+        let epoch = runtimeEpoch
+        Task { await chat.markRead(peer: contact.id, visibleIDs: ids.union(events), requiredEpoch: epoch) }
     }
     private func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canSend, !text.isEmpty else { return }
         sending = true
-        let epoch = chat.candidateMessageEpoch
+        let epoch = runtimeEpoch
         if chat.usesCandidateEvents && epoch == nil { sending = false; return }
         let reply = chat.usesCandidateEvents ? replyTarget : nil
         let id = chat.usesCandidateEvents ? candidateDraft.identifier(for: text + "\u{0}" + (reply ?? "")) : UUID().uuidString.lowercased()
         Task {
             if let epoch, chat.usesCandidateEvents, !(await chat.waitNativeState(peer: contact.id, epoch: epoch)) { sending = false; return }
-            if await chat.sendMessage(to: contact.id, text: text, clientID: id, requiredEpoch: epoch, replyTo: reply) {
+            if await chat.sendMessage(to: contact.id, text: text, clientID: id, requiredEpoch: epoch, replyTo: reply), currentRuntime {
                 if draft.trimmingCharacters(in: .whitespacesAndNewlines) == text && replyTarget == reply {
                     candidateDraft = SpyderMessengerDraftRetry(); draft = ""; replyTarget = nil; stopTyping()
                     if chat.usesCandidateEvents { await chat.refreshNativeState(peer: contact.id) }

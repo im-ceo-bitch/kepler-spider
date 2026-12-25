@@ -104,7 +104,17 @@ enum SpyderIDCodec {
 }
 
 
-func sidText(_ ru: String, _ en: String) -> String {
-    let language = UserDefaults.standard.string(forKey: "spyder.wallet.language") ?? Locale.current.language.languageCode?.identifier ?? "ru"
-    return language == "ru" ? ru : en
+// Keep existing two-argument call sites source-compatible. New screens may
+// supply an explicit Uzbek string; existing static strings use the Uzbek bundle.
+// Missing translations fall back to English, not an untranslated Russian key.
+private let spyderUzbekBundle: Bundle? = Bundle.main.path(forResource: "uz", ofType: "lproj").flatMap { Bundle(path: $0) }
+
+func sidText(_ ru: String, _ en: String, _ uz: String? = nil) -> String {
+    let language = (UserDefaults.standard.string(forKey: "spyder.wallet.language") ?? Locale.current.language.languageCode?.identifier ?? "ru").lowercased().replacingOccurrences(of: "_", with: "-")
+    if language == "ru" || language.hasPrefix("ru-") { return ru }
+    if language == "uz" || language.hasPrefix("uz-") {
+        if let uz { return uz }
+        return spyderUzbekBundle?.localizedString(forKey: ru, value: en, table: nil) ?? en
+    }
+    return en
 }

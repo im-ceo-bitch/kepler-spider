@@ -33,6 +33,17 @@
 			</array>
 		</dict>
 	</array>
+	<!-- Activation requires a reviewed matching id.spyder.ac deployment. -->
+	<key>SpyderReviewedBrowserAuthMethods</key>
+	<array/>
+	<key>SpyderReviewedNativeDeviceAuth</key>
+	<false/>
+	<key>SpyderReviewedNativeSpaces</key>
+	<false/>
+	<key>SpyderReviewedNativeCards</key>
+	<false/>
+	<key>SpyderReviewedNativeSignature</key>
+	<false/>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSApplicationCategoryType</key>

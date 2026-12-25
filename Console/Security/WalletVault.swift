@@ -20,12 +20,12 @@ enum WalletVault {
         case devicePasscodeRequired, alreadyExists, invalidPhrase, notFound, invalidAccountIndex, failed(OSStatus)
         var errorDescription: String? {
             switch self {
-            case .devicePasscodeRequired: return "Установите код-пароль iPhone для защиты ключей."
-            case .alreadyExists: return "Этот ключ уже сохранён."
-            case .invalidPhrase: return "Неверная BIP-39 фраза. Проверьте 12/24 слова и их порядок."
-            case .notFound: return "Защищённая копия Spider ID не найдена. Используйте фразу восстановления."
-            case .invalidAccountIndex: return "Индекс ключей повреждён. Создание новых ключей остановлено до восстановления."
-            case .failed(let status): return "Ошибка защищённого хранилища (\(status))."
+            case .devicePasscodeRequired: return sidText("Установите код-пароль iPhone для защиты ключей.", "Set an iPhone passcode to protect keys.", "Kalitlarni himoyalash uchun iPhone kodini sozlang.")
+            case .alreadyExists: return sidText("Этот ключ уже сохранён.", "This key is already saved.", "Bu kalit allaqachon saqlangan.")
+            case .invalidPhrase: return sidText("Неверная BIP-39 фраза. Проверьте 12/24 слова и их порядок.", "Invalid BIP-39 phrase. Check the 12/24 words and their order.", "BIP-39 iborasi noto‘g‘ri. 12/24 so‘zni va tartibini tekshiring.")
+            case .notFound: return sidText("Защищённая копия Spider ID не найдена. Используйте фразу восстановления.", "Protected Spider ID copy was not found. Use the recovery phrase.", "Spider ID himoyalangan nusxasi topilmadi. Tiklash iborasidan foydalaning.")
+            case .invalidAccountIndex: return sidText("Индекс ключей повреждён. Создание новых ключей остановлено до восстановления.", "Key index is damaged. New key creation is stopped until recovery.", "Kalitlar indeksi shikastlangan. Tiklashgacha yangi kalit yaratish to‘xtatildi.")
+            case .failed(let status): return sidText("Ошибка защищённого хранилища (\(status)).", "Secure storage error (\(status)).", "Himoyalangan ombor xatosi (\(status)).")
             }
         }
     }
@@ -213,10 +213,10 @@ final class WalletAccess: ObservableObject {
 
     var sessionReady: Bool { hasWallet && !finishingSetup }
     var identityTicket: SpyderIdentitySessionTicket? {
-        guard sessionReady, unlocked, let binding = identityBinding,
-              accounts.contains(where: { $0.id == binding.accountID }),
-              (try? SpyderPersonalBinding.read()) == binding else { return nil }
-        return .init(epoch: identitySessionEpoch, rootAccountID: binding.accountID, identityID: binding.identityID)
+        guard sessionReady, unlocked,
+              let account = SpyderUniversalLocalAccount.resolve(binding: identityBinding,
+                  persisted: try? SpyderPersonalBinding.read(), authorizedIDs: accounts.map(\.id)) else { return nil }
+        return .init(epoch: identitySessionEpoch, rootAccountID: account.rootAccountID, identityID: account.identityID)
     }
     func refreshIdentityBinding() {
         let next = SpyderPersonalBinding.saved
@@ -410,7 +410,7 @@ final class WalletAccess: ObservableObject {
         guard hasWallet, !unlocked, let attempt = unlockGate.begin() else { return }
         let context = LAContext()
         unlockContext = context
-        context.localizedReason = "Разблокировать Spider ID"
+        context.localizedReason = sidText("Разблокировать Spider ID", "Unlock Spider ID", "Spider ID qulfini ochish")
         context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Открыть Spider ID") { success, error in
             Task { @MainActor in
                 guard self.unlockGate.finish(attempt) else { return }

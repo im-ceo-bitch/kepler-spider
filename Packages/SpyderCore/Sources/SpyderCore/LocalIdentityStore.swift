@@ -191,3 +191,40 @@ extension PersonalIdentityStore {
         return wire
     }
 }
+
+extension PersonalIdentityStore {
+    /// Explicit device-owner approval for one narrowly scoped native service
+    /// login. Only the already enrolled wallet device signs. Root recovery
+    /// phrase, Pass keys and arbitrary message signing are not involved.
+    /// Caller and service must independently check the pinned registry.
+    public static func signUniversalDeviceLogin(_ challenge: UniversalDeviceLoginChallenge,
+                                                 request: UniversalDeviceLoginRequest) async throws -> UniversalDeviceLoginProof {
+        _ = try challenge.signingBytes(expected: request, nowMS: UniversalDeviceLoginChallenge.nowMS())
+        let context = LAContext(); defer { context.invalidate() }
+        guard try await context.evaluatePolicy(.deviceOwnerAuthentication,
+            localizedReason: "Authorize Spyder ID sign-in at id.spyder.ac") else {
+            throw PersonalIdentityError.unavailable
+        }
+        try Task.checkCancellation()
+        var q = query(.wallet)
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        q[kSecUseAuthenticationContext as String] = context
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(q as CFDictionary, &result)
+        guard status == errSecSuccess, let data = result as? Data else {
+            throw PersonalIdentityError.keychain(status)
+        }
+        let credential = try JSONDecoder().decode(PersonalLocalCredential.self, from: data)
+        try credential.validate(role: .wallet)
+        guard credential.certificate.identityID == request.account.identity_id,
+              IdentityConsensusPairing.deviceKey(credential.certificate) == request.device_key else {
+            throw UniversalIdentityError.contextChanged
+        }
+        let message = try challenge.signingBytes(expected: request, nowMS: UniversalDeviceLoginChallenge.nowMS())
+        try Task.checkCancellation()
+        let device = try Curve25519.Signing.PrivateKey(rawRepresentation: credential.devicePrivateKey)
+        let signature = IdentityConsensusPairing.hex(try device.signature(for: message))
+        return try UniversalDeviceLoginProof(challenge: challenge, signature: signature)
+    }
+}

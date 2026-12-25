@@ -1,0 +1,16 @@
+{
+  "block": "05",
+  "candidate": "ios-block01-05",
+  "production_ready": false,
+  "static_repo_verification": {"status":"passed","console_swift_files":147,"asset_manifests":8},
+  "python_ci": {"total":92,"passed":73,"skipped":19,"failed":0},
+  "card_ci": {"total":6,"passed":5,"skipped":1,"failed":0},
+  "web_card_reference": {"total":9,"passed":9,"failed":0},
+  "swift_compiler": "unavailable",
+  "xc_test": "included_not_executed",
+  "xcode_build": "not_executed",
+  "live_native_gateway": "not_deployed_or_tested",
+  "physical_nfc_write": "requires_external_writer_and_acceptance",
+  "apple_wallet": "signed_issuer_not_implemented",
+  "delivery": "single_cumulative_zip_after_block08"
+}

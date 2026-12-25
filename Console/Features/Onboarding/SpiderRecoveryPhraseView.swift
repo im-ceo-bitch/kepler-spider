@@ -35,7 +35,7 @@ import UIKit
                     Text(sidText("Проверь три слова", "Verify three words")).font(.headline)
                     ForEach(challenge.positions.indices, id: \.self) { index in
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(sidText("Слово №\(challenge.positions[index]+1)", "Word #\(challenge.positions[index]+1)")).font(.headline)
+                            Text(sidText("Слово №\(challenge.positions[index]+1)", "Word #\(challenge.positions[index]+1)", "\(challenge.positions[index]+1)-so‘z")).font(.headline)
                             ForEach(challenge.choices[index], id: \.self) { word in
                                 Button { answers[index] = word } label: {
                                     HStack { Text(word); Spacer(); if answers[index] == word { Image(systemName: "checkmark.circle.fill") } }.padding(12).frame(minHeight: 44).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 12))

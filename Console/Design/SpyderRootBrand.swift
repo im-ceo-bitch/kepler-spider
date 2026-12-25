@@ -18,7 +18,7 @@ struct SpyderRootMark: View {
         if let openMenu {
             Button(action: openMenu) { mark }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Открыть меню")
+                .accessibilityLabel(sidText("Открыть меню", "Open menu", "Menyuni ochish"))
         } else { mark.accessibilityLabel("Spyder") }
     }
     private var mark: some View {

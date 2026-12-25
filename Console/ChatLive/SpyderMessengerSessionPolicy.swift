@@ -32,3 +32,33 @@ enum SpyderMessengerSessionPolicy {
         return knownPeers.contains(peer)
     }
 }
+
+/// A provider lease identifies both the authenticated wallet session and the
+/// particular startup attempt. Reopening the same ID is not the same session.
+struct SpyderMessengerRuntimeLease: Equatable {
+    private(set) var ticket: SpyderIdentitySessionTicket?
+    private(set) var attempt: UUID?
+
+    @discardableResult
+    mutating func synchronize(_ next: SpyderIdentitySessionTicket?) -> Bool {
+        guard ticket != next else { return false }
+        ticket = next; attempt = nil
+        return true
+    }
+    mutating func begin(_ current: SpyderIdentitySessionTicket) -> UUID? {
+        guard ticket == current else { return nil }
+        let run = UUID(); attempt = run
+        return run
+    }
+    func permits(_ current: SpyderIdentitySessionTicket, attempt run: UUID) -> Bool {
+        ticket == current && attempt == run
+    }
+    func owns(_ current: SpyderIdentitySessionTicket?) -> Bool {
+        guard let current else { return false }
+        return ticket == current && attempt != nil
+    }
+    func ownsIdentity(_ identity: String?) -> Bool {
+        guard let identity, !identity.isEmpty else { return false }
+        return ticket?.identityID == identity && attempt != nil
+    }
+}

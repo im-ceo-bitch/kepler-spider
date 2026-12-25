@@ -18,7 +18,7 @@ class GenesisTests(unittest.TestCase):
         self.assertIn('access.savePhrase(generated)', onboard)
         self.assertLess(onboard.index('UserDefaults.standard.set(binding.accountID, forKey: SpiderGenesisPolicy.pendingKey)'), onboard.index('access.finishSetup(); onComplete?()'))
         self.assertIn('genesisPending == ticket.rootAccountID', app)
-        self.assertIn('genesisPending.isEmpty ? walletAccess.identityTicket : nil', app)
+        self.assertIn('genesisPending.isEmpty && !SpiderGenesisPolicy.registrationPending() ? walletAccess.identityTicket : nil', app)
         self.assertLess(genesis.index('UserDefaults.standard.set(try JSONEncoder().encode(SpiderGenesisPolicy.Pending'), genesis.index('try await network.submit'))
         self.assertLess(genesis.index('try await SpyderMessengerStartup.activate'), genesis.index('completed = 6'))
         self.assertIn('own.id == session.identityID, own.username == verifiedName', genesis)

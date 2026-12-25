@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "block": "universal-identity-ios-03",
+  "base_commit": "41a8a2406667141454637aaea200480420ea90dd",
+  "base_archive_sha256": "8add8e0ffee929cddcb2e354b9bcd72cb416bd50c33bed58e93d4400dd3ea8dd",
+  "production_ready": false,
+  "checks": {
+    "repository_static": {"state":"passed","swift_files_under_console":133,"asset_manifests":8},
+    "ci_unittest":{"state":"passed_with_skips","total":80,"passed":63,"skipped":17,"failed":0},
+    "block03_suite":{"state":"passed_with_skips","total":6,"passed":5,"skipped":1,"failed":0},
+    "swift_profile_driver":{"state":"not_run","reason":"swiftc unavailable"},
+    "swift_syntax_typecheck":{"state":"not_run","reason":"swiftc unavailable"},
+    "xcode_build":{"state":"not_run","reason":"Apple SDK and xcodebuild unavailable"},
+    "rust_compile":{"state":"not_run","reason":"cargo unavailable; Rust source unchanged"},
+    "simulator":{"state":"not_run"},
+    "physical_device":{"state":"not_run"},
+    "testflight":{"state":"not_run"},
+    "live_web_end_to_end":{"state":"not_run","reason":"compatible endpoint deployment not confirmed; external provider gates disabled"}
+  },
+  "localization":{"uzbek_catalog_keys":946,"other_legacy_keys":"English fallback; not full legacy localization"},
+  "workflows_changed":false,
+  "deleted_files":0
+}

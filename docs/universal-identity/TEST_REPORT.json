@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "block": "universal-identity-ios-01",
+  "base_commit": "41a8a2406667141454637aaea200480420ea90dd",
+  "base_archive_sha256": "8add8e0ffee929cddcb2e354b9bcd72cb416bd50c33bed58e93d4400dd3ea8dd",
+  "production_ready": false,
+  "checks": {
+    "repository_static": {
+      "state": "passed",
+      "swift_files_under_console": 127,
+      "asset_manifests": 8
+    },
+    "ci_unittest": {
+      "state": "passed_with_skips",
+      "total": 68,
+      "passed": 53,
+      "skipped": 15,
+      "failed": 0
+    },
+    "block01_suite": {
+      "state": "passed_with_skips",
+      "passed": 4,
+      "skipped": 1,
+      "failed": 0,
+      "note": "Swift portable driver not executed; Python contract/wiring and independent Node Ed25519 passed."
+    },
+    "node_existing_messagechain_relay": {
+      "state": "passed",
+      "passed": 7
+    },
+    "supplementary_network_tools": {
+      "state": "passed",
+      "passed": 51,
+      "note": "Python inventory, provisioning, mailbox, push SQL, security; not compiled Rust"
+    },
+    "mailbox_sql": {
+      "state": "passed"
+    },
+    "media_vector": {
+      "state": "passed"
+    },
+    "openapi_fixture_validation": {
+      "state": "passed",
+      "objects": 4
+    },
+    "xcode_build": {
+      "state": "not_run",
+      "reason": "Apple SDK and xcodebuild unavailable in Linux workspace"
+    },
+    "swift_driver": {
+      "state": "not_run",
+      "reason": "swiftc unavailable"
+    },
+    "rust_compile": {
+      "state": "not_run",
+      "reason": "cargo unavailable; Rust source unchanged"
+    },
+    "live_network_and_devices": {
+      "state": "not_run",
+      "reason": "reviewed deployed network and physical devices not available"
+    }
+  },
+  "workflows_changed": false,
+  "deleted_files": 0,
+  "notes": [
+    "New native proof flow not connected to UI or Web transport until Block 02; no production gates closed.",
+    "Lattice UI geometry only used as future design reference, existing screens unchanged."
+  ]
+}

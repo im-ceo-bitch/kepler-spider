@@ -14,6 +14,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 STATUS = 'docs/messenger/block10/release-status.json'
+PLATFORM_STATUS = 'docs/universal-identity/RELEASE_GATE_V1.json'
 MANIFEST = 'docs/messenger/production-experience/block08/current-source-sha256.json'
 
 
@@ -43,6 +44,7 @@ def main():
     parser.add_argument('--output', type=Path, required=True, help='new report directory outside the repository')
     parser.add_argument('--rust', action='store_true', help='also run locked production Rust tests and unsigned Apple compile on macOS')
     parser.add_argument('--network-config', type=Path, help='reviewed public configuration, not credentials')
+    parser.add_argument('--web-openapi', type=Path, help='current Web gateway OpenAPI; offline contract comparison only')
     parser.add_argument('--timeout', type=int, default=3600, help='seconds per check')
     a = parser.parse_args()
     if not 1 <= a.timeout <= 14400:
@@ -53,9 +55,10 @@ def main():
     out.mkdir(mode=0o700, parents=False, exist_ok=False)
     manifest_digest = hashlib.sha256((ROOT/MANIFEST).read_bytes()).hexdigest()
     status = json.loads((ROOT/STATUS).read_text())
-    report = dict(schema=1, candidate=status['candidate'], source_manifest_sha256=manifest_digest,
+    release = json.loads((ROOT/PLATFORM_STATUS).read_text())
+    report = dict(schema=2, candidate=release['candidate'], source_manifest_sha256=manifest_digest,
                   system=platform.system(), tools={t: bool(shutil.which(t)) for t in ('swiftc','cargo','xcodebuild','xcodegen','node','ruby','clang')},
-                  production_ready=False, release_gates=status['gates'], checks={},
+                  production_ready=False, release_gates=release['gates'], legacy_messenger_gates=status['gates'], checks={},
                   manual_acceptance='not_run: signed IPA, real network, two physical iPhones, independent audit')
     checks = report['checks']
     def check(name, args):
@@ -63,7 +66,29 @@ def main():
         print(name, checks[name]['state'], flush=True)
     check('source_integrity', [sys.executable,'ci/verify_production_snapshot.py'])
     if checks['source_integrity']['state'] == 'passed':
-        check('local_candidate', ['bash','modules/spyder-communication/tools/verify_block10.sh','local'])
+        module = 'modules/spyder-communication/tools/'
+        portable = [
+            ('repo_static', [sys.executable, 'ci/verify_repo.py']),
+            ('platform_python', [sys.executable, '-m', 'unittest', 'discover', '-s', 'ci/tests', '-p', 'test_*.py']),
+            ('messagechain', ['node', '--test', 'MessageChain/tests/messagechain.test.mjs', 'MessageChain/tests/relay.test.mjs']),
+            ('mailbox_plan', [sys.executable, module+'test_mailbox_plan.py']),
+            ('mailbox_sql', [sys.executable, module+'verify_mailbox_sql.py']),
+            ('inventory', [sys.executable, 'deploy/messenger/test_inventory.py']),
+            ('provision', [sys.executable, 'deploy/messenger/test_provision_batch.py']),
+            ('push_sql', [sys.executable, module+'test_push_sql.py']),
+            ('production_security', [sys.executable, module+'test_production_security.py']),
+            ('media_vector', [sys.executable, module+'verify_media_vector.py']),
+        ]
+        # Run independent checks even when Swift/Clang/Ruby cannot run the
+        # historical monolithic candidate gate.
+        for name, args in portable:
+            check(name, args)
+        if all(report['tools'][t] for t in ('swiftc', 'ruby', 'clang')):
+            check('local_candidate', ['bash','ci/verify_messenger_testflight.sh','local'])
+        else:
+            checks['local_candidate'] = {'state':'unavailable', 'reason':'Swift/Clang/Ruby toolchain incomplete'}
+        if a.web_openapi:
+            check('web_contract', [sys.executable, 'ci/verify_spyder_web_contract.py', '--web-openapi', str(a.web_openapi.resolve())])
         if a.network_config:
             check('network_preflight', [sys.executable,'modules/spyder-communication/tools/build_apple_candidate.py','--network-preflight','--network-config',str(a.network_config.resolve())])
         if a.rust and report['tools']['cargo']:
@@ -71,13 +96,14 @@ def main():
             # No signing or TestFlight upload. Actual SDK build is separate.
             if platform.system() == 'Darwin' and report['tools']['xcodebuild']:
                 check('apple_compile_link', [sys.executable,'modules/spyder-communication/tools/build_apple_candidate.py','--platform','device'])
-    for name in ('local_candidate','network_preflight','rust_feature_matrix','apple_compile_link'):
+    for name in ('local_candidate','network_preflight','rust_feature_matrix','apple_compile_link','web_contract'):
         checks.setdefault(name, {'state':'not_run'})
     report['source_manifest_unchanged'] = hashlib.sha256((ROOT/MANIFEST).read_bytes()).hexdigest() == manifest_digest
     check('source_integrity_after', [sys.executable,'ci/verify_production_snapshot.py'])
     (out/'report.json').write_text(json.dumps(report, indent=2, ensure_ascii=False)+'\n')
     print('Production remains blocked; reports are test evidence, not release approval.')
-    required = ['source_integrity','source_integrity_after','local_candidate']
+    required = ['source_integrity','source_integrity_after','local_candidate','repo_static','platform_python','messagechain','mailbox_plan','mailbox_sql','inventory','provision','push_sql','production_security','media_vector']
+    if a.web_openapi: required.append('web_contract')
     if a.network_config: required.append('network_preflight')
     if a.rust: required += ['rust_feature_matrix','apple_compile_link']
     return 0 if report['source_manifest_unchanged'] and all(checks[n]['state']=='passed' for n in required) else 2

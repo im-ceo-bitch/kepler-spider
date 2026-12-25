@@ -41,6 +41,7 @@ import SpyderCommunicationFFI
         self.config = config; checkpoints = SpyderCheckpointKeychain(anchor: config.anchor)
         sources = try config.proof_origins.map { try SpyderIdentityProofSource(origin: $0) }
     }
+    var chainID: String { config.anchor.chain_id }
     var genesis: String { config.anchor.genesis_hash }
     var canSubmit: Bool { config.identity_submit_origin != nil }
     nonisolated private static func verify(_ host: Data, _ proof: Data) throws -> Reply {
@@ -99,6 +100,23 @@ import SpyderCommunicationFFI
         }
         throw Failure.unavailable
     }
+    /// Native service login uses the same independently verified registry as
+    /// Messenger. A server session never supplies this proof or chain anchor.
+    func universalRegistryAccess(request: UniversalDeviceLoginRequest,
+                                 stillCurrent: () -> Bool) async throws -> UniversalRegistryAccess {
+        try request.validate()
+        guard request.account.chain_id == chainID, request.account.genesis_hash == genesis,
+              stillCurrent(), !Task.isCancelled else { throw UniversalIdentityError.contextChanged }
+        let state = try await status(identity: request.account.identity_id, device: request.device_key,
+                                     controller: nil, name: nil, stillCurrent: stillCurrent)
+        guard stillCurrent(), !Task.isCancelled, state.stage == "device_active",
+              state.devices?.contains(where: { $0.key == request.device_key && $0.role == "wallet" && $0.revoked_at == nil }) == true else {
+            throw UniversalIdentityError.deviceNotAuthorized
+        }
+        return try UniversalRegistryAccess(account: request.account, deviceKey: request.device_key,
+                                          height: state.height, activeName: state.active_name)
+    }
+
     /// 202 means queued locally, never finalized. The caller must synchronize
     /// again before reporting success. No fallback POST or automatic retransmit.
     func submit(_ signed: Data, stillCurrent: () -> Bool) async throws {

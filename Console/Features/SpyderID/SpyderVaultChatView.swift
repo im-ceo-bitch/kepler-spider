@@ -60,7 +60,7 @@ import UIKit
                 NativeComposerHost(focused: focused) {
                     VStack(spacing: 0) {
                         if root {
-                            SpyderRootInlineHeader(title: "Сейф").padding(.horizontal, WalletTheme.pageInset)
+                            SpyderRootInlineHeader(title: sidText("Сейф", "Vault", "Seyf")).padding(.horizontal, WalletTheme.pageInset)
                             rootActions.padding(.horizontal, WalletTheme.pageInset)
                         }
                         conversation
@@ -68,7 +68,7 @@ import UIKit
                 } composer: { composer } bottomBar: { EmptyView() }
             } else {
                 SIDPage {
-                    if root { SpyderRootInlineHeader(title: "Сейф") }
+                    if root { SpyderRootInlineHeader(title: sidText("Сейф", "Vault", "Seyf")) }
                     PassProviderCards(checking: store.passConnectionChecking, connect: { setupConnection = true; settings = true }, library: { localLibraryShown = true })
                 }
             }

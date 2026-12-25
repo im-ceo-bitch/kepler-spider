@@ -189,10 +189,31 @@ final class SpyderChatStore: ObservableObject {
     @Published private(set) var nativeMoreHistory: Set<String> = []
     @Published private(set) var candidateStartupAttempt = UUID()
     @Published private(set) var candidateStarting = false
+    private var candidateLease = SpyderMessengerRuntimeLease()
+    private var candidateAuthorization: (@MainActor () -> Bool)?
     var candidateReady: Bool {
-        usesCandidateEvents && decryptionAllowed && hasIdentity && encryptionReady && connected && hasConfiguredServer
+        usesCandidateEvents && decryptionAllowed && hasIdentity && encryptionReady && connected && hasConfiguredServer && candidateLease.ownsIdentity(activePersonaID) && candidateAuthorization?() == true
     }
     var candidateMessageEpoch: Int? { candidateReady ? cacheEpoch : nil }
+    func isCandidateReady(for ticket: SpyderIdentitySessionTicket?) -> Bool {
+        candidateReady && candidateLease.owns(ticket)
+    }
+    /// Idempotent: SwiftUI's change handler and startup task can run in either order.
+    func synchronizeCandidateSession(_ ticket: SpyderIdentitySessionTicket?) {
+        guard usesCandidateEvents, candidateLease.synchronize(ticket) else { return }
+        candidateAuthorization = nil
+        SpyderMessengerCandidateRegistry.lock()
+        clearDecryptedCache()
+    }
+    /// Genesis may release only its own session, never a replacement started
+    /// by the normal root or another wallet epoch.
+    func endCandidateSession(ticket: SpyderIdentitySessionTicket) {
+        guard candidateLease.ticket == ticket else { return }
+        synchronizeCandidateSession(nil)
+    }
+    func ownsCandidateStartup(_ ticket: SpyderIdentitySessionTicket, attempt: UUID) -> Bool {
+        candidateLease.permits(ticket, attempt: attempt) && candidateAuthorization?() == true
+    }
     func clearCandidateSearch() {
         guard usesCandidateEvents else { return }
         searchGeneration = UUID(); searchResults = []; searching = false
@@ -201,12 +222,31 @@ final class SpyderChatStore: ObservableObject {
         guard usesCandidateEvents, !candidateStarting, !candidateReady else { return }
         candidateStartupAttempt = UUID()
     }
-    func beginCandidateStartup() {
+    func beginCandidateStartup(ticket: SpyderIdentitySessionTicket, authorized: @escaping @MainActor () -> Bool) -> UUID? {
+        guard authorized() else { return nil }
+        synchronizeCandidateSession(ticket)
+        guard usesCandidateEvents, !isCandidateReady(for: ticket),
+              let attempt = candidateLease.begin(ticket) else { return nil }
+        candidateAuthorization = authorized
+        // A retry never adopts a provider or pending registration from an older run.
+        SpyderMessengerCandidateRegistry.lock()
         clearDecryptedCache(); candidateStarting = true; serverStatus = nil; errorMessage = nil
+        return attempt
     }
-    func finishCandidateStartup(failed: Bool) {
+    func resumeCandidateStartup(ticket: SpyderIdentitySessionTicket, attempt: UUID) -> Bool {
+        guard ownsCandidateStartup(ticket, attempt: attempt), !Task.isCancelled,
+              SpyderMessengerCandidateRegistry.provider != nil else { return false }
+        decryptionAllowed = true
+        return true
+    }
+    func finishCandidateStartup(ticket: SpyderIdentitySessionTicket, attempt: UUID, failed: Bool) {
+        guard ownsCandidateStartup(ticket, attempt: attempt), !Task.isCancelled else { return }
+        if failed {
+            SpyderMessengerCandidateRegistry.lock()
+            clearDecryptedCache()
+            serverStatus = "Не удалось запустить новый движок. Проверьте сетевую регистрацию Spyder ID и подключение."
+        }
         candidateStarting = false
-        if failed { serverStatus = "Не удалось запустить новый движок. Проверьте сетевую регистрацию Spyder ID и подключение." }
     }
     private var decryptionAllowed = false
     private var previewMessageIDs: [String: SpyderEncryptedMessage] = [:]
@@ -903,7 +943,10 @@ final class SpyderChatStore: ObservableObject {
         personaStyle = SpyderPersonaStyleStore.load(persona: record.id, server: record.server ?? serverAddress)
     }
 
-    func resumeDecryption() { decryptionAllowed = true }
+    func resumeDecryption() {
+        // A child conversation must not reopen the native provider after lock.
+        if !usesCandidateEvents { decryptionAllowed = true }
+    }
 
     func clearDecryptedCache() {
         cacheEpoch += 1
@@ -942,6 +985,7 @@ final class SpyderChatStore: ObservableObject {
 
     func searchUsers(_ term: String) async {
         if SpyderMessengerCutoverPolicy.candidate {
+            guard candidateCurrent(cacheEpoch, activePersonaID), !Task.isCancelled else { return }
             let run = UUID(); searchGeneration = run; searchResults = []; searching = true
             if term.trimmingCharacters(in: .whitespacesAndNewlines).count < 2 { searching = false; return }
             let epoch = cacheEpoch, owner = activePersonaID
@@ -1183,10 +1227,10 @@ final class SpyderChatStore: ObservableObject {
         return caps.version == 1 && caps.max_bytes >= SpyderChatAttachment.maxBytes && caps.retention_days >= 7
     }
 
-    func sendAttachment(to peer: String, data: Data, kind: SpyderChatAttachment.Kind, name: String, clientID: String = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()) async throws {
+    func sendAttachment(to peer: String, data: Data, kind: SpyderChatAttachment.Kind, name: String, clientID: String = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased(), requiredEpoch: Int? = nil) async throws {
         if usesCandidateEvents {
             let epoch = cacheEpoch, owner = activePersonaID
-            guard candidateReady, candidateCurrent(epoch, owner), !Task.isCancelled,
+            guard requiredEpoch == epoch, candidateReady, candidateCurrent(epoch, owner), !Task.isCancelled,
                   let native = SpyderMessengerCandidateRegistry.provider as? SpyderNativeWalletBackend else { throw SpyderChatAttachment.Error.stale }
             let mediaKind: SpyderNativeWalletBackend.AttachmentKind
             switch kind { case .photo: mediaKind = .photo; case .video: mediaKind = .video; case .audio: mediaKind = .voice; case .document: mediaKind = .document }
@@ -1215,9 +1259,9 @@ final class SpyderChatStore: ObservableObject {
 
     /// Explicit pull of encrypted chunks. Closing the preview cancels polling;
     /// the durable verified chunks remain available for a later retry.
-    func downloadNativeAttachment(message: SpyderServerMessage, peer: String, progress: (Int, Int) -> Void) async throws -> Data {
+    func downloadNativeAttachment(message: SpyderServerMessage, peer: String, requiredEpoch: Int? = nil, progress: (Int, Int) -> Void) async throws -> Data {
         let epoch = cacheEpoch, owner = activePersonaID
-        guard usesCandidateEvents, candidateCurrent(epoch, owner), let owner,
+        guard usesCandidateEvents, requiredEpoch == epoch, candidateCurrent(epoch, owner), let owner,
               let info = message.nativeAttachment, info.valid, message.verified, message.hasAttachment == true,
               (message.sender_id == owner && message.recipient_id == peer) || (message.sender_id == peer && message.recipient_id == owner),
               let native = SpyderMessengerCandidateRegistry.provider as? SpyderNativeWalletBackend else { throw SpyderChatAttachment.Error.stale }
@@ -1355,10 +1399,10 @@ final class SpyderChatStore: ObservableObject {
         } catch { return false } // Retried on the next foreground poll; never invent a receipt.
     }
 
-    func markRead(peer: String, visibleIDs: Set<String>) async {
+    func markRead(peer: String, visibleIDs: Set<String>, requiredEpoch: Int? = nil) async {
         if SpyderMessengerCutoverPolicy.candidate {
             let epoch = cacheEpoch, owner = activePersonaID
-            guard candidateCurrent(epoch, owner), UIApplication.shared.applicationState == .active else { return }
+            guard requiredEpoch == epoch, candidateCurrent(epoch, owner), !Task.isCancelled, UIApplication.shared.applicationState == .active else { return }
             let ids = Set((messageByPeer[peer] ?? []).filter { $0.verified && $0.sender_id == peer && $0.recipient_id == owner && $0.read_at == nil && visibleIDs.contains($0.id) && !pendingRead.contains($0.id) && !acknowledgedRead.contains($0.id) }.map(\.id))
             guard !ids.isEmpty else { return }
             pendingRead.formUnion(ids)
@@ -1397,6 +1441,7 @@ final class SpyderChatStore: ObservableObject {
 
     func updatePresence(active: Bool) async {
         if SpyderMessengerCutoverPolicy.candidate {
+            guard candidateCurrent(cacheEpoch, activePersonaID), !Task.isCancelled else { return }
             try? await SpyderMessengerCandidateRegistry.require().presence(active: active); return
         }
         guard hasIdentity else { return }
@@ -1405,9 +1450,9 @@ final class SpyderChatStore: ObservableObject {
             payload: JSONEncoder().encode(Payload(active: active)))
     }
 
-    func updateTyping(peer: String, active: Bool) async {
+    func updateTyping(peer: String, active: Bool, requiredEpoch: Int? = nil) async {
         if SpyderMessengerCutoverPolicy.candidate {
-            guard decryptionAllowed else { return }
+            guard requiredEpoch == cacheEpoch, candidateCurrent(cacheEpoch, activePersonaID), !Task.isCancelled else { return }
             try? await SpyderMessengerCandidateRegistry.require().typing(peer: peer, active: active); return
         }
         guard hasIdentity else { return }
@@ -1561,29 +1606,32 @@ final class SpyderChatStore: ObservableObject {
     func isOutgoing(_ message: SpyderServerMessage) -> Bool { message.sender_id == (SpyderMessengerCutoverPolicy.candidate ? activePersonaID : identity?.id) }
 
     private func candidateCurrent(_ epoch: Int, _ owner: String?) -> Bool {
-        SpyderMessengerCandidateRegistry.provider != nil && SpyderMessengerCutoverPolicy.sameContext(epoch: epoch, current: cacheEpoch, owner: owner, active: activePersonaID, unlocked: decryptionAllowed)
+        candidateAuthorization?() == true && candidateLease.ownsIdentity(owner) && SpyderMessengerCandidateRegistry.provider != nil && SpyderMessengerCutoverPolicy.sameContext(epoch: epoch, current: cacheEpoch, owner: owner, active: activePersonaID, unlocked: decryptionAllowed)
     }
     var usesCandidateEvents: Bool { SpyderMessengerCutoverPolicy.candidate }
     func candidateChanges() -> AsyncStream<Void> {
-        guard let backend = try? SpyderMessengerCandidateRegistry.require() else { return AsyncStream { $0.finish() } }
+        guard candidateCurrent(cacheEpoch, activePersonaID), let backend = try? SpyderMessengerCandidateRegistry.require() else { return AsyncStream { $0.finish() } }
         return backend.changes()
     }
     private func refreshCandidate() async {
-        guard decryptionAllowed, !refreshing, let backend = SpyderMessengerCandidateRegistry.provider else { return }
+        guard candidateAuthorization?() == true, decryptionAllowed, !refreshing, let expectedOwner = candidateLease.ticket?.identityID,
+              candidateLease.ownsIdentity(expectedOwner), let backend = SpyderMessengerCandidateRegistry.provider else { return }
         let token = UUID(); candidateRefreshToken = token; refreshing = true
         defer { if candidateRefreshToken == token { candidateRefreshToken = nil; refreshing = false } }
         let epoch = cacheEpoch
         do {
             let profile = try await backend.profile()
+            guard profile.id == expectedOwner else { throw SpyderMessengerCutoverPolicy.Failure.contextChanged }
             let list = try await backend.contacts()
-            guard !Task.isCancelled, decryptionAllowed, epoch == cacheEpoch, candidateRefreshToken == token, SpyderMessengerCandidateRegistry.provider === backend else { return }
+            guard !Task.isCancelled, decryptionAllowed, epoch == cacheEpoch, candidateRefreshToken == token,
+                  candidateAuthorization?() == true, candidateLease.ownsIdentity(expectedOwner), SpyderMessengerCandidateRegistry.provider === backend else { return }
             activePersonaID = profile.id; personaIDs = [profile.id]; hasIdentity = true
             myName = profile.name; myUsername = profile.username ?? ""; contacts = list
             myBio = profile.bio ?? ""; myAvatar = profile.avatar
             connected = true; encryptionReady = true; serverStatus = nil
             await loadConversationSummaries()
         } catch {
-            guard epoch == cacheEpoch, candidateRefreshToken == token, !Task.isCancelled else { return }
+            guard candidateAuthorization?() == true, epoch == cacheEpoch, candidateRefreshToken == token, !Task.isCancelled else { return }
             connected = false; encryptionReady = false; serverStatus = error.localizedDescription
         }
     }

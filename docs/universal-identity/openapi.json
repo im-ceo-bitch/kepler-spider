@@ -1,0 +1,593 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Spyder Universal Identity \u2014 native sign-in candidate",
+    "version": "1.0.0",
+    "description": "Proposed shared contract; not a deployed service. Cross-field constraints, canonical byte encoding, trust anchor verification and transaction semantics are normative in SPYDER_UNIVERSAL_IDENTITY_CONTRACT_V1.md."
+  },
+  "servers": [
+    {
+      "url": "https://id.spyder.ac"
+    }
+  ],
+  "paths": {
+    "/api/v1/identity/device/challenge": {
+      "post": {
+        "description": "Issue a single-use challenge. Does not authorize a session.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceLoginRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceLoginChallenge"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed or unsupported request",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication unavailable or failed",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Network or service unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/identity/device/exchange": {
+      "post": {
+        "description": "Verify fresh registry and Ed25519 proof, atomically consume challenge, issue one limited session.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceLoginProof"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeSession"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed or unsupported request",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication unavailable or failed",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Network or service unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/identity/session/logout": {
+      "post": {
+        "description": "Revoke current native service session only.",
+        "security": [
+          {
+            "nativeBearer": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Session revoked or already invalid"
+          },
+          "400": {
+            "description": "Malformed or unsupported request",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication unavailable or failed",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Network or service unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AccountReference": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "chain_id",
+          "genesis_hash",
+          "identity_id"
+        ],
+        "properties": {
+          "chain_id": {
+            "type": "string",
+            "const": "spider-names-devnet-1"
+          },
+          "genesis_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "not": {
+              "pattern": "^0+$"
+            }
+          },
+          "identity_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "not": {
+              "pattern": "^0+$"
+            }
+          }
+        }
+      },
+      "DeviceLoginRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "account",
+          "device_key",
+          "client_nonce"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "const": 1
+          },
+          "account": {
+            "$ref": "#/components/schemas/AccountReference"
+          },
+          "device_key": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "not": {
+              "pattern": "^0+$"
+            }
+          },
+          "client_nonce": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "not": {
+              "pattern": "^0+$"
+            }
+          }
+        }
+      },
+      "DeviceLoginChallenge": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "account",
+          "device_key",
+          "client_nonce",
+          "audience",
+          "purpose",
+          "challenge_id",
+          "nonce",
+          "issued_ms",
+          "expires_ms"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "const": 1
+          },
+          "account": {
+            "$ref": "#/components/schemas/AccountReference"
+          },
+          "device_key": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "not": {
+              "pattern": "^0+$"
+            }
+          },
+          "client_nonce": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "not": {
+              "pattern": "^0+$"
+            }
+          },
+          "audience": {
+            "type": "string",
+            "const": "https://id.spyder.ac"
+          },
+          "purpose": {
+            "type": "string",
+            "const": "native_device_signin"
+          },
+          "challenge_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "not": {
+              "pattern": "^0+$"
+            }
+          },
+          "nonce": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "not": {
+              "pattern": "^0+$"
+            }
+          },
+          "issued_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "expires_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        }
+      },
+      "DeviceLoginProof": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "challenge",
+          "signature"
+        ],
+        "properties": {
+          "challenge": {
+            "$ref": "#/components/schemas/DeviceLoginChallenge"
+          },
+          "signature": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{128}$"
+          }
+        }
+      },
+      "SessionDescriptor": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "account",
+          "device_key",
+          "challenge_id",
+          "session_id",
+          "issued_ms",
+          "expires_ms",
+          "scopes"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "const": 1
+          },
+          "account": {
+            "$ref": "#/components/schemas/AccountReference"
+          },
+          "device_key": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "not": {
+              "pattern": "^0+$"
+            }
+          },
+          "challenge_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "not": {
+              "pattern": "^0+$"
+            }
+          },
+          "session_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "not": {
+              "pattern": "^0+$"
+            }
+          },
+          "issued_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "expires_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "scopes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 4,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "profile.read",
+                "profile.write",
+                "spaces.read",
+                "spaces.write"
+              ]
+            }
+          }
+        }
+      },
+      "NativeSession": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "session",
+          "access_token",
+          "token_type"
+        ],
+        "properties": {
+          "session": {
+            "$ref": "#/components/schemas/SessionDescriptor"
+          },
+          "access_token": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 4096,
+            "writeOnly": false
+          },
+          "token_type": {
+            "type": "string",
+            "const": "Bearer"
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "invalid_request",
+              "authentication_failed",
+              "expired",
+              "unsupported_version",
+              "rate_limited",
+              "unavailable",
+              "session_invalid"
+            ]
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "nativeBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "opaque"
+      }
+    }
+  }
+}

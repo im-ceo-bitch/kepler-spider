@@ -1,0 +1,26 @@
+{
+  "block": "07",
+  "candidate": "ios-block01-07",
+  "production_ready": false,
+  "static_repo_verification": {"status": "passed", "console_swift_files": 157, "asset_manifests": 8},
+  "python_ci": {"total": 105, "passed": 84, "skipped": 21, "failed": 0},
+  "preservation_ci": {"total": 6, "passed": 5, "skipped": 1, "failed": 0},
+  "preserved_baseline_files": 98,
+  "transport_checks": {
+    "mailbox_plan": {"passed": 8, "failed": 0},
+    "inventory": {"passed": 11, "failed": 0},
+    "provision_batch": {"passed": 10, "failed": 0},
+    "push_sql": {"passed": 8, "failed": 0},
+    "production_security": {"passed": 14, "failed": 0},
+    "mailbox_source_sql": "passed",
+    "libsodium_media_vector": "passed; 3 tampering/wrong-key rejections"
+  },
+  "apple_candidate": {"total": 10, "passed": 6, "failure": 1, "errors": 3, "missing": ["swiftc", "clang", "ruby"], "network_preflight_same_failure_on_block06": true},
+  "swift_driver_07": "included_not_executed",
+  "cargo": "unavailable",
+  "xcode_build": "not_executed",
+  "simulator": "not_executed",
+  "physical_iphone": "not_executed",
+  "live_direct_relay_mailbox_apns": "not_executed",
+  "delivery": "single_cumulative_zip_after_block08"
+}

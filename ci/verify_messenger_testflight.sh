@@ -24,6 +24,14 @@ python3 "$module/tools/verify_mailbox_sql.py"
 python3 deploy/messenger/test_inventory.py
 python3 deploy/messenger/test_provision_batch.py
 python3 -m unittest discover -s ci/tests -p test_spider_genesis.py
+python3 -m unittest discover -s ci/tests -p test_universal_identity_block01.py
+python3 -m unittest discover -s ci/tests -p test_universal_auth_block02.py
+python3 -m unittest discover -s ci/tests -p test_identity_experience_block03.py
+python3 -m unittest discover -s ci/tests -p test_spaces_block04.py
+python3 -m unittest discover -s ci/tests -p test_cards_block05.py
+python3 -m unittest discover -s ci/tests -p test_signature_block06.py
+python3 -m unittest discover -s ci/tests -p test_preservation_block07.py
+python3 -m unittest discover -s ci/tests -p test_platform_release_block08.py
 python3 -m unittest discover -s ci/tests -p test_spider_block07.py
 python3 -m unittest discover -s ci/tests -p test_spider_block08.py
 python3 "$module/tools/test_push_sql.py"

@@ -1,0 +1,33 @@
+{
+  "title": "Umar Auto · demo",
+  "template": "Corporate",
+  "kind": "business",
+  "role": "Car showroom",
+  "bio": "Private draft description",
+  "phone": "+998901234567",
+  "email": "demo@example.com",
+  "design": {
+    "profileTheme": "system",
+    "accent": "blue",
+    "cover": "none",
+    "corners": "rounded",
+    "surface": "glass"
+  },
+  "studio": {
+    "avatar": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "coverImage": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "backgroundImage": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "primaryColor": "#112233",
+    "accentColor": "#AABBCC",
+    "blur": 12,
+    "showContacts": false,
+    "showBio": false,
+    "sections": [
+      {"kind":"text","title":"Opening hours","description":"Weekdays"},
+      {"kind":"person","title":"Demo Manager","role":"Sales","description":"For appointments","phone":"+998901111111","email":"sales@example.com","image":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},
+      {"kind":"link","title":"Website","url":"https://example.com/auto"},
+      {"kind":"photo","title":"Showroom","image":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"},
+      {"kind":"contact","title":"Office","email":"office@example.com"}
+    ]
+  }
+}

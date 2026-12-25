@@ -5,7 +5,7 @@ import SpyderCore
 
 /// Network status is independent of the local vault and finance service.
 /// Never show a successful enrollment based on a submitted operation.
-struct SpyderNetworkIdentityPanel: View {
+@MainActor struct SpyderNetworkIdentityPanel: View {
     @EnvironmentObject private var wallet: WalletAccess
     @Environment(\.scenePhase) private var phase
     let identity: String
@@ -15,6 +15,7 @@ struct SpyderNetworkIdentityPanel: View {
     @State private var notice: String?
     @State private var busy = false
     @State private var task: Task<Void, Never>?
+    @State private var authContext: LAContext?
     @State private var generation = UUID()
     @State private var submissionEnabled = false
     @State private var pending = false
@@ -28,7 +29,7 @@ struct SpyderNetworkIdentityPanel: View {
             Text(sidText("Экспериментальная сеть", "Experimental network")).font(.footnote).foregroundStyle(WalletTheme.secondary)
             if let status {
                 Text(stageTitle(status.stage)).font(.subheadline.weight(.medium))
-                Text(sidText("Проверено на высоте \(status.height)", "Verified at height \(status.height)")).font(.footnote).foregroundStyle(WalletTheme.secondary)
+                Text(sidText("Проверено на высоте \(status.height)", "Verified at height \(status.height)", "\(status.height)-blok balandligida tekshirildi")).font(.footnote).foregroundStyle(WalletTheme.secondary)
                 if let name = status.active_name { Text(name).font(.title3.weight(.semibold)).textSelection(.enabled) }
                 if status.stage == "device_active", status.active_name == nil {
                     TextField(sidText("Публичное имя .spyder", "Public .spyder name"), text: $requestedName)
@@ -43,7 +44,7 @@ struct SpyderNetworkIdentityPanel: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(item.key == device ? sidText("Это устройство", "This device") : sidText("Устройство", "Device")).font(.subheadline.weight(.medium))
                             Text(item.key).font(.caption.monospaced()).textSelection(.enabled)
-                            Text(item.revoked_at != nil ? sidText("Отозвано", "Revoked") : sidText("Активно · \(item.role)", "Active · \(item.role)")).font(.footnote).foregroundStyle(WalletTheme.secondary)
+                            Text(item.revoked_at != nil ? sidText("Отозвано", "Revoked") : sidText("Активно · \(item.role)", "Active · \(item.role)", "Faol · \(item.role)")).font(.footnote).foregroundStyle(WalletTheme.secondary)
                             if item.key != device, item.revoked_at == nil, item.role == "wallet", status.stage == "device_active", submissionEnabled {
                                 Button(role: .destructive) { revokeTarget = item.key; confirmRevoke = true } label: { Label(sidText("Отозвать устройство", "Revoke device"), systemImage: "minus.circle") }.frame(minHeight: 44).disabled(busy || pending)
                             }
@@ -65,7 +66,7 @@ struct SpyderNetworkIdentityPanel: View {
             Button(sidText("Отозвать", "Revoke"), role: .destructive) { if let target = revokeTarget { start(write: true, target: target) }; revokeTarget = nil }
             Button(sidText("Отмена", "Cancel"), role: .cancel) { revokeTarget = nil }
         } message: {
-            Text(sidText("Это необратимая операция для выбранного ключа. \(revokeTarget ?? "")", "This is permanent for the selected key. \(revokeTarget ?? "")"))
+            Text(sidText("Это необратимая операция для выбранного ключа. \(revokeTarget ?? "")", "This is permanent for the selected key. \(revokeTarget ?? "")", "Tanlangan kalit uchun bu operatsiyani qaytarib bo‘lmaydi. \(revokeTarget ?? "")"))
         }
         .onAppear { start(write: false) }
         .onDisappear { reset() }
@@ -83,7 +84,7 @@ struct SpyderNetworkIdentityPanel: View {
         }
     }
     private func reset() {
-        generation = UUID(); task?.cancel(); task = nil; busy = false; status = nil; notice = nil; pending = false; submissionEnabled = false; revokeTarget = nil; confirmRevoke = false
+        generation = UUID(); task?.cancel(); task = nil; authContext?.invalidate(); authContext = nil; busy = false; status = nil; notice = nil; pending = false; submissionEnabled = false; revokeTarget = nil; confirmRevoke = false; requestedName = ""
     }
     private struct Pending: Codable {
         let stage: String; let until: UInt64; let target: String?
@@ -94,12 +95,12 @@ struct SpyderNetworkIdentityPanel: View {
         }
     }
     private func start(write: Bool, target: String? = nil) {
-        guard !busy, let ticket = wallet.identityTicket, ticket.identityID == identity else { return }
+        guard !busy, phase == .active, let ticket = wallet.identityTicket, ticket.identityID == identity else { return }
         let token = UUID(); generation = token; busy = true; notice = nil; status = nil
         let nameInput = requestedName
         task = Task { @MainActor in
             let current: () -> Bool = { generation == token && !Task.isCancelled && wallet.isCurrentIdentity(ticket, active: phase != .background) }
-            defer { if generation == token { busy = false; task = nil } }
+            defer { if generation == token { authContext?.invalidate(); authContext = nil; busy = false; task = nil } }
             do {
                 let network = try SpyderAccountNetwork()
                 submissionEnabled = network.canSubmit
@@ -107,8 +108,20 @@ struct SpyderNetworkIdentityPanel: View {
                 var state = try await network.status(identity: identity, device: device, controller: nil, name: nil, stillCurrent: current)
                 guard current() else { return }
                 status = state
-                if let data = UserDefaults.standard.data(forKey: key), let previous = try? JSONDecoder().decode(Pending.self, from: data), previous.waiting(state) {
-                    pending = true; notice = sidText("Операция ожидает финализации или окончания срока действия. Проверьте сеть позже.", "Operation awaits finality or expiry. Check network again."); return
+                if UserDefaults.standard.object(forKey: key) != nil {
+                    // Fail closed on malformed metadata: never treat corruption as
+                    // permission to resend a possibly accepted operation.
+                    guard let data = UserDefaults.standard.data(forKey: key), data.count <= 4096,
+                          let previous = try? JSONDecoder().decode(Pending.self, from: data),
+                          ["unregistered", "device_missing", "device_active"].contains(previous.stage),
+                          previous.until > 0, previous.target == nil || SpyderIdentityProfilePolicy.validIdentity(previous.target ?? "") else {
+                        pending = true
+                        notice = sidText("Локальная запись ожидающей операции повреждена. Повторная отправка заблокирована.", "Pending operation metadata is damaged. Resubmission is blocked.", "Kutilayotgan operatsiya yozuvi shikastlangan. Qayta yuborish bloklandi.")
+                        return
+                    }
+                    if previous.waiting(state) {
+                        pending = true; notice = sidText("Операция ожидает финализации или окончания срока действия. Проверьте сеть позже.", "Operation awaits finality or expiry. Check network again.", "Operatsiya yakunlanishi yoki muddati tugashi kutilmoqda. Tarmoqni keyinroq tekshiring."); return
+                    }
                 }
                 pending = false; UserDefaults.standard.removeObject(forKey: key)
                 guard write else {
@@ -124,7 +137,8 @@ struct SpyderNetworkIdentityPanel: View {
                 // Never reuse that context for device-credential authentication.
                 let controller: String? = try {
                     guard state.stage == "unregistered" else { return nil }
-                    let rootContext = LAContext(); defer { rootContext.invalidate() }
+                    let rootContext = LAContext(); authContext = rootContext
+                    defer { rootContext.invalidate(); if generation == token { authContext = nil } }
                     let words = try WalletVault.revealForSigning(id: ticket.rootAccountID, reason: "Spyder ID", context: rootContext)
                     guard current() else { throw CancellationError() }
                     return try PersonalIdentityStore.networkController(phrase: words.joined(separator: " "))
@@ -135,10 +149,12 @@ struct SpyderNetworkIdentityPanel: View {
                 status = state
                 guard state.stage == initialStage else { notice = sidText("Состояние изменилось. Проверьте новый этап.", "State changed. Review the next step."); return }
                 guard let payload = state.payload else { notice = sidText("Имя недоступно или операция не разрешена на проверенной высоте.", "Name unavailable or operation not allowed at the verified height."); return }
-                let context = LAContext(); defer { context.invalidate() }
+                let context = LAContext(); authContext = context
+                defer { context.invalidate(); if generation == token { authContext = nil } }
                 guard try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: target == nil ? sidText("Подтвердите бесплатную регистрацию Spyder ID", "Approve free Spyder ID registration") : sidText("Подтвердите отзыв устройства", "Approve device revocation")), current() else { return }
                 let signed: Data = try {
-                    let rootContext = LAContext(); defer { rootContext.invalidate() }
+                    let rootContext = LAContext(); authContext = rootContext
+                    defer { rootContext.invalidate(); if generation == token { authContext = context } }
                     let words = try WalletVault.revealForSigning(id: ticket.rootAccountID, reason: "Spyder ID", context: rootContext)
                     guard current() else { throw CancellationError() }
                     return try PersonalIdentityStore.signNetworkSetup(phrase: words.joined(separator: " "), payload: payload, expectedGenesis: network.genesis, expectedIdentity: identity, expectedDevice: device, expectedName: label, height: state.height, context: context, expectedRevocation: target)

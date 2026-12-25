@@ -1,0 +1,4508 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Spyder Universal Identity & Native Spaces (proposed)",
+    "version": "1.0-block04",
+    "description": "Additive iOS native Spaces gateway. Not deployed. Web v07 Studio DTOs unchanged, native certified-device bearer and object ACL."
+  },
+  "servers": [
+    {
+      "url": "https://id.spyder.ac"
+    }
+  ],
+  "paths": {
+    "/api/v1/identity/device/challenge": {
+      "post": {
+        "description": "Issue a single-use challenge. Does not authorize a session.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceLoginRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceLoginChallenge"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed or unsupported request",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication unavailable or failed",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Network or service unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/identity/device/exchange": {
+      "post": {
+        "description": "Verify fresh registry and Ed25519 proof, atomically consume challenge, issue one limited session.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceLoginProof"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NativeSession"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed or unsupported request",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication unavailable or failed",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Network or service unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/identity/session/logout": {
+      "post": {
+        "description": "Revoke current native service session only.",
+        "security": [
+          {
+            "nativeBearer": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Session revoked or already invalid"
+          },
+          "400": {
+            "description": "Malformed or unsupported request",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication unavailable or failed",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Network or service unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/identity/browser/authorize": {
+      "get": {
+        "description": "Interactive system browser flow. Verify provider, user consent, PKCE S256, state and exact client/redirect. Issue a single-use code at the native callback, never a token. No automatic registration or linking. See Block 02 docs.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "const": 1
+            }
+          },
+          {
+            "name": "method",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "apple",
+                "google",
+                "email",
+                "passkey"
+              ]
+            }
+          },
+          {
+            "name": "client_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "com.spyder.wallet"
+            }
+          },
+          {
+            "name": "redirect_uri",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "spyder://identity-auth/callback"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 43,
+              "maxLength": 43,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          },
+          {
+            "name": "code_challenge",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 43,
+              "maxLength": 43,
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          },
+          {
+            "name": "code_challenge_method",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "S256"
+            }
+          },
+          {
+            "name": "purpose",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "native_service_signin"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "First-party interactive login or OTP / passkey UI; no credentials to app"
+          },
+          "302": {
+            "description": "Provider redirect or exact native callback containing only code and state"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "429": {
+            "description": "Rate limited"
+          },
+          "503": {
+            "description": "Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/identity/browser/exchange": {
+      "post": {
+        "description": "Redeem a short-lived one-use browser code with exact state, provider method, client and PKCE verifier. Grant read-only browser service session, never native authority.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrowserExchange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserGrant"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed or unsupported request",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication unavailable or failed",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Network or service unavailable",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/identity/spaces": {
+      "get": {
+        "tags": [
+          "Spaces"
+        ],
+        "operationId": "listSpaces",
+        "summary": "Список своих и доступных по приглашению пространств. Доступно до 32 собственных и 96 полученных пространств.",
+        "responses": {
+          "200": {
+            "description": "Результат",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "X-Spyder-Session-ID": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32}$"
+                }
+              },
+              "X-Spyder-Identity-ID": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "maxItems": 128,
+                  "items": {
+                    "$ref": "#/components/schemas/SpacesSpaceSummary"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуются действующие ключи или сессия",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Исчерпан лимит запросов, сессий или объектов",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "Retry-After": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "1"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Другие ошибки запроса, маршрута, хоста или сервиса",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nativeBearer": []
+          }
+        ],
+        "x-required-scope": "spaces.read",
+        "description": "Native bearer bound to certified account/device; verify revocation and existing per-space permissions in the mutation transaction. Web browser cookie/CSRF endpoints are not reused.",
+        "parameters": [
+          {
+            "name": "X-Spyder-Session-ID",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Spaces"
+        ],
+        "operationId": "createSpace",
+        "summary": "Создать закрытое пространство. Уникальный slug в пределах владельца. Ограничение в 32 включает архив.",
+        "parameters": [
+          {
+            "name": "X-Spyder-Session-ID",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpacesCreateInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Создано",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "X-Spyder-Session-ID": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32}$"
+                }
+              },
+              "X-Spyder-Identity-ID": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesSpaceSummary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуются действующие ключи или сессия",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недостаточно прав, неверные Origin, CSRF или подтверждение",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Имя занято, сессия активна, версия или состояние изменились",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Превышен размер запроса",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Неверный Content-Type",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Данные не прошли проверку",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Исчерпан лимит запросов, сессий или объектов",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "Retry-After": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "1"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Другие ошибки запроса, маршрута, хоста или сервиса",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nativeBearer": []
+          }
+        ],
+        "x-required-scope": "spaces.write",
+        "description": "Native bearer bound to certified account/device; verify revocation and existing per-space permissions in the mutation transaction. Web browser cookie/CSRF endpoints are not reused."
+      }
+    },
+    "/api/v1/identity/spaces/{spaceId}/draft": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "spaceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/SpacesId"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "Spaces"
+        ],
+        "operationId": "getDraft",
+        "summary": "Получить текущий черновик по праву readDraft.",
+        "responses": {
+          "200": {
+            "description": "Результат",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "ETag": {
+                "required": true,
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesDraftTag"
+                }
+              },
+              "X-Spyder-Session-ID": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32}$"
+                }
+              },
+              "X-Spyder-Identity-ID": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesDraft"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуются действующие ключи или сессия",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Объект отсутствует или недоступен",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Исчерпан лимит запросов, сессий или объектов",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "Retry-After": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "1"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Другие ошибки запроса, маршрута, хоста или сервиса",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nativeBearer": []
+          }
+        ],
+        "x-required-scope": "spaces.read",
+        "description": "Native bearer bound to certified account/device; verify revocation and existing per-space permissions in the mutation transaction. Web browser cookie/CSRF endpoints are not reused.",
+        "parameters": [
+          {
+            "name": "X-Spyder-Session-ID",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Spaces"
+        ],
+        "operationId": "saveDraft",
+        "summary": "Заменить черновик по праву edit. Смена видимости дополнительно требует publish. Повтор неизменённых данных сохраняет версию.",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/SpacesDraftTag"
+            }
+          },
+          {
+            "name": "X-Spyder-Session-ID",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpacesDraftInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Результат",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "ETag": {
+                "required": true,
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesDraftTag"
+                }
+              },
+              "X-Spyder-Session-ID": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32}$"
+                }
+              },
+              "X-Spyder-Identity-ID": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesDraft"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуются действующие ключи или сессия",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недостаточно прав, неверные Origin, CSRF или подтверждение",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Объект отсутствует или недоступен",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "ETag устарел. Перечитайте черновик и сохраните локальные изменения для сравнения",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Превышен размер запроса",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Неверный Content-Type",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Данные не прошли проверку",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "Требуется If-Match",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Исчерпан лимит запросов, сессий или объектов",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "Retry-After": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "1"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Другие ошибки запроса, маршрута, хоста или сервиса",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nativeBearer": []
+          }
+        ],
+        "x-required-scope": "spaces.write",
+        "description": "Native bearer bound to certified account/device; verify revocation and existing per-space permissions in the mutation transaction. Web browser cookie/CSRF endpoints are not reused."
+      }
+    },
+    "/api/v1/identity/spaces/{spaceId}/publish": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "spaceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/SpacesId"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Spaces"
+        ],
+        "operationId": "publishSpace",
+        "summary": "Опубликовать выбранную версию с правом publish. Режим private закрывает доступ через публичный API.",
+        "parameters": [
+          {
+            "name": "X-Spyder-Session-ID",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpacesVersionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Результат",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "X-Spyder-Session-ID": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32}$"
+                }
+              },
+              "X-Spyder-Identity-ID": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesPublication"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуются действующие ключи или сессия",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недостаточно прав, неверные Origin, CSRF или подтверждение",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Объект отсутствует или недоступен",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Имя занято, сессия активна, версия или состояние изменились",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Превышен размер запроса",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Неверный Content-Type",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Данные не прошли проверку",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Исчерпан лимит запросов, сессий или объектов",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "Retry-After": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "1"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Другие ошибки запроса, маршрута, хоста или сервиса",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nativeBearer": []
+          }
+        ],
+        "x-required-scope": "spaces.write",
+        "description": "Native bearer bound to certified account/device; verify revocation and existing per-space permissions in the mutation transaction. Web browser cookie/CSRF endpoints are not reused."
+      }
+    },
+    "/api/v1/identity/spaces/{spaceId}/unpublish": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "spaceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/SpacesId"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Spaces"
+        ],
+        "operationId": "unpublishSpace",
+        "summary": "Снять публикацию с правом publish. Удаление снимка увеличивает версию черновика и сохраняет его данные.",
+        "parameters": [
+          {
+            "name": "X-Spyder-Session-ID",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpacesVersionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Выполнено без тела ответа",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "X-Spyder-Session-ID": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32}$"
+                }
+              },
+              "X-Spyder-Identity-ID": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуются действующие ключи или сессия",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недостаточно прав, неверные Origin, CSRF или подтверждение",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Объект отсутствует или недоступен",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Имя занято, сессия активна, версия или состояние изменились",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Превышен размер запроса",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Неверный Content-Type",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Данные не прошли проверку",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Исчерпан лимит запросов, сессий или объектов",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "Retry-After": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "1"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Другие ошибки запроса, маршрута, хоста или сервиса",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nativeBearer": []
+          }
+        ],
+        "x-required-scope": "spaces.write",
+        "description": "Native bearer bound to certified account/device; verify revocation and existing per-space permissions in the mutation transaction. Web browser cookie/CSRF endpoints are not reused."
+      }
+    },
+    "/api/v1/identity/spaces/{spaceId}/archive": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "spaceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/SpacesId"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Spaces"
+        ],
+        "operationId": "archiveSpace",
+        "summary": "Только владелец может архивировать дополнительное пространство. Снимок удаляется, версия увеличивается, доступ участников приостанавливается.",
+        "parameters": [
+          {
+            "name": "X-Spyder-Session-ID",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpacesVersionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Выполнено без тела ответа",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "X-Spyder-Session-ID": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32}$"
+                }
+              },
+              "X-Spyder-Identity-ID": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуются действующие ключи или сессия",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недостаточно прав, неверные Origin, CSRF или подтверждение",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Объект отсутствует или недоступен",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Имя занято, сессия активна, версия или состояние изменились",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Превышен размер запроса",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Неверный Content-Type",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Данные не прошли проверку",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Исчерпан лимит запросов, сессий или объектов",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "Retry-After": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "1"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Другие ошибки запроса, маршрута, хоста или сервиса",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nativeBearer": []
+          }
+        ],
+        "x-required-scope": "spaces.write",
+        "description": "Native bearer bound to certified account/device; verify revocation and existing per-space permissions in the mutation transaction. Web browser cookie/CSRF endpoints are not reused."
+      }
+    },
+    "/api/v1/identity/spaces/{spaceId}/restore": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "spaceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/SpacesId"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Spaces"
+        ],
+        "operationId": "restoreSpace",
+        "summary": "Только владелец может восстановить пространство. Черновик остаётся закрытым, версия увеличивается, прежние права снова действуют.",
+        "parameters": [
+          {
+            "name": "X-Spyder-Session-ID",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpacesVersionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Выполнено без тела ответа",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "X-Spyder-Session-ID": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32}$"
+                }
+              },
+              "X-Spyder-Identity-ID": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуются действующие ключи или сессия",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недостаточно прав, неверные Origin, CSRF или подтверждение",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Объект отсутствует или недоступен",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Имя занято, сессия активна, версия или состояние изменились",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Превышен размер запроса",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Неверный Content-Type",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Данные не прошли проверку",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Исчерпан лимит запросов, сессий или объектов",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "Retry-After": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "1"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Другие ошибки запроса, маршрута, хоста или сервиса",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nativeBearer": []
+          }
+        ],
+        "x-required-scope": "spaces.write",
+        "description": "Native bearer bound to certified account/device; verify revocation and existing per-space permissions in the mutation transaction. Web browser cookie/CSRF endpoints are not reused."
+      }
+    },
+    "/api/v1/identity/spaces/{spaceId}/members": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "spaceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/SpacesId"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "Spaces"
+        ],
+        "operationId": "listMembers",
+        "summary": "Владелец видит активных участников. Владелец в список не входит.",
+        "responses": {
+          "200": {
+            "description": "Результат",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "X-Spyder-Session-ID": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32}$"
+                }
+              },
+              "X-Spyder-Identity-ID": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "maxItems": 64,
+                  "items": {
+                    "$ref": "#/components/schemas/SpacesMember"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуются действующие ключи или сессия",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недостаточно прав, неверные Origin, CSRF или подтверждение",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Объект отсутствует или недоступен",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Исчерпан лимит запросов, сессий или объектов",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "Retry-After": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "1"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Другие ошибки запроса, маршрута, хоста или сервиса",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nativeBearer": []
+          }
+        ],
+        "x-required-scope": "spaces.read",
+        "description": "Native bearer bound to certified account/device; verify revocation and existing per-space permissions in the mutation transaction. Web browser cookie/CSRF endpoints are not reused.",
+        "parameters": [
+          {
+            "name": "X-Spyder-Session-ID",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/identity/spaces/{spaceId}/members/{handle}": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "spaceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/SpacesId"
+          }
+        },
+        {
+          "in": "path",
+          "name": "handle",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/SpacesHandle"
+          }
+        }
+      ],
+      "put": {
+        "tags": [
+          "Spaces"
+        ],
+        "operationId": "grantMember",
+        "summary": "Владелец выдаёт или обновляет права существующего аккаунта. Чтение черновика включено всегда. До 64 участников.",
+        "parameters": [
+          {
+            "name": "X-Spyder-Session-ID",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpacesGrantInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Результат",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "X-Spyder-Session-ID": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32}$"
+                }
+              },
+              "X-Spyder-Identity-ID": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesMember"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуются действующие ключи или сессия",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недостаточно прав, неверные Origin, CSRF или подтверждение",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Объект отсутствует или недоступен",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Превышен размер запроса",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Неверный Content-Type",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Данные не прошли проверку",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Исчерпан лимит запросов, сессий или объектов",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "Retry-After": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "1"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Другие ошибки запроса, маршрута, хоста или сервиса",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nativeBearer": []
+          }
+        ],
+        "x-required-scope": "spaces.write",
+        "description": "Native bearer bound to certified account/device; verify revocation and existing per-space permissions in the mutation transaction. Web browser cookie/CSRF endpoints are not reused."
+      },
+      "delete": {
+        "tags": [
+          "Spaces"
+        ],
+        "operationId": "revokeMember",
+        "summary": "Владелец отзывает доступ участника.",
+        "parameters": [
+          {
+            "name": "X-Spyder-Session-ID",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Выполнено без тела ответа",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "X-Spyder-Session-ID": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32}$"
+                }
+              },
+              "X-Spyder-Identity-ID": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуются действующие ключи или сессия",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недостаточно прав, неверные Origin, CSRF или подтверждение",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Объект отсутствует или недоступен",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Исчерпан лимит запросов, сессий или объектов",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "Retry-After": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "1"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Другие ошибки запроса, маршрута, хоста или сервиса",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nativeBearer": []
+          }
+        ],
+        "x-required-scope": "spaces.write",
+        "description": "Native bearer bound to certified account/device; verify revocation and existing per-space permissions in the mutation transaction. Web browser cookie/CSRF endpoints are not reused."
+      }
+    },
+    "/api/v1/identity/spaces/{spaceId}/assets": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "spaceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/SpacesId"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Media"
+        ],
+        "operationId": "uploadStudioAsset",
+        "summary": "Загрузка JPEG, PNG или WebP в пространство. Редактор или владелец. Сервер возвращает JPEG без исходных метаданных. Не более 64 фото и 16 МиБ на пространство, 64 МиБ на владельца.",
+        "parameters": [
+          {
+            "name": "X-Spyder-Session-ID",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "maxLength": 2097152
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Создано",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "X-Spyder-Session-ID": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32}$"
+                }
+              },
+              "X-Spyder-Identity-ID": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesStudioAssetIssue"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуются действующие ключи или сессия",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Недостаточно прав, неверные Origin, CSRF или подтверждение",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Превышен размер запроса",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Неверный Content-Type",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Данные не прошли проверку",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Исчерпан лимит запросов, сессий или объектов",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "Retry-After": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "1"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Другие ошибки запроса, маршрута, хоста или сервиса",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nativeBearer": []
+          }
+        ],
+        "x-required-scope": "spaces.write",
+        "description": "Native bearer bound to certified account/device; verify revocation and existing per-space permissions in the mutation transaction. Web browser cookie/CSRF endpoints are not reused."
+      }
+    },
+    "/api/v1/identity/spaces/{spaceId}/assets/{assetId}": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "spaceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/SpacesId"
+          }
+        },
+        {
+          "name": "assetId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/SpacesAssetId"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "Media"
+        ],
+        "operationId": "readStudioAsset",
+        "summary": "Чтение изображения участником пространства с правом просмотра черновика.",
+        "responses": {
+          "200": {
+            "description": "Результат",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "X-Spyder-Session-ID": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32}$"
+                }
+              },
+              "X-Spyder-Identity-ID": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              }
+            },
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуются действующие ключи или сессия",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Объект отсутствует или недоступен",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Исчерпан лимит запросов, сессий или объектов",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "Retry-After": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "1"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Другие ошибки запроса, маршрута, хоста или сервиса",
+            "headers": {
+              "Cache-Control": {
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpacesError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nativeBearer": []
+          }
+        ],
+        "x-required-scope": "spaces.read",
+        "description": "Native bearer bound to certified account/device; verify revocation and existing per-space permissions in the mutation transaction. Web browser cookie/CSRF endpoints are not reused.",
+        "parameters": [
+          {
+            "name": "X-Spyder-Session-ID",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AccountReference": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "chain_id",
+          "genesis_hash",
+          "identity_id"
+        ],
+        "properties": {
+          "chain_id": {
+            "type": "string",
+            "const": "spider-names-devnet-1"
+          },
+          "genesis_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "not": {
+              "pattern": "^0+$"
+            }
+          },
+          "identity_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "not": {
+              "pattern": "^0+$"
+            }
+          }
+        }
+      },
+      "DeviceLoginRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "account",
+          "device_key",
+          "client_nonce"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "const": 1
+          },
+          "account": {
+            "$ref": "#/components/schemas/AccountReference"
+          },
+          "device_key": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "not": {
+              "pattern": "^0+$"
+            }
+          },
+          "client_nonce": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "not": {
+              "pattern": "^0+$"
+            }
+          }
+        }
+      },
+      "DeviceLoginChallenge": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "account",
+          "device_key",
+          "client_nonce",
+          "audience",
+          "purpose",
+          "challenge_id",
+          "nonce",
+          "issued_ms",
+          "expires_ms"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "const": 1
+          },
+          "account": {
+            "$ref": "#/components/schemas/AccountReference"
+          },
+          "device_key": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "not": {
+              "pattern": "^0+$"
+            }
+          },
+          "client_nonce": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "not": {
+              "pattern": "^0+$"
+            }
+          },
+          "audience": {
+            "type": "string",
+            "const": "https://id.spyder.ac"
+          },
+          "purpose": {
+            "type": "string",
+            "const": "native_device_signin"
+          },
+          "challenge_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "not": {
+              "pattern": "^0+$"
+            }
+          },
+          "nonce": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "not": {
+              "pattern": "^0+$"
+            }
+          },
+          "issued_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "expires_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        }
+      },
+      "DeviceLoginProof": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "challenge",
+          "signature"
+        ],
+        "properties": {
+          "challenge": {
+            "$ref": "#/components/schemas/DeviceLoginChallenge"
+          },
+          "signature": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{128}$"
+          }
+        }
+      },
+      "SessionDescriptor": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "account",
+          "device_key",
+          "challenge_id",
+          "session_id",
+          "issued_ms",
+          "expires_ms",
+          "scopes"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "const": 1
+          },
+          "account": {
+            "$ref": "#/components/schemas/AccountReference"
+          },
+          "device_key": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "not": {
+              "pattern": "^0+$"
+            }
+          },
+          "challenge_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "not": {
+              "pattern": "^0+$"
+            }
+          },
+          "session_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "not": {
+              "pattern": "^0+$"
+            }
+          },
+          "issued_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "expires_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "scopes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 4,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "profile.read",
+                "profile.write",
+                "spaces.read",
+                "spaces.write"
+              ]
+            }
+          }
+        }
+      },
+      "NativeSession": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "session",
+          "access_token",
+          "token_type"
+        ],
+        "properties": {
+          "session": {
+            "$ref": "#/components/schemas/SessionDescriptor"
+          },
+          "access_token": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 4096,
+            "writeOnly": false
+          },
+          "token_type": {
+            "type": "string",
+            "const": "Bearer"
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "invalid_request",
+              "authentication_failed",
+              "expired",
+              "unsupported_version",
+              "rate_limited",
+              "unavailable",
+              "session_invalid"
+            ]
+          }
+        }
+      },
+      "BrowserExchange": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "type": "integer",
+            "const": 1
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "apple",
+              "google",
+              "email",
+              "passkey"
+            ]
+          },
+          "client_id": {
+            "type": "string",
+            "const": "com.spyder.wallet"
+          },
+          "redirect_uri": {
+            "type": "string",
+            "const": "spyder://identity-auth/callback"
+          },
+          "code": {
+            "type": "string",
+            "minLength": 43,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "code_verifier": {
+            "type": "string",
+            "minLength": 43,
+            "maxLength": 43,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "state": {
+            "type": "string",
+            "minLength": 43,
+            "maxLength": 43,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          }
+        },
+        "required": [
+          "version",
+          "method",
+          "client_id",
+          "redirect_uri",
+          "code",
+          "code_verifier",
+          "state"
+        ]
+      },
+      "BrowserGrant": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "type": "integer",
+            "const": 1
+          },
+          "audience": {
+            "type": "string",
+            "const": "https://id.spyder.ac"
+          },
+          "purpose": {
+            "type": "string",
+            "const": "native_service_signin"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "apple",
+              "google",
+              "email",
+              "passkey"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "minLength": 43,
+            "maxLength": 43,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "linked"
+            ]
+          },
+          "linked_account": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AccountReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "issued_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "expires_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "scopes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 2,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "profile.read",
+                "spaces.read"
+              ]
+            }
+          },
+          "access_token": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 4096,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "token_type": {
+            "type": "string",
+            "const": "Bearer"
+          }
+        },
+        "required": [
+          "version",
+          "audience",
+          "purpose",
+          "method",
+          "state",
+          "kind",
+          "linked_account",
+          "issued_ms",
+          "expires_ms",
+          "scopes",
+          "access_token",
+          "token_type"
+        ],
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "linked"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "linked_account": {
+                  "$ref": "#/components/schemas/AccountReference"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "linked_account": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "SpacesId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,128}$"
+      },
+      "SpacesTitle": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120,
+        "pattern": "\\S",
+        "description": "До 120 символов. При регистрации запрещены управляющие символы."
+      },
+      "SpacesPermissions": {
+        "type": "array",
+        "maxItems": 3,
+        "items": {
+          "type": "string",
+          "enum": [
+            "readDraft",
+            "edit",
+            "publish"
+          ]
+        },
+        "uniqueItems": true,
+        "minItems": 1,
+        "contains": {
+          "const": "readDraft"
+        }
+      },
+      "SpacesHandle": {
+        "type": "string",
+        "pattern": "^(?!xn--)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$",
+        "not": {
+          "enum": [
+            "id",
+            "ceo",
+            "www",
+            "api",
+            "app",
+            "root",
+            "network",
+            "wallet",
+            "admin",
+            "accounts",
+            "auth",
+            "login",
+            "verify",
+            "signature",
+            "cdn",
+            "assets",
+            "static",
+            "media",
+            "mail",
+            "support",
+            "help",
+            "docs",
+            "developers",
+            "store",
+            "status",
+            "go",
+            "link",
+            "card",
+            "cards",
+            "spaces",
+            "pass",
+            "messenger",
+            "rpc",
+            "chain",
+            "devnet",
+            "mainnet",
+            "explorer",
+            "dev",
+            "test",
+            "staging",
+            "preview",
+            "spyder"
+          ]
+        }
+      },
+      "SpacesSlug": {
+        "type": "string",
+        "pattern": "^(?!xn--)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$",
+        "not": {
+          "enum": [
+            "api",
+            "app",
+            "v1",
+            "oauth",
+            "admin",
+            "internal",
+            "assets"
+          ]
+        }
+      },
+      "SpacesVersion": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9007199254740991
+      },
+      "SpacesVisibility": {
+        "type": "string",
+        "enum": [
+          "public",
+          "unlisted",
+          "private"
+        ],
+        "description": "public отображается в списке и доступен по адресу. unlisted доступен любому, кто знает slug. private скрыт от посетителей. Сохранение черновика само по себе не меняет текущую публикацию."
+      },
+      "SpacesDesign": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "profileTheme",
+          "accent",
+          "cover",
+          "corners",
+          "surface"
+        ],
+        "properties": {
+          "profileTheme": {
+            "type": "string",
+            "enum": [
+              "template",
+              "light",
+              "dark",
+              "system"
+            ]
+          },
+          "accent": {
+            "type": "string",
+            "enum": [
+              "template",
+              "red",
+              "blue",
+              "violet",
+              "green",
+              "gold",
+              "mono"
+            ]
+          },
+          "cover": {
+            "type": "string",
+            "enum": [
+              "art",
+              "soft",
+              "none"
+            ]
+          },
+          "corners": {
+            "type": "string",
+            "enum": [
+              "rounded",
+              "square"
+            ]
+          },
+          "surface": {
+            "type": "string",
+            "enum": [
+              "solid",
+              "glass"
+            ]
+          }
+        }
+      },
+      "SpacesAssetId": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      },
+      "SpacesStudioSection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "title"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "text",
+              "link",
+              "person",
+              "photo",
+              "contact"
+            ]
+          },
+          "title": {
+            "$ref": "#/components/schemas/SpacesTitle"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 600
+          },
+          "role": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500,
+                "pattern": "^https://[^/\\s]+(?:/.*)?$"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\+[1-9][0-9]{6,14}$"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 254,
+                "pattern": "^(?!\\.)(?!.*\\.\\.)(?!.*\\.@)[A-Za-z0-9_+.-]{1,64}@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "image": {
+            "$ref": "#/components/schemas/SpacesAssetId"
+          }
+        },
+        "description": "Для link обязательна HTTPS-ссылка с обычным ASCII-доменом. Для photo обязателен image. Для contact нужен телефон или email. Только person допускает role, person/photo — image. Ссылки и контакты запрещены в остальных типах. Пустые необязательные поля можно опустить.",
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "text"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "const": ""
+                },
+                "url": {
+                  "type": "string",
+                  "const": ""
+                },
+                "phone": {
+                  "type": "string",
+                  "const": ""
+                },
+                "email": {
+                  "type": "string",
+                  "const": ""
+                },
+                "image": false
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "link"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "const": ""
+                },
+                "phone": {
+                  "type": "string",
+                  "const": ""
+                },
+                "email": {
+                  "type": "string",
+                  "const": ""
+                },
+                "image": false,
+                "url": {
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "url"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "person"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "const": ""
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "photo"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "const": ""
+                },
+                "url": {
+                  "type": "string",
+                  "const": ""
+                },
+                "phone": {
+                  "type": "string",
+                  "const": ""
+                },
+                "email": {
+                  "type": "string",
+                  "const": ""
+                }
+              },
+              "required": [
+                "image"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "contact"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "const": ""
+                },
+                "url": {
+                  "type": "string",
+                  "const": ""
+                },
+                "image": false
+              },
+              "anyOf": [
+                {
+                  "required": [
+                    "phone"
+                  ],
+                  "properties": {
+                    "phone": {
+                      "minLength": 1
+                    }
+                  }
+                },
+                {
+                  "required": [
+                    "email"
+                  ],
+                  "properties": {
+                    "email": {
+                      "minLength": 1
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "SpacesStudio": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "avatar": {
+            "$ref": "#/components/schemas/SpacesAssetId"
+          },
+          "coverImage": {
+            "$ref": "#/components/schemas/SpacesAssetId"
+          },
+          "backgroundImage": {
+            "$ref": "#/components/schemas/SpacesAssetId"
+          },
+          "primaryColor": {
+            "type": "string",
+            "pattern": "^#[a-fA-F0-9]{6}$"
+          },
+          "accentColor": {
+            "type": "string",
+            "pattern": "^#[a-fA-F0-9]{6}$"
+          },
+          "blur": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 24,
+            "default": 0
+          },
+          "showContacts": {
+            "type": "boolean",
+            "default": true
+          },
+          "showBio": {
+            "type": "boolean",
+            "default": true
+          },
+          "sections": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "$ref": "#/components/schemas/SpacesStudioSection"
+            }
+          }
+        }
+      },
+      "SpacesContent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "title",
+          "template"
+        ],
+        "properties": {
+          "title": {
+            "$ref": "#/components/schemas/SpacesTitle"
+          },
+          "template": {
+            "type": "string",
+            "enum": [
+              "Obsidian",
+              "Atmosphere",
+              "Pure",
+              "Corporate",
+              "Creator",
+              "Executive"
+            ]
+          },
+          "bio": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "design": {
+            "$ref": "#/components/schemas/SpacesDesign"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "personal",
+              "business"
+            ]
+          },
+          "role": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^(?!\\s)(?!.*\\s$)[^\\u0000-\\u001F\\u007F-\\u009F]+$"
+          },
+          "phone": {
+            "type": "string",
+            "pattern": "^\\+[1-9][0-9]{6,14}$"
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "pattern": "^(?!\\.)(?!.*\\.\\.)(?!.*\\.@)[A-Za-z0-9_+.-]{1,64}@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$"
+          },
+          "studio": {
+            "$ref": "#/components/schemas/SpacesStudio"
+          }
+        },
+        "description": "Типизированные поля сайта. Публикация исключает bio при showBio=false и phone/email при showContacts=false. Необязательные поля следует опускать."
+      },
+      "SpacesPublication": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "visibility"
+        ],
+        "properties": {
+          "version": {
+            "$ref": "#/components/schemas/SpacesVersion"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/SpacesVisibility"
+          }
+        }
+      },
+      "SpacesSpaceSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "spaceId",
+          "title",
+          "permissions",
+          "handle",
+          "slug",
+          "isDefault",
+          "owner",
+          "version",
+          "visibility",
+          "content",
+          "publication"
+        ],
+        "properties": {
+          "spaceId": {
+            "$ref": "#/components/schemas/SpacesId"
+          },
+          "title": {
+            "$ref": "#/components/schemas/SpacesTitle"
+          },
+          "permissions": {
+            "$ref": "#/components/schemas/SpacesPermissions"
+          },
+          "handle": {
+            "$ref": "#/components/schemas/SpacesHandle"
+          },
+          "slug": {
+            "$ref": "#/components/schemas/SpacesSlug"
+          },
+          "isDefault": {
+            "type": "boolean"
+          },
+          "owner": {
+            "type": "boolean"
+          },
+          "version": {
+            "$ref": "#/components/schemas/SpacesVersion"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/SpacesVisibility"
+          },
+          "content": {
+            "$ref": "#/components/schemas/SpacesContent"
+          },
+          "publication": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SpacesPublication"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "archived": {
+            "type": "boolean"
+          }
+        },
+        "description": "Черновик и версия опубликованного снимка. Поле archived приходит только владельцу.",
+        "if": {
+          "properties": {
+            "owner": {
+              "const": true
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "archived"
+          ]
+        },
+        "else": {
+          "not": {
+            "required": [
+              "archived"
+            ]
+          }
+        }
+      },
+      "SpacesError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "invalid",
+              "unauthorized",
+              "forbidden",
+              "unavailable",
+              "conflict",
+              "precondition_required",
+              "too_large",
+              "unsupported_media_type",
+              "method_not_allowed",
+              "rate_limited",
+              "service_unavailable",
+              "body_timeout"
+            ]
+          }
+        }
+      },
+      "SpacesCreateInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "slug",
+          "content"
+        ],
+        "properties": {
+          "slug": {
+            "$ref": "#/components/schemas/SpacesSlug"
+          },
+          "content": {
+            "$ref": "#/components/schemas/SpacesContent"
+          }
+        }
+      },
+      "SpacesDraftTag": {
+        "type": "string",
+        "pattern": "^\"v[1-9][0-9]*\"$"
+      },
+      "SpacesDraftInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "content",
+          "visibility"
+        ],
+        "properties": {
+          "content": {
+            "$ref": "#/components/schemas/SpacesContent"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/SpacesVisibility"
+          }
+        }
+      },
+      "SpacesDraft": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "draft"
+        ],
+        "properties": {
+          "version": {
+            "$ref": "#/components/schemas/SpacesVersion"
+          },
+          "draft": {
+            "$ref": "#/components/schemas/SpacesDraftInput"
+          }
+        }
+      },
+      "SpacesVersionInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expectedVersion"
+        ],
+        "properties": {
+          "expectedVersion": {
+            "$ref": "#/components/schemas/SpacesVersion"
+          }
+        }
+      },
+      "SpacesMember": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "handle",
+          "permissions"
+        ],
+        "properties": {
+          "handle": {
+            "$ref": "#/components/schemas/SpacesHandle"
+          },
+          "permissions": {
+            "$ref": "#/components/schemas/SpacesPermissions"
+          }
+        }
+      },
+      "SpacesGrantInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "edit",
+          "publish"
+        ],
+        "properties": {
+          "edit": {
+            "type": "boolean"
+          },
+          "publish": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SpacesStudioAssetIssue": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "contentType",
+          "stagedFor"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/SpacesAssetId"
+          },
+          "contentType": {
+            "const": "image/jpeg"
+          },
+          "stagedFor": {
+            "const": 86400
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "nativeBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "opaque"
+      }
+    }
+  }
+}

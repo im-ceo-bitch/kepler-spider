@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "block": "universal-identity-ios-04",
+  "base_commit": "41a8a2406667141454637aaea200480420ea90dd",
+  "base_archive_sha256": "8add8e0ffee929cddcb2e354b9bcd72cb416bd50c33bed58e93d4400dd3ea8dd",
+  "production_ready": false,
+  "checks": {
+    "repository_static": {"state":"passed","swift_files_under_console":140,"asset_manifests":8},
+    "ci_unittest":{"state":"passed_with_skips","total":86,"passed":68,"skipped":18,"failed":0},
+    "block04_suite":{"state":"passed_with_skips","total":6,"passed":5,"skipped":1,"failed":0},
+    "wire_schema_exact_comparison":{"state":"passed","total":19,"note":"Web reference v07 DTOs; native safe revision cap separately enforced"},
+    "json_schema_fixture":{"state":"passed","valid":1,"rejected":8,"note":"Independent JSON schema validation, not Swift runtime"},
+    "web_reference_relevant":{"state":"passed","total":17,"passed":17,"failed":0},
+    "web_reference_full":{"state":"partial_reference_blocked","total":63,"passed":62,"failed":1,"reason":"Web overlay lacks unchanged base site/assets/spyder-symbol-white.png; no Web changes"},
+    "swift_policy_driver":{"state":"not_run","reason":"swiftc unavailable"},
+    "xctest_local_storage":{"state":"not_run","tests_added":2,"reason":"Apple SDK and xcodebuild unavailable"},
+    "swift_syntax_typecheck":{"state":"not_run","reason":"swiftc unavailable"},
+    "xcode_build":{"state":"not_run","reason":"Apple SDK and xcodebuild unavailable"},
+    "rust_compile":{"state":"not_run","reason":"cargo unavailable; Rust source unchanged"},
+    "simulator":{"state":"not_run"},
+    "physical_device":{"state":"not_run"},
+    "testflight":{"state":"not_run"},
+    "live_web_end_to_end":{"state":"not_run","reason":"native gateway not deployed/verified; release gates disabled"}
+  },
+  "workflows_changed": false,
+  "deleted_files": 0
+}
