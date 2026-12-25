@@ -1,4 +1,3 @@
-#if SPYDER_MESSENGER_V2
 import Foundation
 import SpyderCore
 
@@ -146,4 +145,3 @@ final class SpyderUniversalAuthTransport {
         return data
     }
 }
-#endif

@@ -1,4 +1,3 @@
-#if SPYDER_MESSENGER_V2
 import SwiftUI
 import AuthenticationServices
 import CryptoKit
@@ -9,10 +8,10 @@ import UIKit
 extension SpyderBrowserAuthMethod {
     var title: String {
         switch self {
-        case .apple: return sidText("Продолжить с Apple", "Continue with Apple")
-        case .google: return sidText("Продолжить с Google", "Continue with Google")
-        case .email: return sidText("Продолжить с Email", "Continue with Email")
-        case .passkey: return sidText("Войти с Passkey", "Sign in with a passkey")
+        case .apple: return sidText("Продолжить с Apple", "Continue with Apple", "Apple bilan davom etish")
+        case .google: return sidText("Продолжить с Google", "Continue with Google", "Google bilan davom etish")
+        case .email: return sidText("Продолжить с Email", "Continue with Email", "Email orqali davom etish")
+        case .passkey: return sidText("Продолжить со Spyder ID", "Continue with Spyder ID", "Spyder ID bilan davom etish")
         }
     }
     var symbol: String {
@@ -27,13 +26,13 @@ extension SpyderBrowserAuthMethod {
 
 private func authNotice(_ error: Error) -> String {
     switch error as? SpyderBrowserAuthError {
-    case .cancelled: return sidText("Вход отменён. Можно повторить.", "Sign-in cancelled. You can try again.")
-    case .expired: return sidText("Время входа истекло. Начни заново.", "Sign-in expired. Start again.")
-    case .rateLimited: return sidText("Слишком много попыток. Попробуй позже.", "Too many attempts. Try again later.")
-    case .unavailable: return sidText("Сервис входа ещё недоступен.", "The sign-in service is not available yet.")
-    case .rejected: return sidText("Не удалось подтвердить вход. Проверь выбранный аккаунт.", "Sign-in was not confirmed. Check the selected account.")
+    case .cancelled: return sidText("Вход отменён. Можно повторить.", "Sign-in cancelled. You can try again.", "Kirish bekor qilindi. Qayta urinishingiz mumkin.")
+    case .expired: return sidText("Время входа истекло. Начни заново.", "Sign-in expired. Start again.", "Kirish vaqti tugadi. Qayta boshlang.")
+    case .rateLimited: return sidText("Слишком много попыток. Попробуй позже.", "Too many attempts. Try again later.", "Urinishlar juda ko‘p. Keyinroq qayta urining.")
+    case .unavailable: return sidText("Сервис входа ещё недоступен.", "The sign-in service is not available yet.", "Kirish xizmati hozircha mavjud emas.")
+    case .rejected: return sidText("Не удалось подтвердить вход. Проверь выбранный аккаунт.", "Sign-in was not confirmed. Check the selected account.", "Kirish tasdiqlanmadi. Tanlangan akkauntni tekshiring.")
     default:
-        return sidText("Не удалось завершить вход. Проверь сеть и повтори. Локальные ключи не изменены.", "Could not complete sign-in. Check the network and try again. Local keys are unchanged.")
+        return sidText("Не удалось завершить вход. Проверь сеть и повтори. Локальные ключи не изменены.", "Could not complete sign-in. Check the network and try again. Local keys are unchanged.", "Kirish yakunlanmadi. Tarmoqni tekshirib qayta urining. Mahalliy kalitlar o‘zgarmadi.")
     }
 }
 
@@ -164,8 +163,7 @@ private func authNotice(_ error: Error) -> String {
     }
 }
 
-/// Website credentials can establish a narrow service session ONLY. They do
-/// not invoke WalletAccess, enroll a device or create a new identity.
+/// A service session never grants access to WalletAccess, Pass or chats.
 @MainActor struct SpyderBrowserAuthView: View {
     let method: SpyderBrowserAuthMethod
     let termsAccepted: Bool
@@ -174,57 +172,90 @@ private func authNotice(_ error: Error) -> String {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @StateObject private var model = SpyderBrowserAuthModel()
+    private var enabled: Bool { SpyderUniversalAuthConfiguration.methods.contains(method) }
+
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    Image(systemName: method.symbol).font(.largeTitle).foregroundStyle(WalletTheme.ink)
-                        .frame(width: 64, height: 64).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 19))
+                    Image(systemName: method.symbol).font(.largeTitle)
+                        .frame(width: 64, height: 64)
+                        .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 19))
                         .accessibilityHidden(true)
                     Text(method.title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                    Text(sidText("Вход через id.spyder.ac. Этот способ не раскрывает приватные ключи и сам по себе не восстанавливает защищённое хранилище и переписку.", "Sign in through id.spyder.ac. This method does not expose private keys or restore the secure vault and messages by itself."))
+                    Text(method == .email
+                         ? sidText("Введи email и одноразовый код на защищённой странице Spyder.", "Enter your email and one-time code on Spyder’s secure page.", "Email va bir martalik kodni Spyder himoyalangan sahifasida kiriting.")
+                         : method == .passkey
+                         ? sidText("Используй Passkey или доступный способ подтверждения на сайте.", "Use a passkey or an available verification method on the website.", "Saytdagi Passkey yoki mavjud tasdiqlash usulidan foydalaning.")
+                         : sidText("Подтверди доступ через защищённый вход на id.spyder.ac.", "Confirm access through secure sign-in at id.spyder.ac.", "id.spyder.ac orqali xavfsiz kirishni tasdiqlang."))
                         .foregroundStyle(WalletTheme.secondary)
+
                     if let result = model.result {
                         WalletCard {
                             VStack(alignment: .leading, spacing: 10) {
-                                Label(sidText("Веб-сеанс подтверждён", "Web session confirmed"), systemImage: "checkmark.circle")
-                                    .font(.headline)
+                                Label(sidText("Вход в веб-сервис подтверждён", "Web service sign-in confirmed", "Veb-xizmatga kirish tasdiqlandi"), systemImage: "checkmark.circle.fill")
+                                    .font(.headline).foregroundStyle(WalletTheme.ink)
                                 Text(result == .linked
-                                     ? sidText("Сервис нашёл связанный ID. Для доступа к защищённым данным необходимо восстановить ключи существующего ID.", "The service found a linked ID. Restore the existing ID keys to access protected data.")
-                                     : sidText("Это сеанс сервиса, а не зарегистрированный ID в блокчейне. Привязка личности ещё не завершена.", "This is a service session, not an on-chain ID. Identity enrollment is not complete."))
-                                    .font(.subheadline)
+                                     ? sidText("Сервис нашёл связанный ID. Чтобы открыть защищённые данные на этом устройстве, восстанови существующий ключ.", "A linked ID was found. Restore its existing key to access protected data on this device.", "Bog‘langan ID topildi. Himoyalangan ma’lumotlar uchun mavjud kalitni tiklang.")
+                                     : sidText("Доступ к веб-аккаунту подтверждён. Криптографический ID ещё не привязан; новый ID не будет создан автоматически.", "Web account access is confirmed. No cryptographic ID is linked yet; a new ID will not be created automatically.", "Veb-akkauntga kirish tasdiqlandi. Kriptografik ID hali bog‘lanmagan; yangi ID avtomatik yaratilmaydi."))
+                                    .font(.subheadline).foregroundStyle(WalletTheme.secondary)
                             }
                         }
-                        Button(sidText("Завершить веб-сеанс", "End web session")) { model.end() }
+                        websiteLink
+                        Button(sidText("Выйти из веб-сеанса", "Sign out of web session", "Veb-seansdan chiqish")) { model.end() }
                             .buttonStyle(SpyderActionButtonStyle(.secondary))
                     } else if model.busy {
-                        ProgressView(sidText("Ожидаем завершения входа…", "Waiting for sign-in…"))
-                        Button(sidText("Отменить", "Cancel")) { model.clear() }.buttonStyle(SpyderActionButtonStyle(.secondary))
-                    } else if SpyderUniversalAuthConfiguration.methods.contains(method) {
-                        Button(sidText("Открыть защищённый вход", "Open secure sign-in")) {
+                        ProgressView(sidText("Ожидаем подтверждения…", "Waiting for confirmation…", "Tasdiqlash kutilmoqda…"))
+                        Button(sidText("Отменить", "Cancel", "Bekor qilish")) { model.clear() }
+                            .buttonStyle(SpyderActionButtonStyle(.secondary))
+                    } else if enabled {
+                        Button(sidText("Продолжить", "Continue", "Davom etish")) {
                             model.start(method: method, allowed: { termsAccepted && !access.hasWallet && phase != .background })
                         }.buttonStyle(SpyderActionButtonStyle()).disabled(!termsAccepted || access.hasWallet || phase != .active)
                     } else {
-                        Label(sidText("Сейчас этот способ входа недоступен", "This sign-in method is not available yet"), systemImage: "clock")
+                        Label(sidText("Вход из приложения пока недоступен", "Sign-in from the app is not enabled yet", "Ilovadan kirish hali yoqilmagan"), systemImage: "clock")
                             .font(.headline)
-                        Text(sidText("Можно создать ID на устройстве или восстановить ранее созданный ID.", "You can create an ID on this device or restore your existing ID."))
+                        Text(sidText("Можно открыть сайт отдельно. Это не авторизует локальное приложение.", "You can open the website separately. This does not sign in the local app.", "Saytni alohida ochish mumkin. Bu mahalliy ilovaga kirish hisoblanmaydi."))
                             .foregroundStyle(WalletTheme.secondary)
+                        websiteLink
                     }
-                    if !model.status.isEmpty { Text(model.status).font(.footnote).accessibilityAddTraits(.updatesFrequently) }
-                    Button(sidText("Восстановить существующий ID", "Restore existing ID")) {
+                    if !model.status.isEmpty {
+                        Text(model.status).font(.footnote).accessibilityAddTraits(.updatesFrequently)
+                    }
+                    Button(sidText("Восстановить существующий ID", "Restore existing ID", "Mavjud ID ni tiklash")) {
                         model.clear(); onRecovery()
-                    }.buttonStyle(SpyderActionButtonStyle(.secondary)).disabled(model.busy)
+                    }.buttonStyle(SpyderActionButtonStyle(.tertiary)).disabled(model.busy)
+                    Label(sidText("Веб-вход не открывает Spyder Pass, переписку или подпись документов.", "Web sign-in does not unlock Spyder Pass, messages or document signing.", "Veb-kirish Spyder Pass, yozishmalar yoki hujjat imzosini ochmaydi."), systemImage: "lock.shield")
+                        .font(.footnote).foregroundStyle(WalletTheme.secondary)
                 }.padding(WalletTheme.pageInset).frame(maxWidth: 540).frame(maxWidth: .infinity)
             }.foregroundStyle(WalletTheme.ink).background(WalletTheme.canvas)
                 .navigationTitle("Spyder ID").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(sidText("Закрыть", "Close")) { model.clear(); dismiss() } } }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(sidText("Закрыть", "Close", "Yopish")) { model.clear(); dismiss() }
+                    }
+                }
+                .task {
+                    // Start directly from the explicitly selected method. A retry is always manual.
+                    if enabled, termsAccepted, !access.hasWallet, phase == .active, !model.busy, model.result == nil, model.status.isEmpty {
+                        model.start(method: method, allowed: { termsAccepted && !access.hasWallet && phase != .background })
+                    }
+                }
         }
         .onDisappear { model.clear() }
         .onChange(of: phase) { _, next in if next == .background { model.clear() } }
         .onChange(of: access.hasWallet) { _, exists in if exists { model.clear(); dismiss() } }
     }
+
+    private var websiteLink: some View {
+        // Never append an access token or identity claim to the URL. Safari has its own session.
+        Link(destination: URL(string: SpyderBrowserAuthPolicy.origin + "/sign-in")!) {
+            Label(sidText("Открыть id.spyder.ac", "Open id.spyder.ac", "id.spyder.ac ni ochish"), systemImage: "arrow.up.right")
+        }.buttonStyle(SpyderActionButtonStyle(.secondary))
+    }
 }
 
+#if SPYDER_MESSENGER_V2
 @MainActor private final class SpyderNativeWebAccess: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var connected = false

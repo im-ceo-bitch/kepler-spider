@@ -15,6 +15,9 @@ struct SpyderUnifiedIdentityView: View {
 #else
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                if let ticket = access.identityTicket {
+                    SpyderLocalProfileSummary(ticket: ticket)
+                }
                 SpyderWalletIdentityContent()
                 WalletCard {
                     VStack(alignment: .leading, spacing: 14) {

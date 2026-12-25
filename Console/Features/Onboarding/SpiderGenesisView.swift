@@ -38,7 +38,7 @@ import PhotosUI
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 VStack(spacing: 12) {
-                    Image("SpyderLaunchLogo").renderingMode(.template).resizable().scaledToFit().frame(width: 72, height: 72).foregroundStyle(WalletTheme.accent).accessibilityHidden(true)
+                    SpyderGenesisMark(progress: completed, total: 6)
                     Text("SPYDER GENESIS").font(.caption.weight(.semibold)).tracking(2).foregroundStyle(WalletTheme.secondary)
                     Label(sidText("Тестовая сеть", "Test network"), systemImage: "network")
                         .font(.subheadline).foregroundStyle(WalletTheme.secondary)
@@ -65,9 +65,10 @@ import PhotosUI
                     }
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(sidText("Стоимость для тебя", "Cost to you")).font(.subheadline).foregroundStyle(WalletTheme.secondary)
-                    Text(verbatim: "$0.00").font(.largeTitle.weight(.semibold))
-                    Text(sidText("В текущей тестовой сети регистрация не требует от тебя оплаты, SPD или финансового кошелька.", "Registration on the current test network does not require payment, SPD or a financial wallet.")).font(.subheadline).foregroundStyle(WalletTheme.secondary)
+                    Label(sidText("Регистрация без оплаты", "No payment required", "Ro‘yxatdan o‘tish bepul"), systemImage: "checkmark.shield")
+                        .font(.headline)
+                    Text(sidText("В текущей тестовой сети регистрация не требует покупки SPD или финансового кошелька.", "Registration on the current test network does not require buying SPD or creating a financial wallet.", "Joriy sinov tarmog‘ida SPD sotib olish yoki moliyaviy hamyon ochish talab qilinmaydi."))
+                        .font(.subheadline).foregroundStyle(WalletTheme.secondary)
                 }
                 if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(WalletTheme.secondary).accessibilityAddTraits(.updatesFrequently) }
                 if completed == 6 {

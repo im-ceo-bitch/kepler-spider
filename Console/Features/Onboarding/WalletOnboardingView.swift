@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 import SpyderCore
 import LocalAuthentication
 
-private enum SetupStep { case start, backup, verify, importWallet, keychain, qr, complete }
+private enum SetupStep { case start, authentication, securityRecovery, consent, backup, verify, importWallet, keychain, qr, complete, personalize }
 
 struct WalletOnboardingView: View {
     @EnvironmentObject private var access: WalletAccess
@@ -21,9 +21,13 @@ struct WalletOnboardingView: View {
     @AppStorage("spyder.wallet.language") private var language = SpiderGenesisPolicy.systemLanguage
     @AppStorage(SpiderGenesisPolicy.termsKey) private var acceptedTerms = ""
     @State private var legalDocument: SpiderLegalDocument?
-#if SPYDER_MESSENGER_V2
     @State private var authMethod: SpyderBrowserAuthMethod?
-#endif
+    @State private var entryIntent: SpyderEntryIntent = .create
+    @State private var consentAction: SpyderEntryAction?
+    @State private var consentReturn: SetupStep = .authentication
+    @State private var showExistingKeyWarning = false
+    @State private var preparedBinding: SpyderPersonalBinding?
+    @State private var preparedEpoch: UUID?
     @State private var step: SetupStep = .start
     @State private var identityImport = false
     @State private var identityEligible = false
@@ -61,12 +65,12 @@ struct WalletOnboardingView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                if step != .start && step != .complete && !cloudBusy {
+                if step != .start && step != .complete && step != .personalize && !cloudBusy {
                     SpyderNavigationButton(symbol: "chevron.left", label: "Назад") { goBack() }
                 } else if step == .start && isAddingAccount {
                     SpyderNavigationButton(symbol: "xmark", label: "Закрыть") { dismiss() }
                 }
-                Text(verbatim: isAddingAccount ? "Spider Messenger" : "Spyder ID")
+                Text(verbatim: "Spyder ID")
                     .font(.headline)
                 Spacer()
                 switch step {
@@ -74,7 +78,7 @@ struct WalletOnboardingView: View {
                 case .verify: stepLabel("02 / 02")
                 default: EmptyView()
                 }
-                if step == .start { SpiderLanguageMenu(language: $language) }
+                if step == .start || step == .authentication || step == .securityRecovery { SpiderLanguageMenu(language: $language) }
             }
             .foregroundStyle(WalletTheme.ink)
             .frame(minHeight: 48)
@@ -86,11 +90,11 @@ struct WalletOnboardingView: View {
                     VStack(alignment: .leading, spacing: 0) {
                         switch step {
                         case .start:
-#if SPYDER_MESSENGER_V2
                             if isAddingAccount { welcome } else { universalWelcome }
-#else
-                            welcome
-#endif
+                        case .authentication: authenticationChoices
+                        case .securityRecovery: recoveryChoices
+                        case .consent: consentPage
+                        case .personalize: personalization
                         case .backup: backup
                         case .verify: verification
                         case .importWallet: importFlow
@@ -113,14 +117,21 @@ struct WalletOnboardingView: View {
         .sheet(item: $legalDocument) { document in
             NavigationStack { SpiderLegalView(document: document).toolbar { ToolbarItem(placement: .confirmationAction) { Button(sidText("Готово", "Done")) { legalDocument = nil } } } }
         }
-#if SPYDER_MESSENGER_V2
         .sheet(item: $authMethod) { method in
             SpyderBrowserAuthView(method: method, termsAccepted: termsAccepted) {
                 authMethod = nil
-                identityImport = true; recovery.reset(count: 24); step = .importWallet
+                entryIntent = .existing; step = .securityRecovery
             }
         }
-#endif
+        .confirmationDialog(sidText("На устройстве есть сохранённый ID", "A saved ID exists on this device", "Qurilmada saqlangan ID mavjud"),
+                            isPresented: $showExistingKeyWarning, titleVisibility: .visible) {
+            Button(sidText("Восстановить существующий", "Restore existing ID", "Mavjud ID ni tiklash")) {
+                entryIntent = .existing; step = .securityRecovery
+            }
+            Button(sidText("Отмена", "Cancel", "Bekor qilish"), role: .cancel) {}
+        } message: {
+            Text(sidText("Восстанови сохранённый ID вместо создания нового. Мы не заменяем существующие ключи.", "Restore the saved ID instead of creating a new one. Existing keys are never replaced.", "Yangi ID yaratish o‘rniga saqlangan ID ni tiklang. Mavjud kalitlar almashtirilmaydi."))
+        }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.27), value: step)
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
@@ -130,11 +141,13 @@ struct WalletOnboardingView: View {
                 if step == .backup || step == .verify { answers = ["", "", ""]; step = .backup }
                 if step == .importWallet { recovery.reset(count: recovery.count); importIssue = nil; testPhraseOnly = false }
                 if step == .keychain { testPhraseOnly = false }
-                if step == .start {
-                    showRecoveryOptions = false
-#if SPYDER_MESSENGER_V2
-                    authMethod = nil
-#endif
+                if step == .start { showRecoveryOptions = false }
+                authMethod = nil
+                consentAction = nil
+                if step == .consent { step = consentReturn }
+                if step == .complete || step == .personalize {
+                    identityConnected = false; preparedBinding = nil; preparedEpoch = nil
+                    step = .complete
                 }
                 if cloudBusy { cloudAttempt = UUID(); cloudBusy = false }
             }
@@ -176,99 +189,162 @@ struct WalletOnboardingView: View {
 
     private var termsAccepted: Bool { isAddingAccount || acceptedTerms == SpiderGenesisPolicy.legalVersion }
 
-#if SPYDER_MESSENGER_V2
     private var universalWelcome: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            VStack(alignment: .leading, spacing: 16) {
-                Image("SpyderLaunchLogo").renderingMode(.template).resizable().scaledToFit()
-                    .frame(width: 54, height: 54).foregroundStyle(WalletTheme.contrast)
-                    .frame(width: 84, height: 84)
-                    .background(WalletTheme.accent, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-                    .accessibilityHidden(true)
-                Text(sidText("Твоя цифровая личность", "Your digital identity"))
-                    .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                Text(sidText("Собственный ID, защищённая связь и локальное хранилище. Начни без отдельного пароля и обязательной записи 24 слов.", "Your own ID, secure communication and local vault. Get started without a separate password or mandatory recovery phrase backup."))
-                    .font(.body).foregroundStyle(WalletTheme.secondary)
-                HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: "key.horizontal").font(.title2).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(sidText("Приватный ID — бесплатно", "Your private ID — free")).font(.headline)
-                        Text(sidText("Приватные ключи создаются на устройстве. Регистрация в проверяемой сети — следующий этап.", "Private keys are created on your device. Registration on the verifiable network is the next step."))
-                            .font(.subheadline).foregroundStyle(WalletTheme.secondary)
-                    }
-                }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
-            }
-            Button {
-                acceptedTerms = termsAccepted ? "" : SpiderGenesisPolicy.legalVersion
-            } label: {
-                Label(sidText("Принимаю условия использования и ознакомлен с политикой конфиденциальности", "I accept the Terms of Use and acknowledge the Privacy Policy"),
-                      systemImage: termsAccepted ? "checkmark.square.fill" : "square")
-                    .font(.subheadline).multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityAddTraits(termsAccepted ? .isSelected : [])
-            HStack {
-                Button(sidText("Условия", "Terms")) { legalDocument = .terms }.frame(minHeight: 44)
-                Spacer()
-                Button(sidText("Конфиденциальность", "Privacy")) { legalDocument = .privacy }.frame(minHeight: 44)
-            }.font(.subheadline)
-            Button(sidText("Создать Spyder ID", "Create Spyder ID")) { create() }
-                .buttonStyle(SpyderActionButtonStyle()).disabled(!termsAccepted)
-            if !termsAccepted {
-                Text(sidText("Прими условия, чтобы начать.", "Accept the terms to get started.")).font(.footnote).foregroundStyle(WalletTheme.secondary)
+        VStack(spacing: 16) {
+            Spacer(minLength: 24)
+            Image("SpyderLaunchLogo").renderingMode(.template).resizable().scaledToFit()
+                .frame(width: 74, height: 74).foregroundStyle(WalletTheme.contrast)
+                .frame(width: 112, height: 112)
+                .background(WalletTheme.accent, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+                .accessibilityHidden(true)
+            Text(verbatim: "spyder.").font(.largeTitle.weight(.semibold))
+            Text(sidText("Всё твоё. Только твоё.", "Everything yours. Only yours.", "Hammasi seniki. Faqat seniki."))
+                .font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            Text(sidText("Твоя цифровая личность и твоё персональное пространство.", "Your digital identity and your personal space.", "Raqamli shaxsiyating va shaxsiy makoning."))
+                .foregroundStyle(WalletTheme.secondary).multilineTextAlignment(.center)
+            Spacer(minLength: 24)
+            Button(sidText("Создать Spyder ID", "Create Spyder ID", "Spyder ID yaratish")) {
+                entryIntent = .create; step = .authentication
+            }.buttonStyle(SpyderActionButtonStyle())
+            Button(sidText("У меня уже есть Spyder ID", "I already have a Spyder ID", "Menda Spyder ID bor")) {
+                entryIntent = .existing; step = .authentication
+            }.buttonStyle(SpyderActionButtonStyle(.secondary))
+            legalLinks
+        }.foregroundStyle(WalletTheme.ink).frame(maxWidth: .infinity)
+            .multilineTextAlignment(.center)
+    }
+
+    private var authenticationChoices: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text(entryIntent == .create
+                 ? sidText("Твоя цифровая личность", "Your digital identity", "Raqamli shaxsiyating")
+                 : sidText("С возвращением", "Welcome back", "Qaytganing bilan"))
+                .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+            Text(sidText("Выбери способ доступа к Spyder.", "Choose how to access Spyder.", "Spyderga kirish usulini tanlang."))
+                .foregroundStyle(WalletTheme.secondary)
+            if entryIntent == .create && SpyderUniversalAuthConfiguration.methods.isEmpty {
+                localCreateChoice(primary: true)
+                Divider()
             }
             VStack(spacing: 10) {
-                ForEach([SpyderBrowserAuthMethod.apple, .google, .email], id: \.self) { method in
-                    Button {
-                        authMethod = method
-                    } label: {
+                ForEach(SpyderBrowserAuthMethod.allCases) { method in
+                    Button { request(.browser(method)) } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: method.symbol).font(.title3).frame(width: 26)
+                            Image(systemName: method.symbol).font(.title3).frame(width: 24).accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(method.title).font(.headline)
+                                if method == .email {
+                                    Text(sidText("Одноразовый код", "One-time code", "Bir martalik kod")).font(.caption)
+                                } else if method == .passkey {
+                                    Text(sidText("Passkey / подтверждение доступа", "Passkey / verify access", "Passkey / kirishni tasdiqlash")).font(.caption)
+                                }
                                 if !SpyderUniversalAuthConfiguration.methods.contains(method) {
-                                    Text(sidText("Пока недоступно", "Not available yet")).font(.caption).foregroundStyle(WalletTheme.secondary)
+                                    Text(sidText("Веб-вход отдельно", "Website sign-in separately", "Saytga alohida kirish"))
+                                        .font(.caption)
                                 }
-                            }
-                            Spacer(minLength: 0)
-                            Image(systemName: "chevron.right").font(.footnote).foregroundStyle(WalletTheme.secondary)
-                        }.padding(.vertical, 12).padding(.horizontal, 16)
-                            .frame(minHeight: 56).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                        .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-                        .disabled(!termsAccepted)
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: "chevron.right").font(.footnote).accessibilityHidden(true)
+                        }.padding(.vertical, 6)
+                    }.buttonStyle(SpyderActionButtonStyle(method == .passkey && SpyderUniversalAuthConfiguration.methods.contains(method) ? .primary : .secondary))
                 }
-                DisclosureGroup(isExpanded: $showRecoveryOptions) {
-                    VStack(spacing: 10) {
-                        Button {
-                            authMethod = .passkey
-                        } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Label(SpyderBrowserAuthMethod.passkey.title, systemImage: "person.badge.key")
-                                if !SpyderUniversalAuthConfiguration.methods.contains(.passkey) {
-                                    Text(sidText("Пока недоступно", "Not available yet")).font(.caption)
-                                }
-                            }
-                        }.buttonStyle(SpyderActionButtonStyle(.secondary))
-                        Button(sidText("Восстановить по 24 словам", "Restore with 24 words")) {
-                            identityImport = true; recovery.reset(count: 24); step = .importWallet
-                        }.buttonStyle(SpyderActionButtonStyle(.secondary))
-                        Button(sidText("Восстановить из Keychain", "Restore from Keychain")) {
-                            access.refreshRecoveryOptions(); step = .keychain
-                        }.buttonStyle(SpyderActionButtonStyle(.secondary))
-                    }.padding(.top, 10)
-                } label: {
-                    Label(sidText("Продолжить со Spyder ID", "Continue with Spyder ID"), systemImage: "person.crop.circle")
-                        .font(.headline).frame(minHeight: 48)
-                }.tint(WalletTheme.ink).padding(12)
-                    .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
-                    .disabled(!termsAccepted)
             }
-            Label(sidText("Настроить восстановление можно позже. Без резервного способа потеря телефона может означать потерю ID.", "Set up recovery later. Without a recovery method, losing your phone may mean losing your ID."), systemImage: "lock")
-                .font(.footnote).foregroundStyle(WalletTheme.secondary)
-        }.foregroundStyle(WalletTheme.ink).frame(maxWidth: .infinity, alignment: .leading)
+            Divider()
+            if entryIntent == .create && !SpyderUniversalAuthConfiguration.methods.isEmpty {
+                localCreateChoice(primary: false)
+            }
+            Button(sidText("Восстановить доступ", "Recover access", "Kirishni tiklash")) {
+                step = .securityRecovery
+            }.buttonStyle(SpyderActionButtonStyle(.tertiary))
+            legalLinks
+        }.foregroundStyle(WalletTheme.ink)
     }
-#endif
+
+    private func localCreateChoice(primary: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button { request(.localCreate) } label: {
+                Label(sidText("Создать на этом устройстве", "Create on this device", "Shu qurilmada yaratish"), systemImage: "iphone")
+            }.buttonStyle(SpyderActionButtonStyle(primary ? .primary : .secondary))
+            Text(sidText("Бесплатно, без email и обязательной записи 24 слов. Это локальный ID до подтверждённой привязки к сервису.", "Free, without email or mandatory recovery words. This is a local ID until a verified service link is available.", "Bepul, email va 24 so‘zni yozib olish shart emas. Xizmatga tasdiqlangan bog‘lanishgacha bu mahalliy ID."))
+                .font(.footnote).foregroundStyle(WalletTheme.secondary)
+        }
+    }
+
+    private var recoveryChoices: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Text(sidText("Безопасность и восстановление", "Security & Recovery", "Xavfsizlik va tiklash"))
+                .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+            Text(sidText("Восстанови существующий ID, не создавая новую личность.", "Restore your existing ID without creating a new identity.", "Yangi ID yaratmasdan mavjud ID ni tiklang."))
+                .foregroundStyle(WalletTheme.secondary)
+            Button { request(.storedKey) } label: {
+                Label(sidText("Восстановить из Keychain", "Restore from Keychain", "Keychain orqali tiklash"), systemImage: "key.horizontal")
+            }.buttonStyle(SpyderActionButtonStyle(.secondary))
+            Button { request(.recoveryWords) } label: {
+                Label(sidText("Восстановить по 24 словам", "Restore with 24 words", "24 so‘z bilan tiklash"), systemImage: "text.word.spacing")
+            }.buttonStyle(SpyderActionButtonStyle(.secondary))
+            Button { request(.browser(.passkey)) } label: {
+                Label(sidText("Passkey", "Passkey", "Passkey"), systemImage: "person.badge.key")
+            }.buttonStyle(SpyderActionButtonStyle(.secondary))
+            Text(sidText("Веб-вход не восстанавливает приватные ключи. Для защищённых данных нужен существующий ключ или настроенная криптографическая процедура восстановления.", "Web sign-in does not recover private keys. Protected data requires an existing key or configured cryptographic recovery.", "Veb-kirish maxfiy kalitlarni tiklamaydi. Himoyalangan ma’lumotlar uchun mavjud kalit yoki sozlangan kriptografik tiklash kerak."))
+                .font(.footnote).foregroundStyle(WalletTheme.secondary)
+        }.foregroundStyle(WalletTheme.ink)
+    }
+
+    private var legalLinks: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 16) {
+                termsLink; privacyLink
+            }
+            VStack(spacing: 0) { termsLink; privacyLink }
+        }.font(.footnote.weight(.medium)).foregroundStyle(WalletTheme.secondary)
+            .frame(maxWidth: .infinity)
+    }
+    private var termsLink: some View {
+        Button(sidText("Условия", "Terms", "Shartlar")) { legalDocument = .terms }.frame(minHeight: 44)
+    }
+    private var privacyLink: some View {
+        Button(sidText("Конфиденциальность", "Privacy", "Maxfiylik")) { legalDocument = .privacy }.frame(minHeight: 44)
+    }
+    private var consentPage: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text(sidText("Перед началом", "Before you start", "Boshlashdan oldin")).font(.largeTitle.bold())
+            Text(sidText("Ознакомься с условиями и политикой конфиденциальности. Согласие требуется только перед выполнением выбранного действия.", "Review the terms and privacy policy. Consent is required before the selected action.", "Shartlar va maxfiylik siyosatini o‘qing. Rozilik tanlangan amal oldidan talab qilinadi.")).foregroundStyle(WalletTheme.secondary)
+            legalLinks
+            Button(sidText("Принимаю условия и продолжаю", "Accept terms and continue", "Shartlarni qabul qilib davom etish")) {
+                guard let action = consentAction, scenePhase == .active, !access.hasWallet else { return }
+                acceptedTerms = SpiderGenesisPolicy.legalVersion
+                consentAction = nil; step = consentReturn
+                perform(action)
+            }.buttonStyle(SpyderActionButtonStyle())
+            Button(sidText("Назад", "Back", "Orqaga")) { goBack() }.buttonStyle(SpyderActionButtonStyle(.tertiary))
+        }.foregroundStyle(WalletTheme.ink)
+    }
+
+    private func request(_ action: SpyderEntryAction) {
+        guard !access.hasWallet, scenePhase == .active else { return }
+        guard entryIntent.permits(action) else { return }
+        if !termsAccepted {
+            consentAction = action; consentReturn = step; step = .consent
+        } else { perform(action) }
+    }
+    private func perform(_ action: SpyderEntryAction) {
+        guard termsAccepted, !access.hasWallet, scenePhase == .active, entryIntent.permits(action) else { return }
+        switch action {
+        case .browser(let method): authMethod = method
+        case .localCreate:
+            access.refreshRecoveryOptions()
+            do {
+                if access.recoverableWalletIDs.isEmpty, try SpyderPersonalBinding.read() == nil,
+                   !SpyderIDRepository.hasVault(), !SpyderIDRepository.hasLegacyVault() { create() }
+                else { showExistingKeyWarning = true }
+            } catch {
+                showExistingKeyWarning = true
+            }
+        case .storedKey:
+            access.refreshRecoveryOptions(); step = .keychain
+        case .recoveryWords:
+            identityImport = true; recovery.reset(count: 24); step = .importWallet
+        }
+    }
 
     private var welcome: some View {
         VStack(spacing: 16) {
@@ -545,7 +621,7 @@ struct WalletOnboardingView: View {
 
     private func finishLocalSetup() {
         identityEligible = !isAddingAccount
-        identityStatus = ""; identityConnected = false
+        identityStatus = ""; identityConnected = false; preparedBinding = nil; preparedEpoch = nil
         phrase = ""; challenge = nil; answers = ["", "", ""]
         recovery.reset(); focusedImport = nil; showImportedWords = false; walletName = access.activeAccountName
         step = .complete
@@ -554,47 +630,68 @@ struct WalletOnboardingView: View {
     }
 
     private var completion: some View {
-        VStack(alignment: .center, spacing: 20) {
-            Image(systemName: "checkmark").font(.largeTitle.weight(.semibold))
-                .foregroundStyle(WalletTheme.contrast).frame(width: 84, height: 84)
-                .background(WalletTheme.accent, in: Circle())
-            Text(identityConnected ? sidText("Локальный ID готов", "Local ID is ready") : sidText("Настройка Spyder ID", "Setting up Spyder ID")).font(.largeTitle.weight(.semibold)).foregroundStyle(WalletTheme.ink)
-            Text(sidText("Далее ты сможешь зарегистрировать свой ID в тестовой сети Spyder и выбрать имя .spyder.", "Next you can register your ID on the Spyder test network and choose a .spyder name.")).foregroundStyle(WalletTheme.secondary)
-            if !isAddingAccount {
-                WalletCard {
-                    Toggle(isOn: Binding(get: { access.appLockEnabled }, set: { access.setAppLockEnabled($0) })) {
-                        Label("Блокировка приложения", systemImage: "faceid").font(.headline)
-                    }.tint(WalletTheme.accent)
+        VStack(alignment: .leading, spacing: 20) {
+            SpyderGenesisMark(progress: identityConnected ? 2 : 1)
+            Text("Spyder Genesis").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+            Text(identityConnected
+                 ? sidText("Локальная идентичность готова", "Local identity is ready", "Mahalliy ID tayyor")
+                 : sidText("Настраиваем защищённую идентичность", "Setting up secure identity", "Himoyalangan ID sozlanmoqda"))
+                .font(.title2.weight(.semibold))
+            if isAddingAccount {
+                Button(sidText("Готово", "Done", "Tayyor")) {
+                    guard access.unlocked else { return }
+                    access.finishSetup(); onComplete?()
+                }.buttonStyle(SpyderActionButtonStyle())
+            } else {
+                SpyderGenesisStages(keyReady: access.hasWallet, identityReady: identityConnected,
+                                    profileReady: false, spaceReady: false, working: identityBusy)
+                if identityBusy {
+                    ProgressView(sidText("Подтверждаем доступ…", "Confirming access…", "Kirish tasdiqlanmoqda…"))
+                } else if !identityConnected {
+                    Button(sidText("Повторить настройку", "Retry setup", "Sozlashni qayta urinish")) {
+                        connectIdentity()
+                    }.buttonStyle(SpyderActionButtonStyle())
                 }
-                Text("Необязательно. Настройку можно изменить позже. Секретные ключи остаются защищены.")
+                if !identityStatus.isEmpty {
+                    Text(identityStatus).font(.footnote).foregroundStyle(WalletTheme.secondary)
+                }
+                if identityConnected {
+                    Button(sidText("Настроить профиль", "Set up profile", "Profilni sozlash")) {
+                        guard currentPreparedBinding != nil else { return }
+                        step = .personalize
+                    }.buttonStyle(SpyderActionButtonStyle())
+                }
+                Text(sidText("Создание локального ID бесплатно. Регистрация имени и защищённая связь выполняются отдельно после подключения сети.", "Creating a local ID is free. Name registration and secure communication are separate steps after network setup.", "Mahalliy ID yaratish bepul. Ismni ro‘yxatdan o‘tkazish va himoyalangan aloqa tarmoq sozlangach alohida bajariladi."))
                     .font(.footnote).foregroundStyle(WalletTheme.secondary)
             }
-            if identityEligible {
-                WalletCard {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Spyder ID").font(.headline)
-                        Text(LocalizedStringKey(identityConnected ? "Spyder ID и личное хранилище Spider Pass настроены на этом устройстве." : "Подтверди локальную настройку кодом устройства или Face ID.")).font(.footnote)
-                        Label("Регистрация в сети не подтверждена", systemImage: "clock")
-                            .font(.footnote).foregroundStyle(WalletTheme.secondary)
-                        if identityBusy { ProgressView() }
-                        else if !identityConnected {
-                            Button("Повторить настройку") { connectIdentity() }.buttonStyle(SpyderActionButtonStyle(.secondary))
-                        }
-                        if !identityStatus.isEmpty { Text(identityStatus).font(.footnote) }
-                    }
-                }
-            }
-            Button(sidText("Продолжить настройку Spider ID", "Continue Spider ID setup")) {
-                guard access.unlocked, identityConnected else { return }
-#if SPYDER_MESSENGER_V2
-                if !isAddingAccount, let binding = access.identityBinding {
-                    UserDefaults.standard.removeObject(forKey: SpiderGenesisPolicy.deferredKey)
-                    UserDefaults.standard.set(binding.accountID, forKey: SpiderGenesisPolicy.pendingKey)
-                }
-#endif
+        }.frame(maxWidth: .infinity, alignment: .leading).foregroundStyle(WalletTheme.ink)
+    }
+
+    private var currentPreparedBinding: SpyderPersonalBinding? {
+        guard identityConnected, let binding = preparedBinding, let epoch = preparedEpoch,
+              access.hasWallet, access.finishingSetup, access.unlocked,
+              access.identitySessionEpoch == epoch, access.identityBinding == binding,
+              (try? SpyderPersonalBinding.read()) == binding,
+              access.accounts.contains(where: { $0.id == binding.accountID }) else { return nil }
+        return binding
+    }
+
+    @ViewBuilder private var personalization: some View {
+        if let binding = currentPreparedBinding {
+            SpyderFirstProfileView(binding: binding, epoch: access.identitySessionEpoch,
+                 createPersonalDraft: true, onComplete: {
+                guard scenePhase == .active, currentPreparedBinding == binding else { return }
+                // Do not clear the authoritative pending marker until chain proof.
+                // Web-first and local-first service flows cannot grant chain ownership.
+                UserDefaults.standard.set(binding.accountID, forKey: SpiderGenesisPolicy.pendingKey)
+                UserDefaults.standard.set(binding.accountID, forKey: SpiderGenesisPolicy.deferredKey)
                 access.finishSetup(); onComplete?()
-            }.buttonStyle(SpyderActionButtonStyle()).disabled(identityBusy || !identityConnected || !access.unlocked)
-        }.frame(maxWidth: .infinity).padding(.vertical, 24).foregroundStyle(WalletTheme.ink)
+            })
+        } else {
+            Button(sidText("Повторить проверку", "Verify again", "Qayta tekshirish")) {
+                step = .complete; connectIdentity()
+            }.buttonStyle(SpyderActionButtonStyle())
+        }
     }
 
     private func connectIdentity() {
@@ -606,9 +703,13 @@ struct WalletOnboardingView: View {
         identityJob = Task { @MainActor in
             defer { context.invalidate(); if !Task.isCancelled { identityBusy = false; identityContext = nil } }
             do {
-                _ = try await SpyderPersonalSetup.shared.prepare(accounts: accounts, context: context)
-                guard !Task.isCancelled, access.unlocked, access.accounts.map(\.id) == accounts else { return }
+                let prepared = try await SpyderPersonalSetup.shared.prepare(accounts: accounts, context: context)
+                guard !Task.isCancelled, access.unlocked, scenePhase != .background, access.accounts.map(\.id) == accounts else { return }
                 access.refreshIdentityBinding()
+                guard access.identityBinding == prepared.binding, (try? SpyderPersonalBinding.read()) == prepared.binding else {
+                    throw SpyderIDFailure.identityMismatch
+                }
+                preparedBinding = prepared.binding; preparedEpoch = access.identitySessionEpoch
                 identityConnected = true
             } catch {
                 if !Task.isCancelled { identityStatus = error.localizedDescription }
@@ -685,10 +786,13 @@ struct WalletOnboardingView: View {
         case .importWallet:
             recovery.reset(); importIssue = nil; focusedImport = nil; showImportedWords = false
             testPhraseOnly = false
-            step = .start
+            step = isAddingAccount ? .start : .securityRecovery
         case .keychain, .qr:
-            access.cancelStoredRecovery(); testPhraseOnly = false; step = .start
-        case .start, .complete: break
+            access.cancelStoredRecovery(); testPhraseOnly = false; step = isAddingAccount ? .start : .securityRecovery
+        case .authentication: step = .start
+        case .securityRecovery: step = .authentication
+        case .consent: consentAction = nil; step = consentReturn
+        case .start, .complete, .personalize: break
         }
     }
 }
@@ -704,7 +808,7 @@ struct WalletUnlockView: View {
                 .frame(width: 80, height: 80)
                 .accessibilityHidden(true)
                 .spyderReveal(0.05)
-            Text("Spider Messenger")
+            Text("Spyder ID")
                 .font(.title.bold())
                 .foregroundStyle(WalletTheme.ink)
             Text(sidText("Твой Spyder ID заблокирован", "Your Spyder ID is locked"))

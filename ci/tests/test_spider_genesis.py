@@ -16,7 +16,9 @@ class GenesisTests(unittest.TestCase):
         genesis = (B/'SpiderGenesisView.swift').read_text()
         self.assertIn('guard termsAccepted', onboard)
         self.assertIn('access.savePhrase(generated)', onboard)
-        self.assertLess(onboard.index('UserDefaults.standard.set(binding.accountID, forKey: SpiderGenesisPolicy.pendingKey)'), onboard.index('access.finishSetup(); onComplete?()'))
+        personalization = onboard.split('private var personalization:', 1)[1].split('private func connectIdentity()', 1)[0]
+        self.assertLess(personalization.index('UserDefaults.standard.set(binding.accountID, forKey: SpiderGenesisPolicy.pendingKey)'), personalization.index('access.finishSetup(); onComplete?()'))
+        self.assertLess(personalization.index('UserDefaults.standard.set(binding.accountID, forKey: SpiderGenesisPolicy.deferredKey)'), personalization.index('access.finishSetup(); onComplete?()'))
         self.assertIn('genesisPending == ticket.rootAccountID', app)
         self.assertIn('genesisPending.isEmpty && !SpiderGenesisPolicy.registrationPending() ? walletAccess.identityTicket : nil', app)
         self.assertLess(genesis.index('UserDefaults.standard.set(try JSONEncoder().encode(SpiderGenesisPolicy.Pending'), genesis.index('try await network.submit'))
