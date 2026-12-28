@@ -33,15 +33,18 @@ import VisionKit
     @State private var initialMessage: String?
     @State private var resumeOwner: String?
     @State private var resumePeer: String?
+    @State private var readingPositions = SpyderReadingPositions()
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private var ready: Bool {
         pendingAccount.isEmpty && chat.isCandidateReady(for: access.identityTicket) && access.unlocked && access.sessionReady && access.identityTicket?.identityID == chat.activePersonaID
     }
-    private var contacts: [SpyderChatPerson] {
-        chat.contacts.filter { person in
+    private func filteredContacts(_ index: [String: SpyderConversationSummary]) -> [SpyderChatPerson] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return chat.contacts.filter { person in
             let state = chat.nativeChatState[person.id]
-            let matches = query.isEmpty || person.name.localizedCaseInsensitiveContains(query) || (person.username ?? "").localizedCaseInsensitiveContains(query)
-            let unread = (chat.conversations.first { $0.id == person.id }?.unread_count ?? 0) > 0
+            let matches = term.isEmpty || person.name.localizedCaseInsensitiveContains(term) || (person.username ?? "").localizedCaseInsensitiveContains(term)
+            let unread = (index[person.id]?.unread_count ?? 0) > 0
             return matches && (contactsOnly ? ((state?.hidden_contact == true) == showHiddenContacts) : ((state?.archived == true) == archived && (!unreadOnly || unread)))
         }.sorted { left, right in
             let lp = chat.nativeChatState[left.id]?.pinned == true, rp = chat.nativeChatState[right.id]?.pinned == true
@@ -51,10 +54,15 @@ import VisionKit
                 if lf != rf { return lf }
                 return left.name.localizedCaseInsensitiveCompare(right.name) == .orderedAscending
             }
-            let l = chat.conversations.first(where: { $0.id == left.id })?.lastTimestamp ?? ""
-            let r = chat.conversations.first(where: { $0.id == right.id })?.lastTimestamp ?? ""
+            let l = index[left.id]?.lastTimestamp ?? ""
+            let r = index[right.id]?.lastTimestamp ?? ""
             return l == r ? left.name.localizedCaseInsensitiveCompare(right.name) == .orderedAscending : l > r
         }
+    }
+    private func retainsInactiveRoute(_ peer: String) -> Bool {
+        phase == .inactive && SpyderMessengerSessionPolicy.permits(candidate: chat.usesCandidateEvents,
+            ready: ready, active: isActive, owner: routeOwner, current: chat.activePersonaID,
+            peer: peer, knownPeers: Set(chat.contacts.map(\.id)))
     }
     private func permits(_ peer: String) -> Bool {
         SpyderMessengerSessionPolicy.permits(candidate: chat.usesCandidateEvents, ready: ready,
@@ -68,6 +76,7 @@ import VisionKit
                 else { unavailable }
             }
             .background(WalletTheme.canvas)
+            .spyderConcealWhenInactive()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { SpyderRootHeader(title: contactsOnly ? String(localized: "Контакты", locale: locale) : String(localized: "Чаты", locale: locale)) }
@@ -75,14 +84,14 @@ import VisionKit
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { routeOwner = chat.activePersonaID; directoryInvite = nil; directory = true } label: {
                             Image(systemName: "square.and.pencil").frame(minWidth: 44, minHeight: 44)
-                        }.accessibilityLabel("Новый чат")
+                        }.accessibilityLabel("Новый чат").accessibilityIdentifier("chats.new")
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) { SpyderRootMark() }
             }
             .navigationDestination(for: WalletContact.self) { contact in
-                if permits(contact.id) {
-                    ChatDetailView(contact: contact, onBack: { if !path.isEmpty { path.removeLast() } }, initialMessageID: initialMessage, runtimeEpoch: chat.candidateMessageEpoch)
+                if permits(contact.id) || retainsInactiveRoute(contact.id) {
+                    ChatDetailView(contact: contact, onBack: { if !path.isEmpty { path.removeLast() } }, initialMessageID: initialMessage, runtimeEpoch: chat.candidateMessageEpoch, readingPositions: readingPositions)
                         .id(chat.candidateMessageEpoch)
                         .environment(\.spyderChatSectionActive, isActive && !directory)
                         .toolbar(.hidden, for: .tabBar)
@@ -117,8 +126,10 @@ import VisionKit
         }
         .onChange(of: ready) { _, value in if value { restoreRoute(); consumeInvite() } else { suspendRoute() } }
         .onChange(of: chat.contacts.map(\.id)) { _, _ in restoreRoute() }
-        .onChange(of: phase) { _, value in if value != .active { suspendRoute() } else { restoreRoute(); consumeInvite() } }
+        .onChange(of: phase) { _, value in if value == .background { suspendRoute() } else if value == .active { restoreRoute(); consumeInvite() } }
+        .onChange(of: chat.candidateMessageEpoch) { _, _ in readingPositions.reset() }
         .onChange(of: access.identitySessionEpoch) { _, _ in
+            readingPositions.reset()
             // Resume only the same canonical owner after a background pause.
             // Never carry a directory/search sheet into a different session.
             suspendRoute()
@@ -129,7 +140,9 @@ import VisionKit
         .onDisappear { clearResume(); reset(); onRootAvailability?(false) }
     }
     private var inbox: some View {
-        List {
+        let index = Dictionary(chat.conversations.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let contacts = filteredContacts(index)
+        return List {
             if contactsOnly {
                 Section {
                     Picker("Контакты", selection: $showHiddenContacts) {
@@ -145,14 +158,12 @@ import VisionKit
                 }.listRowBackground(Color.clear)
             }
             if contacts.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(LocalizedStringKey(contactsOnly ? (query.isEmpty ? (showHiddenContacts ? "Нет скрытых контактов" : "Пока нет контактов") : "Контакты не найдены") : (query.isEmpty ? (archived ? "Архив пуст" : "Пока нет переписок") : "Переписки не найдены"))).font(.headline)
-                    Text("Найди собеседника по имени .spyder.").font(.subheadline).foregroundStyle(WalletTheme.secondary)
-                    if query.isEmpty && !(contactsOnly && showHiddenContacts) {
-                        Button("Новый чат") { routeOwner = chat.activePersonaID; directoryInvite = nil; directory = true }
-                            .buttonStyle(SpyderActionButtonStyle(.secondary))
-                    }
-                }.padding(.vertical, 16).listRowBackground(Color.clear)
+                Section {
+                    emptyInbox
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 16)
+                        .listRowBackground(Color.clear)
+                }
             }
             ForEach(contacts) { person in
                 Button {
@@ -160,26 +171,9 @@ import VisionKit
                     guard permits(person.id) else { return }
                     initialMessage = nil; path.append(contact(person))
                 } label: {
-                    HStack(spacing: 12) {
-                        SpyderProfileAvatarView(motion: person.avatar?.motion ?? .quiet, accent: person.avatar?.color ?? .blue, diameter: 48, animate: false, seed: person.avatar?.seed ?? person.id)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(person.username ?? person.name).font(.headline).foregroundStyle(WalletTheme.ink)
-                            if !contactsOnly, let draft = chat.nativeChatState[person.id]?.draft, !draft.isEmpty {
-                                Text("Черновик: \(draft)").foregroundStyle(WalletTheme.accentText).font(.subheadline).lineLimit(1)
-                            } else {
-                            Text(contactsOnly ? (person.username ?? person.name) : (chat.conversationPreviews[person.id] ?? String(localized: "Начать переписку", locale: locale)))
-                                .font(.subheadline).foregroundStyle(WalletTheme.secondary).lineLimit(1)
-                            }
-                        }
-                        Spacer()
-                        if contactsOnly && chat.nativeChatState[person.id]?.favorite_contact == true { Image(systemName: "star.fill").font(.caption).foregroundStyle(WalletTheme.secondary) }
-                        if !contactsOnly && chat.nativeChatState[person.id]?.pinned == true { Image(systemName: "pin.fill").font(.caption).foregroundStyle(WalletTheme.secondary) }
-                        if let summary = chat.conversations.first(where: { $0.id == person.id }), summary.unread_count > 0 {
-                            Text("\(summary.unread_count)").font(.caption.weight(.semibold))
-                                .foregroundStyle(WalletTheme.onInk).padding(8).background(WalletTheme.ink, in: Capsule())
-                        }
-                    }.frame(minHeight: 54).contentShape(Rectangle())
+                    conversationRow(person, summary: index[person.id])
                 }.buttonStyle(.plain).listRowBackground(Color.clear)
+                .accessibilityIdentifier(contactsOnly ? "contacts.row" : "chats.row")
                 .contextMenu {
                     if contactsOnly {
                         Button { organize(person.id, .favoriteContact(chat.nativeChatState[person.id]?.favorite_contact != true)) } label: {
@@ -213,9 +207,81 @@ import VisionKit
                 } header: { Text("Сообщения") } footer: { Text("Поиск по доступной локальной истории. Более ранние сообщения можно загрузить в чате.") }
             }
         }.listStyle(.plain).scrollContentBackground(.hidden)
+            .accessibilityIdentifier(contactsOnly ? "contacts.list" : "chats.list")
             .searchable(text: $query, prompt: Text(LocalizedStringKey(contactsOnly ? "Поиск контактов" : "Поиск в чатах")))
             .refreshable { await chat.refresh() }
     }
+    private var emptyInbox: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(LocalizedStringKey(contactsOnly ? "Контакты не найдены" : "Переписки не найдены")).font(.headline)
+                Button(sidText("Очистить поиск", "Clear search", "Qidiruvni tozalash")) { query = "" }
+                    .buttonStyle(SpyderActionButtonStyle(.secondary))
+            } else if contactsOnly && showHiddenContacts {
+                Text("Нет скрытых контактов").font(.headline)
+            } else if !contactsOnly && unreadOnly {
+                Text(sidText("Нет непрочитанных чатов", "No unread chats", "O‘qilmagan chatlar yo‘q")).font(.headline)
+                Button(sidText("Сбросить фильтр", "Clear filter", "Filtrni bekor qilish")) { unreadOnly = false }
+                    .buttonStyle(SpyderActionButtonStyle(.secondary))
+            } else if !contactsOnly && archived {
+                Text("Архив пуст").font(.headline)
+                Button("Все чаты") { archived = false }.buttonStyle(SpyderActionButtonStyle(.secondary))
+            } else {
+                Text(LocalizedStringKey(contactsOnly ? "Пока нет контактов" : "Пока нет переписок")).font(.headline)
+                Text("Найди собеседника по имени .spyder.").font(.subheadline).foregroundStyle(WalletTheme.secondary)
+                Button("Новый чат") { routeOwner = chat.activePersonaID; directoryInvite = nil; directory = true }
+                    .buttonStyle(SpyderActionButtonStyle(.secondary))
+            }
+        }
+    }
+
+    private func conversationRow(_ person: SpyderChatPerson, summary: SpyderConversationSummary?) -> some View {
+        let state = chat.nativeChatState[person.id]
+        let large = typeSize.isAccessibilitySize
+        let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                           : AnyLayout(HStackLayout(alignment: .center, spacing: 8))
+        let name = person.username ?? person.name
+        return HStack(alignment: .top, spacing: 12) {
+            SpyderProfileAvatarView(motion: person.avatar?.motion ?? .quiet, accent: person.avatar?.color ?? .blue,
+                diameter: 48, animate: false, seed: person.avatar?.seed ?? person.id)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                layout {
+                    Text(name).font(.headline).foregroundStyle(WalletTheme.ink)
+                        .lineLimit(large ? nil : 1).frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 6) {
+                        if contactsOnly && state?.favorite_contact == true {
+                            Image(systemName: "star.fill").accessibilityLabel("В избранных")
+                        } else if !contactsOnly && state?.pinned == true {
+                            Image(systemName: "pin.fill").accessibilityLabel("Закреплено")
+                        }
+                        if !contactsOnly, let timestamp = summary?.lastTimestamp {
+                            Text(SpyderConversationClock.text(timestamp)).monospacedDigit()
+                        }
+                        if let count = summary?.unread_count, count > 0 {
+                            Text(String(count)).font(.caption.weight(.semibold))
+                                .foregroundStyle(WalletTheme.onInk).padding(.horizontal, 8).padding(.vertical, 3)
+                                .background(WalletTheme.ink, in: Capsule())
+                                .accessibilityLabel(sidText("Непрочитанные", "Unread", "O‘qilmagan"))
+                                .accessibilityValue(String(count))
+                        }
+                    }.font(.caption).foregroundStyle(WalletTheme.secondary)
+                }
+                if contactsOnly {
+                    if !person.name.isEmpty && person.name != name {
+                        Text(person.name).font(.subheadline).foregroundStyle(WalletTheme.secondary).lineLimit(large ? nil : 1)
+                    }
+                } else if let draft = state?.draft, !draft.isEmpty {
+                    Text("Черновик: \(draft)").foregroundStyle(WalletTheme.accentText).font(.subheadline).lineLimit(large ? 3 : 1)
+                } else {
+                    Text(chat.conversationPreviews[person.id] ?? String(localized: "Начать переписку", locale: locale))
+                        .font(.subheadline).foregroundStyle(WalletTheme.secondary).lineLimit(large ? 3 : 2)
+                }
+            }
+        }.frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+            .contentShape(Rectangle()).accessibilityElement(children: .combine)
+    }
+
     private var unavailable: some View {
         SIDPage {
             Label("Spider Messenger", systemImage: "message").font(.title2.bold())
@@ -305,7 +371,8 @@ import VisionKit
     private var ownInvite: SpyderIdentityInvite? {
         guard current, let owner else { return nil }; return .init(name: chat.myUsername, identity: owner)
     }
-    private var current: Bool { phase == .active && access.unlocked && access.sessionReady && chat.isCandidateReady(for: access.identityTicket) && owner != nil && owner == access.identityTicket?.identityID && owner == chat.activePersonaID }
+    private var current: Bool { phase == .active && ownsDirectory }
+    private var ownsDirectory: Bool { phase != .background && access.unlocked && access.sessionReady && chat.isCandidateReady(for: access.identityTicket) && owner != nil && owner == access.identityTicket?.identityID && owner == chat.activePersonaID }
     var body: some View {
         NavigationStack {
             List {
@@ -355,12 +422,12 @@ import VisionKit
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }
             .sheet(isPresented: $showMyQR) {
                 if let ownInvite {
-                    VStack(spacing: 20) {
+                    ScrollView { VStack(spacing: 20) {
                         Text(ownInvite.name).font(.title2.bold())
                         SpyderQRView(address: ownInvite.link, accessibilityTitle: "QR-код приглашения Spider").frame(maxWidth: 280)
                         ShareLink(item: ownInvite.url) { Label("Поделиться приглашением", systemImage: "square.and.arrow.up") }
                         Button("Закрыть") { showMyQR = false }.buttonStyle(SpyderActionButtonStyle(.secondary))
-                    }.padding(24).presentationDragIndicator(.visible)
+                    }.padding(24) }.spyderConcealWhenInactive().presentationDragIndicator(.visible)
                 }
             }
             #if !targetEnvironment(macCatalyst)
@@ -374,9 +441,7 @@ import VisionKit
                 defer { if photo == item { photo = nil } }
                 do {
                     guard let data = try await item.loadTransferable(type: Data.self), data.count <= 20 * 1024 * 1024, current, !Task.isCancelled else { return }
-                    let request = VNDetectBarcodesRequest(); request.symbologies = [.qr]
-                    try VNImageRequestHandler(data: data).perform([request])
-                    let links = Set((request.results ?? []).compactMap(\.payloadStringValue).compactMap { SpyderIdentityInvite.parse($0)?.link })
+                    let links = try await Self.scannedInvites(data)
                     guard current, !Task.isCancelled else { return }
                     if links.count == 1, let raw = links.first { acceptHint(raw) }
                     else { notice = sidText("На фотографии должен быть один QR-код Spider.", "The photo must contain one Spider QR code.") }
@@ -393,9 +458,17 @@ import VisionKit
                 await chat.searchUsers(query)
                 if current, !Task.isCancelled, let error = chat.errorMessage { notice = error; chat.errorMessage = nil }
             }
-            .onChange(of: current) { _, value in if !value { connection?.cancel(); showScanner = false; showMyQR = false; invitation = nil; dismiss() } }
+            .spyderConcealWhenInactive()
+            .onChange(of: ownsDirectory) { _, value in if !value { connection?.cancel(); showScanner = false; showMyQR = false; invitation = nil; dismiss() } }
             .onDisappear { connection?.cancel(); chat.clearCandidateSearch() }
         }.spyderNativeSheetChrome()
+    }
+    private nonisolated static func scannedInvites(_ data: Data) async throws -> Set<String> {
+        try Task.checkCancellation()
+        let request = VNDetectBarcodesRequest()
+        request.symbologies = [.qr]
+        try VNImageRequestHandler(data: data).perform([request])
+        return Set((request.results ?? []).compactMap(\.payloadStringValue).compactMap { SpyderIdentityInvite.parse($0)?.link })
     }
     private func acceptHint(_ raw: String) {
         guard current, !busy else { return }

@@ -52,14 +52,76 @@ impl Manifest{
  /// Only ciphertext is served; caller must not log the capability. Authenticated
  /// transport and request quotas are required at the network boundary.
  pub fn fetch(&self,store:&Store,index:u32,cap:&[u8;32])->R<Option<Zeroizing<Vec<u8>>>>{self.expected(index)?;use subtle::ConstantTimeEq;if !bool::from(self.read_cap.ct_eq(cap)){return Err("access denied".into())}store.get(NS,&self.address(index))}
- /// Verify the entire object before emitting any plaintext. Host writes into a
- /// private temporary file and atomically publishes only after success.
- pub fn assemble(&self,store:&Store,out:&mut impl Write)->R<()> {self.validate()?;let mut h=Sha256::new();for i in 0..self.chunks(){let v=store.get(NS,&self.address(i))?.ok_or("missing chunk")?;h.update(&self.open(i,&v)?[..]);}let actual:[u8;32]=h.finalize().into();if actual!=self.sha256{return Err("file digest mismatch".into())}for i in 0..self.chunks(){let v=store.get(NS,&self.address(i))?.ok_or("missing chunk")?;out.write_all(&self.open(i,&v)?[..]).map_err(|_|"output write failed")?;}Ok(())}
+ /// Verify the full digest on every request. Keep only the requested page in a
+ /// private buffer until verification succeeds, including chunks outside it.
+ pub(crate) fn verified_export_page(&self, store: &Store, offset: usize) -> R<Zeroizing<Vec<u8>>> {
+     self.validate()?;
+     if self.bytes > PILOT_BYTES as u64 || offset >= self.bytes as usize
+         || offset % EXPORT_PAGE_BYTES != 0
+     {
+         return Err("invalid export offset".into());
+     }
+     let end = (offset + EXPORT_PAGE_BYTES).min(self.bytes as usize);
+     let mut page = Zeroizing::new(Vec::with_capacity(end - offset));
+     self.verify_digest(store, Some((offset, end, &mut *page)))?;
+     if page.len() != end - offset { return Err("incomplete export page".into()); }
+     Ok(page)
+ }
+
+ fn verify_digest(&self, store: &Store, mut capture: Option<(usize, usize, &mut Vec<u8>)>) -> R<()> {
+     let mut hash = Sha256::new();
+     for index in 0..self.chunks() {
+         let wire = store.get(NS, &self.address(index))?.ok_or("missing chunk")?;
+         let plain = self.open(index, &wire)?;
+         hash.update(plain.as_slice());
+         if let Some((start, end, buffer)) = capture.as_mut() {
+             let position = index as usize * CHUNK_SIZE;
+             let lo = (*start).saturating_sub(position);
+             let hi = (*end).saturating_sub(position).min(plain.len());
+             if lo < hi { buffer.extend_from_slice(&plain[lo..hi]); }
+         }
+     }
+     let actual: [u8; 32] = hash.finalize().into();
+     if actual != self.sha256 { return Err("file digest mismatch".into()); }
+     Ok(())
+ }
+
+ /// Larger streaming callers get no bytes before full verification.
+ pub fn assemble(&self, store: &Store, out: &mut impl Write) -> R<()> {
+     self.validate()?;
+     self.verify_digest(store, None)?;
+     for index in 0..self.chunks() {
+         let wire = store.get(NS, &self.address(index))?.ok_or("missing chunk")?;
+         out.write_all(&self.open(index, &wire)?[..]).map_err(|_| "output write failed")?;
+     }
+     Ok(())
+ }
 }
 
 #[cfg(test)]
 mod pilot_tests {
     use super::*;
+    #[test]
+    fn pages_match_source_and_recheck_data_outside_the_requested_page() {
+        let mut data = vec![42; EXPORT_PAGE_BYTES + 17];
+        data[EXPORT_PAGE_BYTES..].fill(11);
+        let mut store = Store::open(std::path::Path::new(":memory:"), Zeroizing::new([3; 32])).unwrap();
+        let manifest = Manifest::from_reader(
+            &mut std::io::Cursor::new(&data), MediaKind::Document,
+            "two-pages.bin".into(), "application/octet-stream".into(),
+        ).unwrap();
+        manifest.stage_pilot(&mut store, "two-pages", &data).unwrap();
+        assert_eq!(manifest.verified_export_page(&store, 0).unwrap().as_slice(), &data[..EXPORT_PAGE_BYTES]);
+        assert_eq!(manifest.verified_export_page(&store, EXPORT_PAGE_BYTES).unwrap().as_slice(), &data[EXPORT_PAGE_BYTES..]);
+        for invalid in [1, EXPORT_PAGE_BYTES * 2, usize::MAX] {
+            assert!(manifest.verified_export_page(&store, invalid).is_err());
+        }
+        // A valid individual chunk does not establish the complete file digest.
+        let index = manifest.chunks() - 1;
+        let different = manifest.seal(index, &[7; 17]).unwrap();
+        store.put_batch(&[(NS, &manifest.address(index), &different)]).unwrap();
+        assert!(manifest.verified_export_page(&store, 0).is_err());
+    }
     #[test] fn stage_eight_mib_atomically_and_verify(){
         let data=vec![0xA5;PILOT_BYTES];
         let mut store=Store::open(std::path::Path::new(":memory:"),Zeroizing::new([3;32])).unwrap();

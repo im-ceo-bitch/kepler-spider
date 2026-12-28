@@ -12,6 +12,14 @@ SERVICE = ROOT / 'Console/ChatLive/SpyderChatService.swift'
 
 
 class SpyderOriginalsTests(unittest.TestCase):
+    def test_absent_originals_not_referenced_by_compiled_sources(self):
+        if ORIGINALS.exists():
+            self.skipTest("Codec included, use dedicated codec checks")
+        for source in (ROOT / "Console").rglob("*.swift"):
+            self.assertNotIn("SpyderOriginalsPicker(", source.read_text())
+            self.assertNotIn("SpyderOriginalView(", source.read_text())
+
+    @unittest.skipUnless(ORIGINALS.exists(), "Originals codec excluded from Messenger")
     def test_eight_unique_serialized_originals_and_no_remote_assets(self):
         text = ORIGINALS.read_text()
         self.assertIn('case watcher, blink, threat, webDrop, crawl, phantom, webCast, retreat', text)
@@ -29,13 +37,20 @@ class SpyderOriginalsTests(unittest.TestCase):
         service = SERVICE.read_text()
         self.assertNotIn('SpyderOriginalsPicker(', chat)
         self.assertNotIn('SpyderOriginalView(', chat)
-        self.assertIn('await chat.sendMessage(to: contact.id, text: text, clientID: id, requiredEpoch: epoch)', chat)
-        self.assertIn('SpyderMessageCrypto.seal(clean', service)
-        self.assertIn('SpyderPaymentEnvelope.preview(text)', service)
+        self.assertIn('await chat.sendMessage(to: contact.id, text: text, clientID: id, requiredEpoch: epoch, replyTo: reply, persistDraft: true)', chat)
+        self.assertIn('try await backend.send(peer: peer, text: clean, clientID: clientID)', service)
+        self.assertIn('try await native.sendReply(peer: peer, text: clean, reply: replyTo, clientID: clientID)', service)
+        self.assertNotIn('SpyderPaymentEnvelope.preview(text)', service)
+        cutover = (SERVICE.parent / 'SpyderMessengerCutoverPolicy.swift').read_text()
+        self.assertIn('static var candidate: Bool { true }', cutover)
+        self.assertIn('throw Failure.legacyDisabled', cutover)
         project = (ROOT / 'project.yml').read_text()
-        self.assertIn('Features/Chats/SpyderOriginals.swift', project)
-        self.assertIn('excludes:', project)
+        self.assertNotIn('package: SpyderPayKit', project)
+        if ORIGINALS.exists():
+            self.assertIn('Features/Chats/SpyderOriginals.swift', project)
+            self.assertIn('excludes:', project)
 
+    @unittest.skipUnless(ORIGINALS.exists(), "Originals codec excluded from Messenger")
     def test_wire_codec_compiles_and_rejects_unknown_or_partial_codes(self):
         if not shutil.which('swiftc'):
             self.skipTest('Swift compiler not available')

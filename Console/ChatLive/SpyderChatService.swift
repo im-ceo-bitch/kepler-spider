@@ -89,7 +89,7 @@ struct SpyderServerMessage: Codable, Identifiable, Hashable {
     var nativeAttachment: SpyderNativeAttachmentInfo? = nil
 }
 
-struct SpyderContactPreferences: Decodable {
+struct SpyderContactPreferences: Decodable, Equatable {
     let muted: Bool
     let hidden: Bool
     var pinned: Bool? = nil
@@ -174,6 +174,40 @@ private enum SpyderChatNetworkError: LocalizedError {
     }
 }
 
+/// Newer reads of one window win even when an earlier result arrives later.
+/// A different conversation never invalidates the currently displayed one.
+struct SpyderNativeLoadOrder {
+    enum Scope: Hashable { case inbox, history(String), draft(String) }
+    private var issued: [Scope: UUID] = [:]
+    mutating func begin(_ scope: Scope) -> UUID {
+        let ticket = UUID()
+        issued[scope] = ticket
+        return ticket
+    }
+    func owns(_ ticket: UUID, _ scope: Scope) -> Bool { issued[scope] == ticket }
+}
+
+/// Suppress duplicates only while in flight or until the journal reflects
+/// the local read. Never share receipt state between peers or lock epochs.
+struct SpyderNativeReadLedger {
+    private var pending: [String: Set<String>] = [:]
+    private var confirmed: [String: Set<String>] = [:]
+    mutating func begin(peer: String, ids: Set<String>) -> Set<String> {
+        let fresh = ids.subtracting(pending[peer] ?? []).subtracting(confirmed[peer] ?? [])
+        if !fresh.isEmpty { pending[peer, default: []].formUnion(fresh) }
+        return fresh
+    }
+    mutating func finish(peer: String, requested: Set<String>, committed: Set<String>) {
+        pending[peer]?.subtract(requested)
+        confirmed[peer, default: []].formUnion(requested.intersection(committed))
+    }
+    mutating func reconcile(peer: String, history: [SpyderServerMessage]) {
+        guard confirmed[peer]?.isEmpty == false else { return }
+        let unread = history.lazy.filter { $0.sender_id == peer && $0.read_at == nil }.map(\.id)
+        confirmed[peer]?.formIntersection(unread)
+    }
+}
+
 @MainActor
 final class SpyderChatStore: ObservableObject {
     @Published private(set) var personaPrivacy: SpyderPersonaPrivacy = .private
@@ -183,6 +217,8 @@ final class SpyderChatStore: ObservableObject {
     private var encryptedCache: [String: [String: SpyderEncryptedMessage]] = [:]
     private var cacheEpoch = 0
     private var candidateRefreshToken: UUID?
+    private var nativeLoads = SpyderNativeLoadOrder()
+    private var nativeReads = SpyderNativeReadLedger()
     @Published private(set) var nativeChatState: [String: SpyderNativeWalletBackend.LocalState] = [:]
     private var nativeStateBusy: Set<String> = []
     private var nativeActionBusy: Set<String> = []
@@ -957,6 +993,8 @@ final class SpyderChatStore: ObservableObject {
         searchResults = []
         if SpyderMessengerCutoverPolicy.candidate {
             candidateRefreshToken = nil; refreshing = false; candidateStarting = false
+            nativeLoads = SpyderNativeLoadOrder()
+            nativeReads = SpyderNativeReadLedger()
             nativeChatState = [:]; nativeStateBusy = []; nativeActionBusy = []; nativeMoreHistory = []
             searchGeneration = UUID(); searching = false; pendingRead = []; acknowledgedRead = []
             conversations = []; contacts = []; requests = []; contactPreferences = [:]; lastConnectedPerson = nil
@@ -1141,16 +1179,27 @@ final class SpyderChatStore: ObservableObject {
     func loadMessages(peer: String) async {
         if SpyderMessengerCutoverPolicy.candidate {
             let epoch = cacheEpoch, owner = activePersonaID
-            guard candidateCurrent(epoch, owner) else { return }
+            guard candidateCurrent(epoch, owner), !Task.isCancelled else { return }
+            let load = nativeLoads.begin(.history(peer))
             do {
                 let backend = try SpyderMessengerCandidateRegistry.require()
                 let history = try await backend.history(peer: peer)
-                guard candidateCurrent(epoch, owner), !Task.isCancelled else { return }
+                guard candidateCurrent(epoch, owner), !Task.isCancelled, nativeLoads.owns(load, .history(peer)) else { return }
                 // Backend only supplies authenticated records. Defense in depth:
                 // reject records crossing the selected conversation or account.
-                messageByPeer[peer] = history.filter { $0.verified && (($0.sender_id == peer && $0.recipient_id == owner) || ($0.sender_id == owner && $0.recipient_id == peer)) }
-                if (backend as? SpyderNativeWalletBackend)?.canLoadOlder(peer: peer) == true { nativeMoreHistory.insert(peer) } else { nativeMoreHistory.remove(peer) }
-            } catch { if candidateCurrent(epoch, owner) { errorMessage = error.localizedDescription } }
+                let valid = history.filter { $0.verified && (($0.sender_id == peer && $0.recipient_id == owner) || ($0.sender_id == owner && $0.recipient_id == peer)) }
+                nativeReads.reconcile(peer: peer, history: valid)
+                if messageByPeer[peer] != valid { messageByPeer[peer] = valid }
+                let more = (backend as? SpyderNativeWalletBackend)?.canLoadOlder(peer: peer) == true
+                if more != nativeMoreHistory.contains(peer) {
+                    if more { nativeMoreHistory.insert(peer) } else { nativeMoreHistory.remove(peer) }
+                }
+            } catch is CancellationError { return }
+            catch {
+                if candidateCurrent(epoch, owner), !Task.isCancelled, nativeLoads.owns(load, .history(peer)) {
+                    errorMessage = error.localizedDescription
+                }
+            }
             return
         }
         let epoch = cacheEpoch
@@ -1293,7 +1342,8 @@ final class SpyderChatStore: ObservableObject {
         return try item.open(encrypted)
     }
 
-    func sendMessage(to peer: String, text: String, clientID: String = UUID().uuidString.lowercased(), requiredEpoch: Int? = nil, replyTo: String? = nil) async -> Bool {
+    func sendMessage(to peer: String, text: String, clientID: String = UUID().uuidString.lowercased(),
+                     requiredEpoch: Int? = nil, replyTo: String? = nil, persistDraft: Bool = false) async -> Bool {
         if SpyderMessengerCutoverPolicy.candidate {
             let epoch = cacheEpoch, owner = activePersonaID
             let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1301,7 +1351,28 @@ final class SpyderChatStore: ObservableObject {
                   !clean.isEmpty, clean.utf8.count <= 10_000, !Task.isCancelled else { return false }
             do {
                 let backend = try SpyderMessengerCandidateRegistry.require()
-                if let replyTo {
+                if persistDraft {
+                    guard requiredEpoch == epoch, let native = backend as? SpyderNativeWalletBackend else { return false }
+                    let write = nativeLoads.begin(.draft(peer))
+                    while nativeStateBusy.contains(peer) {
+                        guard nativeLoads.owns(write, .draft(peer)), await waitNativeState(peer: peer, epoch: epoch) else { return false }
+                    }
+                    guard candidateCurrent(epoch, owner), !Task.isCancelled, nativeLoads.owns(write, .draft(peer)) else { return false }
+                    nativeStateBusy.insert(peer)
+                    defer { if epoch == cacheEpoch { nativeStateBusy.remove(peer) } }
+                    let state = try await native.sendComposerDraft(peer: peer, text: clean, reply: replyTo, clientID: clientID,
+                        authorized: {
+                            self.candidateCurrent(epoch, owner) && self.nativeLoads.owns(write, .draft(peer)) && !Task.isCancelled
+                        }, saved: { self.nativeChatState[peer] = $0 })
+                    if candidateCurrent(epoch, owner), nativeLoads.owns(write, .draft(peer)) {
+                        if let state { nativeChatState[peer] = state }
+                        else {
+                            errorMessage = sidText("Сообщение в очереди. Не удалось обновить черновик. Открой чат заново.",
+                                                   "Message queued. Could not refresh the draft. Reopen this chat.",
+                                                   "Xabar navbatda. Qoralama yangilanmadi. Chatni qayta oching.")
+                        }
+                    }
+                } else if let replyTo {
                     guard let native = backend as? SpyderNativeWalletBackend else { throw SpyderMessengerCutoverPolicy.Failure.unsupported }
                     try await native.sendReply(peer: peer, text: clean, reply: replyTo, clientID: clientID)
                 } else { try await backend.send(peer: peer, text: clean, clientID: clientID) }
@@ -1340,19 +1411,35 @@ final class SpyderChatStore: ObservableObject {
     func loadConversationSummaries() async {
         if SpyderMessengerCutoverPolicy.candidate {
             let epoch = cacheEpoch, owner = activePersonaID
-            guard candidateCurrent(epoch, owner) else { return }
+            guard candidateCurrent(epoch, owner), !Task.isCancelled else { return }
+            let load = nativeLoads.begin(.inbox)
             do {
                 let backend = try SpyderMessengerCandidateRegistry.require()
                 let items = try await backend.conversations()
-                guard candidateCurrent(epoch, owner), !Task.isCancelled else { return }
-                conversations = items
+                guard candidateCurrent(epoch, owner), !Task.isCancelled, nativeLoads.owns(load, .inbox) else { return }
+                var nextPreferences: [String: SpyderContactPreferences] = [:]
+                var nextPreviews: [String: String] = [:]
                 for item in items {
-                    contactPreferences[item.peer.id] = item.preferences
-                    conversationPreviews[item.peer.id] = item.nativeLastMessage.map { ($0.sender_id == owner ? "Ты: " : "") + $0.text }
-                    if nativeChatState[item.peer.id] == nil { await refreshNativeState(peer: item.peer.id) }
-                    guard candidateCurrent(epoch, owner), !Task.isCancelled else { return }
+                    nextPreferences[item.peer.id] = item.preferences
+                    nextPreviews[item.peer.id] = item.nativeLastMessage.map { ($0.sender_id == owner ? "Ты: " : "") + $0.text }
                 }
-            } catch { if candidateCurrent(epoch, owner) { errorMessage = error.localizedDescription } }
+                // Publish one complete snapshot. Never suspend with previews
+                // from two generations mixed in the same dictionary.
+                if !conversations.elementsEqual(items, by: { a, b in
+                    a.peer == b.peer && a.preferences == b.preferences && a.last_message == nil && b.last_message == nil &&
+                    a.unread_count == b.unread_count && a.online == b.online && a.typing == b.typing && a.nativeLastMessage == b.nativeLastMessage
+                }) { conversations = items }
+                if contactPreferences != nextPreferences { contactPreferences = nextPreferences }
+                if conversationPreviews != nextPreviews { conversationPreviews = nextPreviews }
+                for item in items where nativeChatState[item.peer.id] == nil {
+                    guard candidateCurrent(epoch, owner), !Task.isCancelled, nativeLoads.owns(load, .inbox) else { return }
+                    await refreshNativeState(peer: item.peer.id)
+                }
+            } catch {
+                if candidateCurrent(epoch, owner), !Task.isCancelled, nativeLoads.owns(load, .inbox) {
+                    errorMessage = error.localizedDescription
+                }
+            }
             return
         }
         let epoch = cacheEpoch
@@ -1403,14 +1490,22 @@ final class SpyderChatStore: ObservableObject {
         if SpyderMessengerCutoverPolicy.candidate {
             let epoch = cacheEpoch, owner = activePersonaID
             guard requiredEpoch == epoch, candidateCurrent(epoch, owner), !Task.isCancelled, UIApplication.shared.applicationState == .active else { return }
-            let ids = Set((messageByPeer[peer] ?? []).filter { $0.verified && $0.sender_id == peer && $0.recipient_id == owner && $0.read_at == nil && visibleIDs.contains($0.id) && !pendingRead.contains($0.id) && !acknowledgedRead.contains($0.id) }.map(\.id))
+            let visible = Set((messageByPeer[peer] ?? []).filter { $0.verified && $0.sender_id == peer && $0.recipient_id == owner && $0.read_at == nil && visibleIDs.contains($0.id) }.map(\.id))
+            let ids = nativeReads.begin(peer: peer, ids: visible)
             guard !ids.isEmpty else { return }
-            pendingRead.formUnion(ids)
+            var committed: Set<String> = []
+            defer { if cacheEpoch == epoch { nativeReads.finish(peer: peer, requested: ids, committed: committed) } }
             do {
-                try await SpyderMessengerCandidateRegistry.require().markRead(peer: peer, ids: ids)
-                if candidateCurrent(epoch, owner) { acknowledgedRead.formUnion(ids) }
-            } catch {}
-            if candidateCurrent(epoch, owner) { pendingRead.subtract(ids) }
+                let provider = try SpyderMessengerCandidateRegistry.require()
+                if let native = provider as? SpyderNativeWalletBackend {
+                    committed = try await native.markReadConfirmed(peer: peer, ids: ids) {
+                        self.candidateCurrent(epoch, owner) && UIApplication.shared.applicationState == .active && !Task.isCancelled
+                    }
+                } else {
+                    try await provider.markRead(peer: peer, ids: ids)
+                    committed = ids
+                }
+            } catch { return } // leave unconfirmed rows eligible on the next visible snapshot
             return
         }
         guard decryptionAllowed, UIApplication.shared.applicationState == .active else { return }
@@ -1532,10 +1627,18 @@ final class SpyderChatStore: ObservableObject {
         var result: [String: [SpyderServerMessage]] = [:]
         for person in contacts {
             guard candidateCurrent(epoch, owner), !Task.isCancelled else { return [:] }
-            if let history = try? await native.history(peer: person.id) {
-                let matches = history.filter { $0.verified && (($0.sender_id == person.id && $0.recipient_id == owner) || ($0.sender_id == owner && $0.recipient_id == person.id)) && $0.text.localizedCaseInsensitiveContains(clean) }
-                if !matches.isEmpty { result[person.id] = Array(matches.suffix(20).reversed()) }
-            }
+            do {
+                let matches: [SpyderServerMessage]
+                if let provider = native as? SpyderNativeWalletBackend {
+                    matches = try await provider.recentMatches(peer: person.id, term: clean)
+                } else {
+                    let history = try await native.history(peer: person.id)
+                    matches = Array(history.filter { $0.text.localizedCaseInsensitiveContains(clean) }.suffix(20).reversed())
+                }
+                let valid = matches.filter { $0.verified && (($0.sender_id == person.id && $0.recipient_id == owner) || ($0.sender_id == owner && $0.recipient_id == person.id)) }
+                if !valid.isEmpty { result[person.id] = valid }
+            } catch is CancellationError { return [:] }
+            catch { continue }
         }
         return candidateCurrent(epoch, owner) && !Task.isCancelled ? result : [:]
     }
@@ -1543,7 +1646,7 @@ final class SpyderChatStore: ObservableObject {
         let epoch = cacheEpoch, owner = activePersonaID
         guard candidateCurrent(epoch, owner), !nativeStateBusy.contains(peer), let native = SpyderMessengerCandidateRegistry.provider as? SpyderNativeWalletBackend else { return }
         nativeStateBusy.insert(peer)
-        defer { if candidateCurrent(epoch, owner) { nativeStateBusy.remove(peer) } }
+        defer { if epoch == cacheEpoch { nativeStateBusy.remove(peer) } }
         do {
             let state = try await native.localState(peer: peer)
             guard candidateCurrent(epoch, owner), !Task.isCancelled else { return }
@@ -1562,18 +1665,24 @@ final class SpyderChatStore: ObservableObject {
         let epoch = cacheEpoch, owner = activePersonaID
         guard candidateCurrent(epoch, owner), requiredEpoch == nil || requiredEpoch == epoch, !Task.isCancelled,
               let native = SpyderMessengerCandidateRegistry.provider as? SpyderNativeWalletBackend else { return false }
+        let draftTicket: UUID?
+        if case .draft = change { draftTicket = nativeLoads.begin(.draft(peer)) } else { draftTicket = nil }
+        func applicable() -> Bool {
+            candidateCurrent(epoch, owner) && !Task.isCancelled &&
+                (draftTicket.map { nativeLoads.owns($0, .draft(peer)) } ?? true)
+        }
         while nativeStateBusy.contains(peer) {
-            guard candidateCurrent(epoch, owner), !Task.isCancelled else { return false }
+            guard applicable() else { return false }
             do { try await Task.sleep(for: .milliseconds(40)) } catch { return false }
         }
-        guard candidateCurrent(epoch, owner), !Task.isCancelled else { return false }
+        guard applicable() else { return false }
         nativeStateBusy.insert(peer)
-        defer { if candidateCurrent(epoch, owner) { nativeStateBusy.remove(peer) } }
+        defer { if epoch == cacheEpoch { nativeStateBusy.remove(peer) } }
         do {
             let state = try await native.changeLocal(peer: peer, change: change)
-            guard candidateCurrent(epoch, owner), !Task.isCancelled else { return false }
+            guard applicable() else { return false }
             nativeChatState[peer] = state; return true
-        } catch { if candidateCurrent(epoch, owner), !Task.isCancelled { errorMessage = error.localizedDescription }; return false }
+        } catch { if applicable() { errorMessage = error.localizedDescription }; return false }
     }
     enum NativeAction { case edit(String, UInt64, String), reaction(String?, UInt64, String), hide }
     @discardableResult func nativeAction(peer: String, message: SpyderServerMessage, action: NativeAction, requiredEpoch: Int) async -> Bool {
@@ -1625,10 +1734,17 @@ final class SpyderChatStore: ObservableObject {
             let list = try await backend.contacts()
             guard !Task.isCancelled, decryptionAllowed, epoch == cacheEpoch, candidateRefreshToken == token,
                   candidateAuthorization?() == true, candidateLease.ownsIdentity(expectedOwner), SpyderMessengerCandidateRegistry.provider === backend else { return }
-            activePersonaID = profile.id; personaIDs = [profile.id]; hasIdentity = true
-            myName = profile.name; myUsername = profile.username ?? ""; contacts = list
-            myBio = profile.bio ?? ""; myAvatar = profile.avatar
-            connected = true; encryptionReady = true; serverStatus = nil
+            if activePersonaID != profile.id { activePersonaID = profile.id }
+            if personaIDs != [profile.id] { personaIDs = [profile.id] }
+            if !hasIdentity { hasIdentity = true }
+            if myName != profile.name { myName = profile.name }
+            if myUsername != (profile.username ?? "") { myUsername = profile.username ?? "" }
+            if contacts != list { contacts = list }
+            if myBio != (profile.bio ?? "") { myBio = profile.bio ?? "" }
+            if myAvatar != profile.avatar { myAvatar = profile.avatar }
+            if !connected { connected = true }
+            if !encryptionReady { encryptionReady = true }
+            if serverStatus != nil { serverStatus = nil }
             await loadConversationSummaries()
         } catch {
             guard candidateAuthorization?() == true, epoch == cacheEpoch, candidateRefreshToken == token, !Task.isCancelled else { return }

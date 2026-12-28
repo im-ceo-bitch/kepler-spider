@@ -129,6 +129,14 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
         let(a,b)=self.endpoints(&peer,now)?;let manifest=self.messenger.attachment(&a,&b,now,id,outgoing)?;
         let bytes=self.messenger.export_attachment(&manifest)?;Ok((manifest,bytes))
     }
+    pub(crate) fn export_attachment_page(&self, peer: PeerId, id: &str, outgoing: bool, now: u64, offset: usize)
+        -> R<(crate::media::Manifest, zeroize::Zeroizing<Vec<u8>>)>
+    {
+        let (local, remote) = self.endpoints(&peer, now)?;
+        let manifest = self.messenger.attachment(&local, &remote, now, id, outgoing)?;
+        let page = self.messenger.export_attachment_page(&manifest, offset)?;
+        Ok((manifest, page))
+    }
     pub fn history(&self,peer:PeerId,now:u64,before:Option<u64>,limit:usize)->R<(Vec<Message>,Option<u64>)>{let(a,b)=self.endpoints(&peer,now)?;self.messenger.history(&a,&b,now,before,limit)}
     pub fn conversation_handle(&self,peer:PeerId,now:u64)->R<String>{let(a,b)=self.endpoints(&peer,now)?;Messenger::conversation_handle(&a,&b,now)}
     pub fn history_local(&self,handle:&str,before:Option<u64>,limit:usize)->R<(Vec<Message>,Option<u64>)>{self.messenger.history_local(handle,before,limit)}

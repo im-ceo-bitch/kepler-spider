@@ -157,3 +157,23 @@ struct SpyderVaultSearchField: View {
         .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 16))
     }
 }
+
+/// Keep the route mounted for a system permission dialog without displaying
+/// message content while the app is inactive. Session teardown is separate.
+private struct SpyderInactiveCover: ViewModifier {
+    @Environment(\.scenePhase) private var phase
+    func body(content: Content) -> some View {
+        content
+            .accessibilityHidden(phase != .active)
+            .allowsHitTesting(phase == .active)
+            .overlay {
+                if phase != .active {
+                    WalletTheme.canvas.ignoresSafeArea().transition(.identity)
+                }
+            }
+    }
+}
+
+extension View {
+    func spyderConcealWhenInactive() -> some View { modifier(SpyderInactiveCover()) }
+}

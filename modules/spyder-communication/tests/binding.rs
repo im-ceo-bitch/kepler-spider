@@ -275,6 +275,33 @@ mod instant_messaging {
     fn open(path:&Path,key:u8)->Messenger{Messenger::new(Store::open(path,Zeroizing::new([key;32])).unwrap())}
     fn text(t:&str)->Action{Action::Text{text:t.into(),reply_to:None}}
     #[tokio::test]
+    async fn ui_revision_conflict_is_not_a_commit_and_retry_returns_original_event() {
+        let scratch = Scratch::new();
+        let (a, b) = bindings(&scratch);
+        let db = scratch.0.join("revision.db");
+        let mut app = open(&db, 7);
+        let s = TestOnlySession;
+        let target = app.send(&s, &a, &b, 15, text("one")).await.unwrap().id;
+        let edit = Action::Edit { target: target.clone(), text: "two".into(), revision: 2 };
+        let reaction = Action::Reaction { target: target.clone(), emoji: Some("👍".into()), revision: 3 };
+        let edit_id = "a".repeat(32);
+        let reaction_id = "b".repeat(32);
+        let first = app.send_with_client_id(&s, &a, &b, 16, edit.clone(), &edit_id).await.unwrap();
+        let second = app.send_with_client_id(&s, &a, &b, 17, reaction.clone(), &reaction_id).await.unwrap();
+        drop(app);
+        let mut app = open(&db, 7);
+        let conflict = Action::Edit { target: target.clone(), text: "stale".into(), revision: 1 };
+        let equal = Action::Reaction { target, emoji: None, revision: 3 };
+        assert!(app.send_with_client_id(&s, &a, &b, 18, conflict, &"c".repeat(32)).await.is_err());
+        assert!(app.send_with_client_id(&s, &a, &b, 19, equal, &"d".repeat(32)).await.is_err());
+        assert_eq!(app.send_with_client_id(&s, &a, &b, 20, edit, &edit_id).await.unwrap(), first);
+        assert_eq!(app.send_with_client_id(&s, &a, &b, 21, reaction, &reaction_id).await.unwrap(), second);
+        assert_eq!(app.due(&a, &b, 22, 10).unwrap().len(), 3);
+        let history = app.history(&a, &b, 23, None, 1).unwrap().0;
+        assert_eq!(history[0].text, "two");
+        assert_eq!(history[0].local_reaction.as_deref(), Some("👍"));
+    }
+    #[tokio::test]
     async fn durable_retry_receipt_order_and_reopen(){
         let scratch=Scratch::new();let(a,b)=bindings(&scratch);let ap=scratch.0.join("a.db");let bp=scratch.0.join("b.db");let mut alice=open(&ap,7);let mut bob=open(&bp,8);let s=TestOnlySession;let ah=Messenger::conversation_handle(&a,&b,14).unwrap();let bh=Messenger::conversation_handle(&b,&a,14).unwrap();
         let e=alice.send(&s,&a,&b,15,text("message survives restart")).await.unwrap();assert_eq!(alice.history_local(&ah,None,10).unwrap().0[0].status,Status::Queued);

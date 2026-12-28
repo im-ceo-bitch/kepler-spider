@@ -18,11 +18,15 @@ class SpyderMotionKitTests(unittest.TestCase):
 
     def test_compatible_integration_points(self):
         app = (ROOT / 'Console' / 'ConsoleApp.swift').read_text()
-        hub = (ROOT / 'Console' / 'Features/Settings/SpyderIdentityHubView.swift').read_text()
+        hub = (ROOT / 'Console' / 'Features/Onboarding/SpyderIdentityOnlyRootView.swift').read_text()
         settings = (ROOT / 'Console' / 'Features/Settings/SpyderPersonaStyleView.swift').read_text()
         self.assertIn('SpyderBrandHandoff(', app)
-        # Avatar customization moved from WalletSettingsView to the identity hub.
-        self.assertIn('NavigationLink { SpyderPersonaStyleView() }', hub)
+        # Wallet was split out. Check the mounted ID and chat paths separately
+        # from the legacy style editor. This does not assert editor reachability.
+        self.assertIn('NavigationStack { SpyderUnifiedIdentityView() }', hub)
+        self.assertIn('SpyderCandidateChatsRoot(isActive:', hub)
+        self.assertNotIn('WalletTab.wallet', hub)
+        self.assertIn('SignatureHeaderDockHost(ready: true', app)
         self.assertIn('SpyderAvatarMotion.allCases', settings)
         self.assertIn('chat.savePersonaStyle(', settings)
         self.assertIn('SpyderProfileAvatarView(', settings)
@@ -34,7 +38,8 @@ class SpyderMotionKitTests(unittest.TestCase):
         self.assertIn('introSeen = true', app)
         self.assertIn('switch WalletSessionPolicy.route(hasWallet: walletAccess.hasWallet, unlocked: walletAccess.unlocked, finishingSetup: walletAccess.finishingSetup)', app)
         self.assertIn('case .unlock: WalletUnlockView()', app)
-        self.assertIn('if walletAccess.financialServiceReady { WalletRootView() }', app)
+        self.assertIn('SpyderIdentityOnlyRootView(externalInvite: $externalInvite)', app)
+        self.assertNotIn('WalletRootView()', app)
         self.assertIn('onSkip: { showingBrand = false }', app)
 
     def test_eye_is_based_on_user_native_canvas(self):

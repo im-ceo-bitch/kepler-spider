@@ -45,10 +45,10 @@ enum SpyderMessengerFilter: Hashable {
 /// Parsing and searching operate on the in-memory, verified history only.
 enum SpyderMessengerTimeline {
     static func date(_ value: String) -> Date? {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter.date(from: value) ?? ISO8601DateFormatter().date(from: value)
+        (try? fractional.parse(value)) ?? (try? whole.parse(value))
     }
+    private static let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    private static let whole = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
     static func day(_ value: String, calendar: Calendar = .current) -> Date? {
         date(value).map { calendar.startOfDay(for: $0) }
     }

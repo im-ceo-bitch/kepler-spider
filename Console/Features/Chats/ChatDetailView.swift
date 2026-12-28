@@ -1,17 +1,22 @@
 import SwiftUI
 import UIKit
 
-private enum SpyderChatClock {
-    static func text(_ value: String) -> String {
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let date = iso.date(from: value) ?? ISO8601DateFormatter().date(from: value)
-        guard let date else { return "" }
-        return date.formatted(date: .omitted, time: .shortened)
+/// A reader position is scoped to a live account epoch. Never persist message IDs.
+final class SpyderReadingPositions {
+    private var values: [String: String] = [:]
+    private var epoch: Int?
+    func position(peer: String, epoch: Int?) -> String? {
+        guard let epoch, epoch == self.epoch else { return nil }
+        return values[peer]
     }
+    func save(_ id: String?, peer: String, epoch: Int?) {
+        guard let epoch else { return }
+        if self.epoch != epoch { values.removeAll(); self.epoch = epoch }
+        values[peer] = id
+    }
+    func reset() { values.removeAll(); epoch = nil }
 }
 
-/// Conversation is a financial contact context. Decorations never enter the message renderer.
 struct ChatDetailView: View {
     @EnvironmentObject private var chat: SpyderChatStore
     @Environment(\.scenePhase) private var scenePhase
@@ -22,6 +27,12 @@ struct ChatDetailView: View {
     var runtimeEpoch: Int? = nil
     var onOpenContact: () -> Void = {}
     var isVisible = true
+    var readingPositions: SpyderReadingPositions? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.layoutDirection) private var direction
+    @GestureState private var dragging = false
+    @State private var topID: String?
     @State private var pageVisible = false
     @State private var draft = ""
     @State private var sending = false
@@ -35,7 +46,8 @@ struct ChatDetailView: View {
     @State private var searchTarget: String?
     @State private var bottomFrame = CGRect.zero
     @State private var didInitialScroll = false
-    @State private var openedInitialMessage = false
+    @State private var visibleReadTask: Task<Void, Never>?
+    @State private var readCandidates = Set<String>()
     @State private var loadedOnce = false
     @State private var localReactions: [String: String] = [:]
     @State private var messageFrames: [String: CGRect] = [:]
@@ -63,98 +75,143 @@ struct ChatDetailView: View {
     @State private var nativeWorking = false
     @State private var showingProfile = false
     private var nativeState: SpyderNativeWalletBackend.LocalState? { currentRuntime ? chat.nativeChatState[contact.id] : nil }
-    private var pinnedMessage: SpyderServerMessage? { messages.first { $0.id == nativeState?.pinned_message } }
-    private var replyPreview: SpyderServerMessage? { messages.first { $0.id == replyTarget } }
+    private var pinnedMessage: SpyderServerMessage? { guard let id = nativeState?.pinned_message else { return nil }; return messages.first { $0.id == id && $0.verified } }
+    private var replyPreview: SpyderServerMessage? { guard let id = replyTarget else { return nil }; return messages.first { $0.id == id && $0.verified } }
     private var draftKey: String { "\(chat.candidateMessageEpoch ?? -1):\(replyTarget ?? ""):\(draft):\(sending):\(draftRestored)" }
     private var peerAvatar: SpyderPersonaAvatar? { chat.contacts.first(where: { $0.id == contact.id })?.avatar }
     private var summary: SpyderConversationSummary? { chat.conversations.first(where: { $0.id == contact.id }) }
     private var cleanDraft: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var draftFits: Bool { cleanDraft.count <= 2000 && cleanDraft.utf8.count <= 10000 }
+    private var draftFits: Bool { SpyderConversationPolicy.permitsDraft(cleanDraft) && SpyderConversationPolicy.canStoreDraft(draft) }
     private var canSend: Bool { currentRuntime && (!chat.usesCandidateEvents || (chat.candidateReady && draftRestored && nativeState?.privacy?.blocked == false)) && chat.encryptionReady && !sending && !changingPersona && !cleanDraft.isEmpty && draftFits }
     private var reactionScope: String? { SpyderMessengerFolderStore.key(persona: chat.activePersonaID, server: chat.serverAddress) }
-    private var atBottom: Bool { !bottomFrame.isEmpty && !viewport.isEmpty && bottomFrame.minY <= viewport.maxY + 60 && bottomFrame.maxY >= viewport.minY - 60 }
+    private var atBottom: Bool { !bottomFrame.isEmpty && !viewport.isEmpty && bottomFrame.minY <= viewport.maxY + 16 && bottomFrame.maxY >= viewport.minY - 16 }
     private var readable: Bool { currentRuntime && sectionActive && pageVisible && scenePhase == .active && isVisible && !choosingPersona && !showingSecurity && !showingSearch && !showingMediaComposer && mediaMessage == nil && editTarget == nil && forwardTarget == nil && hidingTarget == nil && !showingProfile }
 
+    private var followsTail: Bool {
+        SpyderConversationPolicy.followTail(readable: readable, nearEnd: atBottom,
+                                            dragging: dragging, loadingEarlier: loadingOlder)
+    }
+
+    private func positionOnOpen(_ proxy: ScrollViewProxy) {
+        guard currentRuntime, !didInitialScroll, !messages.isEmpty else { return }
+        let saved = readingPositions?.position(peer: contact.id, epoch: runtimeEpoch)
+        let target = SpyderConversationPolicy.anchor(requested: initialMessageID, saved: saved) { id in
+            messages.contains { $0.id == id && $0.verified }
+        }
+        if let initialMessageID, target != initialMessageID, !loadedOnce { return }
+        if let target { proxy.scrollTo(target, anchor: target == initialMessageID ? .center : .top) }
+        else { proxy.scrollTo(SpyderTimelineAnchor.bottom, anchor: .bottom) }
+        didInitialScroll = true
+    }
+
+    @ViewBuilder private func pinnedBar(_ proxy: ScrollViewProxy) -> some View {
+        if chat.usesCandidateEvents, let pinnedMessage {
+            Button { proxy.scrollTo(pinnedMessage.id, anchor: .center) } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "pin.fill").accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Закреплено у вас").font(.caption.bold())
+                        Text(pinnedMessage.text).font(.subheadline).lineLimit(1)
+                    }
+                    Spacer()
+                }.padding(.horizontal, 12).padding(.vertical, 8)
+                    .frame(minHeight: WalletTheme.Conversation.hitTarget)
+                    .contentShape(Rectangle()).background(WalletTheme.surface)
+            }.buttonStyle(.plain).foregroundStyle(WalletTheme.ink)
+        }
+    }
+
     private var conversationContent: some View {
-        VStack(spacing: 0) {
+        let history = messages
+        return VStack(spacing: 0) {
             ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 5) {
-                        if chat.usesCandidateEvents && chat.nativeMoreHistory.contains(contact.id) {
-                            Button {
-                                guard !loadingOlder else { return }; loadingOlder = true
-                                let first = messages.first?.id
-                                Task { await chat.loadOlderNative(peer: contact.id); if let first { proxy.scrollTo(first, anchor: .top) }; loadingOlder = false }
-                            } label: { if loadingOlder { ProgressView() } else { Text("Загрузить ранние сообщения") } }
-                            .disabled(loadingOlder).frame(minHeight: 44)
-                        }
-                        if !loadedOnce && messages.isEmpty {
-                            ProgressView("Загружаем переписку…").padding(32)
-                        } else if messages.isEmpty && !chat.connected {
-                            ContentUnavailableView("Нет соединения", systemImage: "wifi.slash", description: Text("История появится после подключения к Spyder."))
-                        } else if messages.isEmpty {
-                            VStack(spacing: 10) {
-                                Image(systemName: "bubble.left.and.bubble.right")
-                                    .font(.title2.weight(.medium)).frame(width: 56, height: 56)
-                                    .background(WalletTheme.surface, in: Circle())
-                                Text("Переписка с \(contact.name)").font(.headline)
-                                Text("Напиши первое сообщение.").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                            }.padding(.vertical, 45).padding(.horizontal, 25)
-                        }
-                        ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
-                            if let day = SpyderMessengerTimeline.day(message.created_at),
-                               index == 0 || day != SpyderMessengerTimeline.day(messages[index - 1].created_at) {
-                                dayHeader(day)
+                VStack(spacing: 0) {
+                    pinnedBar(proxy)
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            if chat.usesCandidateEvents && chat.nativeMoreHistory.contains(contact.id) {
+                                Button {
+                                    guard !loadingOlder else { return }
+                                    loadingOlder = true
+                                    Task {
+                                        defer { loadingOlder = false }
+                                        await chat.loadOlderNative(peer: contact.id)
+                                        // scrollPosition keeps the current item, even if the
+                                        // user moved during this fetch. Never jump to page[0].
+                                    }
+                                } label: {
+                                    Group {
+                                        if loadingOlder { ProgressView() }
+                                        else { Text("Загрузить ранние сообщения") }
+                                    }.frame(minHeight: 44)
+                                }.disabled(loadingOlder).accessibilityIdentifier("chat.older")
                             }
-                            messageRow(message).id(message.id)
+                            if !loadedOnce && messages.isEmpty {
+                                ProgressView("Загружаем переписку…").padding(32)
+                            } else if messages.isEmpty && !chat.connected {
+                                ContentUnavailableView("Нет соединения", systemImage: "wifi.slash", description: Text("История появится после подключения к Spyder."))
+                            } else if messages.isEmpty {
+                                VStack(spacing: 10) {
+                                    Image(systemName: "bubble.left.and.bubble.right")
+                                        .font(.title2.weight(.medium)).frame(width: 56, height: 56)
+                                        .background(WalletTheme.surface, in: Circle())
+                                    Text("Переписка с \(contact.name)").font(.headline)
+                                    Text("Напиши первое сообщение.").font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                                }.padding(.vertical, 45).padding(.horizontal, 25)
+                            }
+                            ForEach(SpyderIndexedRows(history)) { row in
+                                timelineRow(row.index, message: row.value, history: history)
+                                    .id(row.id)
+                            }
+                            Color.clear.frame(height: 1)
+                                .id(SpyderTimelineAnchor.bottom)
+                                .background(GeometryReader { geometry in
+                                    Color.clear.preference(key: SpyderChatBottomKey.self, value: geometry.frame(in: .global))
+                                }).accessibilityHidden(true)
                         }
-                        Color.clear.frame(height: 1)
-                            .id(SpyderTimelineAnchor.bottom)
-                            .background(GeometryReader { geometry in
-                                Color.clear.preference(key: SpyderChatBottomKey.self, value: geometry.frame(in: .global))
-                            }).accessibilityHidden(true)
-                    }.frame(maxWidth: .infinity).padding(.horizontal, 14).padding(.vertical, 12)
-                }
-                .background(GeometryReader { geometry in
-                    Color.clear.preference(key: SpyderChatViewportKey.self, value: geometry.frame(in: .global))
-                })
-                .onPreferenceChange(SpyderChatViewportKey.self) { viewport = $0; acknowledgeVisible() }
-                .onPreferenceChange(SpyderChatMessageFramesKey.self) { messageFrames = $0; acknowledgeVisible() }
-                .scrollDismissesKeyboard(.interactively)
-                .onPreferenceChange(SpyderChatBottomKey.self) { bottomFrame = $0 }
-                .onAppear {
-                    if !didInitialScroll, !messages.isEmpty {
-                        if let initialMessageID, messages.contains(where: { $0.id == initialMessageID }) { proxy.scrollTo(initialMessageID, anchor: .center); openedInitialMessage = true }
-                        else { proxy.scrollTo(SpyderTimelineAnchor.bottom, anchor: .bottom) }
-                        didInitialScroll = true
+                        .scrollTargetLayout()
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, WalletTheme.Conversation.inset).padding(.vertical, 12)
                     }
-                }
-                .onChange(of: messages.last?.id) { _, id in
-                    guard id != nil else { didInitialScroll = false; return }
-                    if !openedInitialMessage, let initialMessageID, messages.contains(where: { $0.id == initialMessageID }) { proxy.scrollTo(initialMessageID, anchor: .center); openedInitialMessage = true; didInitialScroll = true; return }
-                    if !didInitialScroll || (readable && (atBottom || sending)) {
-                        proxy.scrollTo(SpyderTimelineAnchor.bottom, anchor: .bottom)
-                        didInitialScroll = true
+                    .scrollPosition(id: $topID, anchor: .top)
+                    .accessibilityIdentifier("chat.history")
+                    .simultaneousGesture(DragGesture(minimumDistance: 3).updating($dragging) { _, value, _ in value = true })
+                    .background(GeometryReader { geometry in
+                        Color.clear.preference(key: SpyderChatViewportKey.self, value: geometry.frame(in: .global))
+                    })
+                    .onPreferenceChange(SpyderChatViewportKey.self) { next in
+                        let keepEnd = followsTail && !viewport.isEmpty && next.height < viewport.height
+                        viewport = next
+                        if keepEnd { proxy.scrollTo(SpyderTimelineAnchor.bottom, anchor: .bottom) }
+                        acknowledgeVisible()
                     }
-                }
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    if chat.usesCandidateEvents, let pinnedMessage {
-                        Button { proxy.scrollTo(pinnedMessage.id, anchor: .center) } label: {
-                            HStack { Image(systemName: "pin.fill"); VStack(alignment: .leading) { Text("Закреплено у вас").font(.caption.bold()); Text(pinnedMessage.text).lineLimit(1) }; Spacer() }
-                                .padding(12).background(WalletTheme.surface)
-                        }.buttonStyle(.plain).foregroundStyle(WalletTheme.ink)
-                    }
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    if didInitialScroll && !atBottom && !messages.isEmpty {
-                        Button {
+                    .onPreferenceChange(SpyderChatMessageFramesKey.self) { messageFrames = $0; acknowledgeVisible() }
+                    .scrollDismissesKeyboard(.interactively)
+                    .onPreferenceChange(SpyderChatBottomKey.self) { bottomFrame = $0 }
+                    .onAppear { positionOnOpen(proxy) }
+                    .onChange(of: loadedOnce) { _, loaded in if loaded { positionOnOpen(proxy) } }
+                    .onChange(of: history.last?.id) { old, id in
+                        guard id != nil else { didInitialScroll = false; return }
+                        if !didInitialScroll { positionOnOpen(proxy); return }
+                        guard followsTail, let old, history.dropLast().last?.id == old ||
+                                history.contains(where: { $0.id == old }) else { return }
+                        withAnimation(WalletTheme.Conversation.interaction(reduced: reduceMotion)) {
                             proxy.scrollTo(SpyderTimelineAnchor.bottom, anchor: .bottom)
-                        } label: {
-                            Image(systemName: "chevron.down").font(.body.weight(.semibold))
-                                .frame(width: 44, height: 44)
-                        }.buttonStyle(.plain).spyderControlGlass()
-                            .accessibilityLabel("К последним сообщениям")
-                            .padding(12)
+                        }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        if didInitialScroll && !atBottom && !messages.isEmpty {
+                            Button {
+                                withAnimation(WalletTheme.Conversation.interaction(reduced: reduceMotion)) {
+                                    proxy.scrollTo(SpyderTimelineAnchor.bottom, anchor: .bottom)
+                                }
+                            } label: {
+                                Image(systemName: "chevron.down").font(.body.weight(.semibold))
+                                    .frame(width: 44, height: 44)
+                            }.buttonStyle(.plain).spyderControlGlass()
+                                .accessibilityLabel("К последним сообщениям").accessibilityIdentifier("chat.latest")
+                                .padding(12)
+                        }
                     }
                 }
                 .sheet(isPresented: $showingSearch, onDismiss: {
@@ -166,9 +223,12 @@ struct ChatDetailView: View {
                     SpyderMessengerHistoryView(peerID: contact.id, onSelect: { searchTarget = $0 })
                 }
             }
+            // Measure only unobscured rows. The system keyboard resizes this
+            // stack, with no keyboard notifications or manual height offsets.
+            composer.layoutPriority(1)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         .background(WalletTheme.canvas.ignoresSafeArea())
+        .spyderConcealWhenInactive()
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -179,11 +239,11 @@ struct ChatDetailView: View {
                             seed: peerAvatar?.seed ?? "")
                         VStack(alignment: .leading, spacing: 2) {
                             Text(contact.name).font(.subheadline.bold()).lineLimit(1)
-                            Text(nativeState?.privacy?.blocked == true ? sidText("Заблокировано", "Blocked") : (summary?.typing == true ? "печатает…" : (summary?.online == true ? "В сети" : (chat.encryptionReady ? "Защищённый чат" : "Подготовка ключей"))))
+                            Text(nativeState?.privacy?.blocked == true ? sidText("Заблокировано", "Blocked") : (summary?.typing == true ? sidText("печатает…", "typing…", "yozmoqda…") : (summary?.online == true ? sidText("В сети", "Online", "Onlayn") : (chat.encryptionReady ? sidText("Личный чат", "Direct chat", "Shaxsiy chat") : sidText("Подготовка ключей", "Preparing keys", "Kalitlar tayyorlanmoqda")))))
                                 .font(.caption2).foregroundStyle(.secondary)
                         }
-                    }.foregroundStyle(WalletTheme.ink)
-                }.buttonStyle(.plain)
+                    }.frame(minHeight: 44).contentShape(Rectangle()).foregroundStyle(WalletTheme.ink)
+                }.buttonStyle(.plain).accessibilityHint("Открыть профиль собеседника")
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button { openSearch() } label: {
@@ -198,7 +258,7 @@ struct ChatDetailView: View {
         .sheet(isPresented: $showingProfile) {
             NavigationStack { List {
                 Section { Text(contact.name).font(.title2.bold()); Text(contact.handle).textSelection(.enabled) }
-                Section { Text("Криптографически проверенная идентичность"); Text(contact.id).font(.caption.monospaced()).textSelection(.enabled) }
+                Section { Text(sidText("Идентификатор собеседника", "Contact ID", "Suhbatdosh ID raqami")); Text(contact.id).font(.caption.monospaced()).textSelection(.enabled) }
                 if chat.usesCandidateEvents { SpiderContactPrivacyControls(peer: contact.id) }
             }.navigationTitle("Профиль собеседника").toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showingProfile = false } } } }
         }
@@ -245,7 +305,7 @@ struct ChatDetailView: View {
             if chat.usesCandidateEvents && !draftRestored {
                 await chat.refreshNativeState(peer: contact.id)
                 guard !Task.isCancelled, currentRuntime else { return }
-                if let state = nativeState { draft = state.draft; replyTarget = state.draft_reply; draftRestored = true }
+                if !draftRestored, let state = nativeState { draft = state.draft; replyTarget = state.draft_reply; draftRestored = true }
             }
             guard !Task.isCancelled, currentRuntime else { return }
             loadedOnce = true
@@ -273,7 +333,7 @@ struct ChatDetailView: View {
         .task(id: draftKey) {
             guard chat.usesCandidateEvents, draftRestored, readable, !sending, let epoch = runtimeEpoch else { return }
             do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
-            guard !Task.isCancelled, readable, !sending, draft.utf8.count <= 10000 else { return }
+            guard !Task.isCancelled, readable, !sending, SpyderConversationPolicy.canStoreDraft(draft) else { return }
             if nativeState?.draft != draft || nativeState?.draft_reply != replyTarget {
                 _ = await chat.changeNativeState(peer: contact.id, change: .draft(draft, replyTarget), requiredEpoch: epoch)
             }
@@ -293,6 +353,7 @@ struct ChatDetailView: View {
             }
         }
         .onChange(of: replyTarget) { _, _ in candidateDraft = SpyderMessengerDraftRetry() }
+        .sensoryFeedback(.selection, trigger: replyTarget) { _, next in next != nil && composerFocused && readable }
         .onChange(of: draft) { _, value in
             if chat.usesCandidateEvents { candidateDraft.changed(to: value.trimmingCharacters(in: .whitespacesAndNewlines) + "\u{0}" + (replyTarget ?? "")) }
             guard readable else { return }
@@ -302,16 +363,20 @@ struct ChatDetailView: View {
                 Task { await chat.updateTyping(peer: contact.id, active: !value.isEmpty, requiredEpoch: epoch) }
             }
         }
+        .onChange(of: readable) { _, value in
+            if !value { visibleReadTask?.cancel(); readCandidates.removeAll(); if pageVisible { flushDraft() } }
+            else { acknowledgeVisible() }
+        }
         .onChange(of: showingSearch) { _, active in if active { stopTyping() } }
         .onAppear { pageVisible = true; reloadLocalReactions() }
         .onChange(of: reactionScope) { _, _ in reloadLocalReactions() }
         .onDisappear {
-            if chat.usesCandidateEvents, currentRuntime, draftRestored, !sending, let epoch = runtimeEpoch, draft.utf8.count <= 10000 {
-                let text = draft, reply = replyTarget
-                if nativeState?.draft != text || nativeState?.draft_reply != reply {
-                    Task { _ = await chat.changeNativeState(peer: contact.id, change: .draft(text, reply), requiredEpoch: epoch) }
-                }
+            visibleReadTask?.cancel()
+            readCandidates.removeAll()
+            if currentRuntime, didInitialScroll, !viewport.isEmpty {
+                readingPositions?.save(atBottom ? nil : topID, peer: contact.id, epoch: runtimeEpoch)
             }
+            if readable { flushDraft() }
             pageVisible = false; stopTyping()
         }
         .onChange(of: scenePhase) { _, phase in
@@ -325,16 +390,30 @@ struct ChatDetailView: View {
         } message: { Text(chat.errorMessage ?? "") }
     }
 
+    private func flushDraft() {
+        guard chat.usesCandidateEvents, currentRuntime, draftRestored, !sending, let epoch = runtimeEpoch,
+              SpyderConversationPolicy.canStoreDraft(draft),
+              nativeState?.draft != draft || nativeState?.draft_reply != replyTarget else { return }
+        let text = draft, reply = replyTarget
+        Task { @MainActor in
+            guard currentRuntime, !sending, draft == text, replyTarget == reply else { return }
+            _ = await chat.changeNativeState(peer: contact.id, change: .draft(text, reply), requiredEpoch: epoch)
+        }
+    }
+
     private var composer: some View {
         VStack(spacing: 0) {
-            if chat.usesCandidateEvents && !draftRestored {
+            if chat.usesCandidateEvents && !draftRestored && loadedOnce {
                 Button("Загрузить черновик") { Task { await chat.refreshNativeState(peer: contact.id) } }.font(.footnote).frame(minHeight: 44)
             }
             if chat.usesCandidateEvents, replyTarget != nil {
-                HStack { Image(systemName: "arrowshape.turn.up.left"); VStack(alignment: .leading) { Text("Ответ").font(.caption.bold()); Text(replyPreview?.text ?? "Сообщение вне загруженной истории").lineLimit(1) }; Spacer(); Button { self.replyTarget = nil } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }.accessibilityLabel("Отменить ответ") }
+                HStack { Image(systemName: "arrowshape.turn.up.left"); VStack(alignment: .leading) { Text("Ответ").font(.caption.bold()); Text(replyPreview?.text ?? "Сообщение вне загруженной истории").lineLimit(1) }; Spacer(); Button { self.replyTarget = nil } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }.accessibilityLabel("Отменить ответ").disabled(sending) }
                     .padding(.horizontal, 16).background(WalletTheme.surface)
             }
-            if !draftFits {
+            if !SpyderConversationPolicy.canStoreDraft(draft) {
+                Text(sidText("Черновик слишком большой и не сохранится. Сократи текст.", "Draft too long to save. Shorten it.", "Qoralama saqlash uchun juda uzun. Matnni qisqartiring."))
+                    .font(.footnote).foregroundStyle(WalletTheme.secondary).padding(.horizontal, 12)
+            } else if !draftFits {
                 Text("Сообщение слишком длинное: максимум 2000 символов и 10 КБ текста.")
                     .font(.caption).foregroundStyle(WalletTheme.secondary).padding(.horizontal, 12)
             } else if !chat.encryptionReady {
@@ -343,17 +422,17 @@ struct ChatDetailView: View {
             if chat.usesCandidateEvents && nativeState?.privacy?.blocked == true {
                 Text(sidText("Переписка заблокирована на этом устройстве. Открой профиль для разблокировки.", "This conversation is blocked on this device. Open the profile to unblock it.")).font(.footnote).foregroundStyle(WalletTheme.secondary).padding(14)
             } else {
-                SpyderNativeComposer(spacing: 9, horizontalInset: 12) { composerContent }
+                SpyderNativeComposer(spacing: 8, horizontalInset: WalletTheme.Conversation.inset) { composerContent }
             }
         }
     }
 
     private var composerContent: some View {
-        HStack(alignment: .bottom, spacing: 9) {
+        HStack(alignment: .bottom, spacing: 8) {
             if chat.usesCandidateEvents {
                 Button { composerFocused = false; showingMediaComposer = true } label: {
                     Image(systemName: "plus").font(.body.weight(.medium)).frame(width: 44, height: 44)
-                }.spyderControlGlass().disabled(!chat.candidateReady).accessibilityLabel("Вложения")
+                }.spyderControlGlass().disabled(!chat.candidateReady || !draftRestored || sending || nativeState?.privacy?.blocked != false).accessibilityLabel("Вложения").accessibilityIdentifier("chat.attach")
             } else { Menu {
                 Button { composerFocused = false; showingMediaComposer = true } label: { Label("Фото, видео, голосовое, файл", systemImage: "paperclip") }.disabled(!chat.encryptionReady)
                 Button { openSearch() } label: { Label("Поиск в переписке", systemImage: "magnifyingglass") }
@@ -365,23 +444,25 @@ struct ChatDetailView: View {
                     
             }.spyderControlGlass().accessibilityLabel("Другие действия в чате") }
             TextField("Сообщение…", text: $draft, axis: .vertical)
-                .font(.body).lineLimit(1...5).focused($composerFocused)
-                .submitLabel(.send).onSubmit(send)
+                .font(.body).lineLimit(1...(typeSize.isAccessibilitySize ? 3 : 5)).focused($composerFocused)
+                .submitLabel(.return)
+                .accessibilityLabel("Сообщение").accessibilityIdentifier("chat.composer")
                 .disabled(chat.usesCandidateEvents && (sending || !draftRestored))
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .frame(minHeight: 44)
-                .spyderControlGlass(interactive: false)
+                .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             Button(action: send) {
                 Group { if sending { ProgressView().tint(.white) } else { Image(systemName: "arrow.up").font(.headline) } }
                     .foregroundStyle(.white).frame(width: 44, height: 44)
                     .background(canSend ? WalletTheme.accent : Color.gray, in: Circle())
-            }.buttonStyle(.plain).disabled(!canSend).accessibilityLabel("Отправить сообщение")
+            }.buttonStyle(.plain).disabled(!canSend)
+                .accessibilityLabel("Отправить сообщение").accessibilityIdentifier("chat.send")
         }
         .foregroundStyle(WalletTheme.ink)
     }
 
     private func dayHeader(_ day: Date) -> some View {
-        let title = Calendar.current.isDateInToday(day) ? "Сегодня" : Calendar.current.isDateInYesterday(day) ? "Вчера" : day.formatted(date: .abbreviated, time: .omitted)
+        let title = Calendar.current.isDateInToday(day) ? sidText("Сегодня", "Today", "Bugun") : Calendar.current.isDateInYesterday(day) ? sidText("Вчера", "Yesterday", "Kecha") : day.formatted(date: .abbreviated, time: .omitted)
         return Text(title).font(.caption.weight(.semibold))
             .foregroundStyle(WalletTheme.secondary).padding(.horizontal, 12).padding(.vertical, 6)
             .background(WalletTheme.surface, in: Capsule())
@@ -416,20 +497,36 @@ struct ChatDetailView: View {
         Task { _ = await chat.sendMessage(to: contact.id, text: payload, requiredEpoch: epoch); sendingReaction = false }
     }
 
-    private func messageRow(_ message: SpyderServerMessage) -> some View {
+    private func timelineRow(_ index: Int, message: SpyderServerMessage, history: [SpyderServerMessage]) -> some View {
+        let previous = index > 0 ? history[index - 1] : nil
+        let date = SpyderMessengerTimeline.date(message.created_at)
+        let before = previous.flatMap { SpyderMessengerTimeline.date($0.created_at) }
+        let grouped = SpyderConversationPolicy.grouped(before, date, sameSender:
+            previous?.sender_id == message.sender_id && previous?.verified == true && message.verified && message.replyTo == nil)
+        return VStack(spacing: 0) {
+            if let date, before.map({ !Calendar.current.isDate($0, inSameDayAs: date) }) ?? true {
+                dayHeader(date)
+            }
+            messageRow(message, date: date, grouped: grouped)
+                .padding(.top, grouped ? 3 : 10)
+        }
+    }
+
+    private func messageRow(_ message: SpyderServerMessage, date: Date?, grouped: Bool) -> some View {
         let outgoing = chat.isOutgoing(message)
         let darkBubble = outgoing
-        let bubbleShape = UnevenRoundedRectangle(topLeadingRadius: 19,
-            bottomLeadingRadius: outgoing ? 19 : 6,
-            bottomTrailingRadius: outgoing ? 6 : 19, topTrailingRadius: 19)
+        let radius = WalletTheme.Conversation.bubble, joint = WalletTheme.Conversation.joint
+        let bubbleShape = UnevenRoundedRectangle(topLeadingRadius: !outgoing && grouped ? joint : radius,
+            bottomLeadingRadius: outgoing ? radius : joint,
+            bottomTrailingRadius: outgoing ? joint : radius, topTrailingRadius: outgoing && grouped ? joint : radius)
         return HStack(alignment: .bottom, spacing: 0) {
-            if outgoing { Spacer(minLength: 44) }
+            if outgoing { Spacer(minLength: typeSize.isAccessibilitySize ? 8 : 44) }
             VStack(alignment: .leading, spacing: 7) {
                 if chat.usesCandidateEvents {
-                    if let reply = message.replyTo {
+                    if message.verified, let reply = message.replyTo {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Ответ").font(.caption.bold())
-                            Text(messages.first { $0.id == reply }?.text ?? "Сообщение вне загруженной истории").font(.caption).lineLimit(2)
+                            Text(messages.first { $0.id == reply && $0.verified }?.text ?? "Сообщение вне загруженной истории").font(.caption).lineLimit(2)
                         }.padding(6).background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                     }
                     if message.verified, let info = message.nativeAttachment, info.valid {
@@ -438,6 +535,7 @@ struct ChatDetailView: View {
                                 Label(info.filename, systemImage: info.kind == "photo" ? "photo" : info.kind == "video" ? "video" : info.kind == "voice" ? "waveform" : "doc").lineLimit(2)
                                 Text(ByteCountFormatter.string(fromByteCount: Int64(info.bytes), countStyle: .file)).font(.caption2)
                             }
+                            .frame(minHeight: 44).contentShape(Rectangle())
                         }.buttonStyle(.plain).accessibilityLabel("Открыть вложение " + info.filename)
                         if message.text != info.filename && !message.text.isEmpty { Text(message.text).font(.body).textSelection(.enabled) }
                     } else {
@@ -469,24 +567,26 @@ struct ChatDetailView: View {
                 }
                 HStack(spacing: 5) {
                     if (message.editRevision ?? 0) > 0 { Text("изменено").font(.caption2) }
-                    Text(SpyderChatClock.text(message.created_at)).font(.caption2)
-                        .foregroundStyle(darkBubble ? Color.white.opacity(0.78) : WalletTheme.secondary)
+                    if let date {
+                        Text(date, style: .time).font(WalletTheme.Conversation.metadata)
+                            .foregroundStyle(darkBubble ? WalletTheme.Conversation.secondaryOnOutgoing : WalletTheme.secondary)
+                    }
                     if outgoing && message.verified {
                         SpyderReceiptMark(state: SpyderMessageReceipt(deliveredAt: message.delivered_at, readAt: message.read_at, queued: message.queued == true), accent: darkBubble ? .white : WalletTheme.ink)
                     }
                 }
             }
-            .padding(.horizontal, 13).padding(.vertical, 9)
-            .foregroundStyle(darkBubble ? Color.white : WalletTheme.ink)
-            .background(darkBubble ? Color(red: 0.15, green: 0.15, blue: 0.16) : WalletTheme.surface, in: bubbleShape)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .foregroundStyle(darkBubble ? WalletTheme.Conversation.onOutgoing : WalletTheme.ink)
+            .background(darkBubble ? WalletTheme.Conversation.outgoing : WalletTheme.surface, in: bubbleShape)
             .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
                 guard chat.usesCandidateEvents, readable, message.verified, draftRestored, !sending,
-                      value.translation.width > 65, abs(value.translation.width) > abs(value.translation.height) * 2 else { return }
-                replyTarget = message.id; composerFocused = true
+                      (direction == .rightToLeft ? -value.translation.width : value.translation.width) > 65, abs(value.translation.width) > abs(value.translation.height) * 2 else { return }
+                beginReply(message)
             })
             .contextMenu {
                 if chat.usesCandidateEvents && message.verified {
-                    Button { if readable && draftRestored && !sending { replyTarget = message.id; composerFocused = true } } label: { Label("Ответить", systemImage: "arrowshape.turn.up.left") }
+                    Button { beginReply(message) } label: { Label("Ответить", systemImage: "arrowshape.turn.up.left") }
                     if outgoing && message.hasAttachment != true {
                         Button { if readable { editText = message.text; editClient = SpyderMessengerDraftRetry(); editTarget = message } } label: { Label("Редактировать", systemImage: "pencil") }
                     }
@@ -523,7 +623,7 @@ struct ChatDetailView: View {
                     } label: { Label("Копировать", systemImage: "doc.on.doc") }
                 }
             }
-            if !outgoing { Spacer(minLength: 44) }
+            if !outgoing { Spacer(minLength: typeSize.isAccessibilitySize ? 8 : 44) }
         }
         .background(GeometryReader { geometry in
             Color.clear.preference(key: SpyderChatMessageFramesKey.self,
@@ -557,6 +657,13 @@ struct ChatDetailView: View {
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showingSecurity = false } } }
         }
     }
+    private func beginReply(_ message: SpyderServerMessage) {
+        guard readable, draftRestored, !sending, message.verified, messages.contains(message),
+              nativeState?.privacy?.blocked == false else { return }
+        replyTarget = message.id
+        composerFocused = true
+    }
+
     private func performNative(_ message: SpyderServerMessage, _ action: SpyderChatStore.NativeAction) {
         guard readable, !nativeWorking, let epoch = runtimeEpoch else { return }; nativeWorking = true
         Task {
@@ -588,9 +695,21 @@ struct ChatDetailView: View {
     private func acknowledgeVisible() {
         guard readable, !viewport.isEmpty else { return }
         let ids = SpyderReadViewport.visibleIDs(frames: messageFrames, viewport: viewport)
-        let events = allMessages.filter { $0.verified && SpyderChatReaction.decode($0.text).map { ids.contains($0.target) } == true }.map(\.id)
+        guard ids != readCandidates else { return }
+        readCandidates = ids
+        visibleReadTask?.cancel()
+        guard !ids.isEmpty else { return }
         let epoch = runtimeEpoch
-        Task { await chat.markRead(peer: contact.id, visibleIDs: ids.union(events), requiredEpoch: epoch) }
+        visibleReadTask = Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+            guard !Task.isCancelled, readable, ids == readCandidates else { return }
+            // Native reactions are row fields, never parse arbitrary chat text as a receipt target.
+            let events: [String] = chat.usesCandidateEvents ? [] : allMessages.filter {
+                $0.verified && SpyderChatReaction.decode($0.text).map { ids.contains($0.target) } == true
+            }.map(\.id)
+            await chat.markRead(peer: contact.id, visibleIDs: ids.union(events), requiredEpoch: epoch)
+            if !Task.isCancelled { readCandidates.removeAll() }
+        }
     }
     private func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -602,8 +721,8 @@ struct ChatDetailView: View {
         let id = chat.usesCandidateEvents ? candidateDraft.identifier(for: text + "\u{0}" + (reply ?? "")) : UUID().uuidString.lowercased()
         Task {
             if let epoch, chat.usesCandidateEvents, !(await chat.waitNativeState(peer: contact.id, epoch: epoch)) { sending = false; return }
-            if await chat.sendMessage(to: contact.id, text: text, clientID: id, requiredEpoch: epoch, replyTo: reply), currentRuntime {
-                if draft.trimmingCharacters(in: .whitespacesAndNewlines) == text && replyTarget == reply {
+            if await chat.sendMessage(to: contact.id, text: text, clientID: id, requiredEpoch: epoch, replyTo: reply, persistDraft: true), currentRuntime {
+                if draft.trimmingCharacters(in: .whitespacesAndNewlines).utf8.elementsEqual(text.utf8) && replyTarget == reply {
                     candidateDraft = SpyderMessengerDraftRetry(); draft = ""; replyTarget = nil; stopTyping()
                     if chat.usesCandidateEvents { await chat.refreshNativeState(peer: contact.id) }
                 }

@@ -45,20 +45,61 @@ private func pickedPhoto(_ url: URL) throws -> (Data, String) {
     }
     throw SpyderChatAttachment.Error.invalid
 }
-private func safeImage(_ data: Data) -> UIImage? {
+private func safeImage(_ data: Data, pixels: Int) async -> CGImage? {
     guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
           let width = properties[kCGImagePropertyPixelWidth] as? Double, let height = properties[kCGImagePropertyPixelHeight] as? Double,
           width > 0, height > 0, width * height <= 24_000_000,
           let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: 2048, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary) else { return nil }
-    return UIImage(cgImage: image)
+            kCGImageSourceThumbnailMaxPixelSize: pixels, kCGImageSourceShouldCacheImmediately: true, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary) else { return nil }
+    return image
+}
+
+/// Per-presentation cache only. No shared thumbnails survive identity changes.
+private struct SpyderMediaImage: View {
+    let bytes: Data
+    let pixels: Int
+    @State private var thumbnail: CGImage?
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let thumbnail {
+                Image(decorative: thumbnail, scale: 1).resizable().scaledToFit()
+            } else if failed {
+                Text(sidText("Предпросмотр недоступен", "Preview unavailable", "Ko‘rib chiqish imkonsiz"))
+                    .font(.footnote).foregroundStyle(WalletTheme.secondary)
+            } else {
+                ProgressView().frame(minHeight: 44)
+            }
+        }
+        .task {
+            guard thumbnail == nil else { return }
+            let image = await safeImage(bytes, pixels: pixels)
+            guard !Task.isCancelled else { return }
+            thumbnail = image
+            failed = image == nil
+        }
+    }
 }
 private func temporaryFolder() throws -> URL {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("spyder-media-" + UUID().uuidString, isDirectory: true)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.protectionKey: FileProtectionType.complete])
     return folder
 }
+private func importFile(_ url: URL, native: Bool, limit: Int) async throws -> SpyderPickedMedia {
+    let granted = url.startAccessingSecurityScopedResource()
+    defer { if granted { url.stopAccessingSecurityScopedResource() } }
+    let type = UTType(filenameExtension: url.pathExtension)
+    let kind: SpyderChatAttachment.Kind = type?.conforms(to: .image) == true ? .photo :
+        type?.conforms(to: .movie) == true ? .video : type?.conforms(to: .audio) == true ? .audio : .document
+    if kind == .photo, native {
+        let (data, name) = try pickedPhoto(url)
+        return .init(bytes: data, name: name, kind: .photo)
+    }
+    return .init(bytes: try readAttachment(url, limit: limit), name: String(url.lastPathComponent.prefix(100)), kind: kind)
+}
+
 private struct SpyderPickedMedia: Transferable {
     let bytes: Data; let name: String; let kind: SpyderChatAttachment.Kind
     let clientID = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
@@ -127,14 +168,14 @@ struct SpyderChatMediaComposer: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 Label(media.name, systemImage: media.kind.icon).lineLimit(2)
                                 Text(ByteCountFormatter.string(fromByteCount: Int64(media.bytes.count), countStyle: .file)).foregroundStyle(.secondary)
-                                if media.kind == .photo, let image = safeImage(media.bytes) {
-                                    Image(uiImage: image).resizable().scaledToFit().frame(maxHeight: 180)
+                                if media.kind == .photo {
+                                    SpyderMediaImage(bytes: media.bytes, pixels: 640).frame(maxHeight: 180)
                                 }
                                 if media.kind == .audio {
                                     Button(LocalizedStringKey(previewPlayer?.isPlaying == true ? "Остановить" : "Прослушать")) { previewVoice(media.bytes) }.disabled(busy)
                                 }
                                 Button("Убрать файл", role: .destructive) { stopPreview(); pending.removeAll { $0.clientID == media.clientID }; if sendTotal > 0 { sendTotal = queuedCount + pending.count } }.disabled(busy)
-                            }
+                            }.buttonStyle(.borderless)
                         }
                         Button("Отправить") { sendBatch() }.disabled(!transportReady || busy || !validScope || !validBatch(pending))
                         if !validBatch(pending) { Text("Превышен допустимый размер вложений.").foregroundStyle(.secondary) }
@@ -145,30 +186,35 @@ struct SpyderChatMediaComposer: View {
                     Text("В защищённой очереди: \(queuedCount) из \(sendTotal)").font(.footnote).foregroundStyle(.secondary)
                 }
                 if busy { ProgressView("Обработка…") }
+                if chat.usesCandidateEvents, pending.contains(where: { $0.kind == .photo }) {
+                    Label(sidText("В оригинале фото могут остаться место и время съёмки.", "Original photos may include location and time.", "Asl suratda joy va vaqt saqlanishi mumkin."), systemImage: "info.circle")
+                        .font(.footnote).foregroundStyle(WalletTheme.secondary)
+                }
                 if chat.usesCandidateEvents, !pending.isEmpty { Text("Фотографии могут быть сжаты. Отправка означает сохранение в защищённой очереди, а не доставку собеседнику.").font(.footnote).foregroundStyle(.secondary) }
                 if let error { Text(error).font(.footnote).foregroundStyle(.secondary) }
-            }.navigationTitle("Вложения").navigationBarTitleDisplayMode(.inline)
+            }.spyderConcealWhenInactive().navigationTitle("Вложения").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }
             .fileImporter(isPresented: $selecting, allowedContentTypes: [.data], allowsMultipleSelection: chat.usesCandidateEvents) { result in
                 guard validScope, !busy, recorder == nil, pending.isEmpty else { return }
-                do {
-                    let urls = try result.get()
-                    guard !urls.isEmpty, urls.count <= selectionLimit else { throw SpyderChatAttachment.Error.invalid }
-                    var items: [SpyderPickedMedia] = []
-                    for url in urls {
-                        let granted = url.startAccessingSecurityScopedResource(); defer { if granted { url.stopAccessingSecurityScopedResource() } }
-                        let type = UTType(filenameExtension: url.pathExtension)
-                        let kind: SpyderChatAttachment.Kind = type?.conforms(to: .image) == true ? .photo : type?.conforms(to: .movie) == true ? .video : type?.conforms(to: .audio) == true ? .audio : .document
-                        if kind == .photo, chat.usesCandidateEvents {
-                            let (data, name) = try pickedPhoto(url)
-                            items.append(.init(bytes: data, name: name, kind: .photo))
-                        } else {
-                            items.append(.init(bytes: try readAttachment(url, limit: chat.attachmentLimit), name: String(url.lastPathComponent.prefix(100)), kind: kind))
+                let token = generation
+                busy = true
+                error = nil
+                job = Task {
+                    defer { if token == generation { busy = false } }
+                    do {
+                        let urls = try result.get()
+                        guard !urls.isEmpty, urls.count <= selectionLimit else { throw SpyderChatAttachment.Error.invalid }
+                        var items: [SpyderPickedMedia] = []
+                        for url in urls {
+                            try Task.checkCancellation()
+                            let item = try await importFile(url, native: chat.usesCandidateEvents, limit: chat.attachmentLimit)
+                            guard validScope, token == generation, !Task.isCancelled else { return }
+                            items.append(item)
+                            guard validBatch(items) else { throw SpyderChatAttachment.Error.invalid }
                         }
-                        guard validBatch(items) else { throw SpyderChatAttachment.Error.invalid }
-                    }
-                    pending = items; queuedCount = 0; sendTotal = 0; error = nil
-                } catch { self.error = error.localizedDescription }
+                        pending = items; queuedCount = 0; sendTotal = 0
+                    } catch { if token == generation, !Task.isCancelled { self.error = error.localizedDescription } }
+                }
             }
             .onChange(of: picked) { _, selection in
                 guard !selection.isEmpty, validScope, pending.isEmpty, !busy else { return }
@@ -302,13 +348,12 @@ struct SpyderChatMediaPreview: View {
                 Text(filename).lineLimit(2); Text(ByteCountFormatter.string(fromByteCount: Int64(byteCount), countStyle: .file)).font(.caption).foregroundStyle(.secondary)
                 if let data {
                     if kind == .photo {
-                        if let image = safeImage(data) { Image(uiImage: image).resizable().scaledToFit() }
-                        else { Text("Изображение не поддерживается или слишком большое.") }
+                        SpyderMediaImage(bytes: data, pixels: 2048).id(message.id)
                     } else if kind == .audio {
                         if let player {
                             TimelineView(.periodic(from: Date(), by: 0.25)) { _ in
                                 VStack {
-                                    Slider(value: Binding(get: { player.currentTime }, set: { player.currentTime = $0 }), in: 0...max(player.duration, 0.01))
+                                    Slider(value: Binding(get: { player.currentTime }, set: { player.currentTime = $0 }), in: 0...max(player.duration, 0.01)).accessibilityLabel("Позиция воспроизведения")
                                     Text("\(Int(player.currentTime)) / \(Int(player.duration)) с").monospacedDigit().font(.caption)
                                     Button(LocalizedStringKey(player.isPlaying ? "Пауза" : "Продолжить")) {
                                         if player.isPlaying { player.pause() }
@@ -320,7 +365,7 @@ struct SpyderChatMediaPreview: View {
                                 Button("1×") { player.rate = 1 }
                                 Button("1.5×") { player.rate = 1.5 }
                                 Button("2×") { player.rate = 2 }
-                            }.buttonStyle(.bordered)
+                            }.buttonStyle(.bordered).controlSize(.large)
                             Button("Остановить") { stopPlayback() }
                         } else { Button("Воспроизвести") { play(data) } }
                     } else if let file { SpyderQuickLook(url: file) }
@@ -332,7 +377,7 @@ struct SpyderChatMediaPreview: View {
                 }
                 else { Button("Загрузить и расшифровать") { download() }.disabled(!scope) }
                 if let error { Text(error).font(.footnote).foregroundStyle(.secondary) }
-            }.padding().navigationTitle("Вложение").navigationBarTitleDisplayMode(.inline)
+            }.padding().spyderConcealWhenInactive().navigationTitle("Вложение").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }
                 .onAppear { owner = chat.activePersonaID; server = chat.serverAddress }
                 .onDisappear { clear() }

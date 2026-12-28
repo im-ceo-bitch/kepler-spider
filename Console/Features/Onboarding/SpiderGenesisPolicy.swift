@@ -42,8 +42,35 @@ enum SpiderGenesisPolicy {
     struct Pending: Codable, Equatable {
         let stage: String
         let until: UInt64
-        func waiting(stage current: String, height: UInt64, activeName: String?) -> Bool {
-            stage == current && height <= until && !(current == "device_active" && activeName != nil)
+        // The device panel writes this extra field for revocation. Older
+        // enrollment entries omit it. Both readers must retain its meaning.
+        let target: String?
+        enum Failure: Error { case damaged }
+
+        init(stage: String, until: UInt64, target: String? = nil) {
+            self.stage = stage
+            self.until = until
+            self.target = target
+        }
+
+        static func read(key: String, defaults: UserDefaults = .standard,
+                         validTarget: (String) -> Bool) throws -> Self? {
+            guard let raw = defaults.object(forKey: key) else { return nil }
+            guard let data = raw as? Data, data.count <= 4096,
+                  let entry = try? JSONDecoder().decode(Self.self, from: data),
+                  ["unregistered", "device_missing", "device_active"].contains(entry.stage),
+                  entry.until > 0 else { throw Failure.damaged }
+            if let target = entry.target {
+                guard entry.stage == "device_active", validTarget(target) else { throw Failure.damaged }
+            }
+            return entry
+        }
+
+        func waiting(stage current: String, height: UInt64, activeName: String?,
+                     confirmedRevocation: (String) -> Bool = { _ in false }) -> Bool {
+            guard height <= until else { return false }
+            if let target { return !confirmedRevocation(target) }
+            return stage == current && !(current == "device_active" && activeName != nil)
         }
     }
     static func pendingOperationKey(genesis: String, identity: String, device: String) -> String {

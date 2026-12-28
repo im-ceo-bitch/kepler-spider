@@ -47,6 +47,22 @@ enum SpyderIdentityAvatarStore {
               ] as CFDictionary) else { return nil }
         return UIImage(cgImage: image)
     }
+    // Serialize downsampling across the three photo editors. Only JPEG bytes
+    // cross the actor boundary. The owning view rechecks its session on return.
+    private actor PhotoProcessor {
+        func encode(_ data: Data) throws -> Data {
+            try Task.checkCancellation()
+            return try SpyderIdentityAvatarStore.prepare(data)
+        }
+    }
+    private static let processor = PhotoProcessor()
+
+    static func preparePhoto(_ original: Data) async throws -> Data {
+        let jpeg = try await processor.encode(original)
+        try Task.checkCancellation()
+        return jpeg
+    }
+
     static func prepare(_ original: Data) throws -> Data {
         guard !original.isEmpty, original.count <= 20 * 1024 * 1024,
               let image = thumbnail(original), let jpeg = image.jpegData(compressionQuality: 0.8),

@@ -25,6 +25,23 @@ impl Store {
         if records.is_empty() || records.len() > 64 { return Err("invalid batch size".into()); }
         self.commit_records(records)
     }
+    /// Local privacy changes may replace every queued read receipt with a
+    /// tombstone. Keep queue, preferences and optional local state atomic.
+    /// No session, media or ordinary outbox writes use this exception.
+    pub(crate) fn put_privacy_batch(&mut self, records: &[(&str, &str, &[u8])]) -> Result<(), String> {
+        if records.len() > crate::messaging::MAX_PENDING + 3
+            || records.iter().any(|r| r.0 != "im-v1")
+        {
+            return Err("invalid privacy batch".into());
+        }
+        let cancellations = records.iter().filter(|r| r.2 == b"null").count();
+        if cancellations > crate::messaging::MAX_PENDING
+            || !(1..=3).contains(&(records.len() - cancellations))
+        {
+            return Err("invalid privacy batch".into());
+        }
+        self.commit_records(records)
+    }
     /// Media-only transaction: at most 256 sealed chunks and one retry manifest.
     /// Other journal/ratchet transactions retain their original 64-record bound.
     pub(crate) fn put_media_batch(&mut self, records: &[(&str,&str,&[u8])]) -> Result<(), String> {

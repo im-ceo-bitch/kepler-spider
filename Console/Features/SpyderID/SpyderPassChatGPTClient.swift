@@ -102,6 +102,13 @@ enum PassCloudPrivacy {
         }
         return true
     }
+    /// A request may only carry the immutable preview the user opted into.
+    /// Capture, automatic lookups and a changed secret set must never reuse it.
+    static func approvedContext(_ preview: [String], reviewed: Bool, capture: Bool,
+                                secrets: [String]) -> [String] {
+        guard reviewed, !capture, priorInputs(preview, secrets: secrets) == preview else { return [] }
+        return preview
+    }
     static func priorInputs(_ inputs: [String], secrets: [String]) -> [String] {
         // No assistant output is fed back automatically; old approved user input is rechecked.
         Array(inputs.suffix(4)).filter { $0.utf8.count <= 500 && permits($0, secrets: secrets) }

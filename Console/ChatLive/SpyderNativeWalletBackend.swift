@@ -69,6 +69,12 @@ struct SpyderKnownPeer: Codable, Equatable, Sendable {
     private var peers: [String: Contact] = [:]
     private var historyPages: [String: Int] = [:]
     private var moreHistory: [String: Bool] = [:]
+    private var latestWindow: [String: UUID] = [:]
+    private let timestamp: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
     private var connecting: Set<String> = []
     private let peerStore: SpyderKnownPeerStore?
     private var known: [SpyderKnownPeer] = []
@@ -272,26 +278,30 @@ struct SpyderKnownPeer: Codable, Equatable, Sendable {
               plan["peer"] as? String == c.transport else { throw SpyderMessengerCutoverPolicy.Failure.contextChanged }
         try await ack(["op":"import_mailbox_plan", "plan":plan])
     }
-    private func rows(_ peer: String, pages: Int, trackMore: Bool = false) async throws -> [HistoryPage.Row] {
+    private func rows(_ peer: String, pages: Int, trackMore: Bool = false,
+                      stopAfterFinding ids: Set<String>? = nil) async throws -> [HistoryPage.Row] {
         let c = try contact(peer)
+        let window = trackMore ? UUID() : nil
+        if let window { latestWindow[peer] = window }
         var before: UInt64?; var result: [HistoryPage.Row] = []; var seen: Set<String> = []; var hasMore = false
         for _ in 0..<pages {
             var payload: [String: Any] = ["op":"history_local", "handle":c.handle, "limit":32]
             if let before { payload["before"] = before }
             let page: HistoryPage = try await call(payload)
+            if let window, latestWindow[peer] != window { throw CancellationError() }
             guard page.items.count <= 32 else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
             for row in page.items where seen.insert(row.id).inserted { result.append(row) }
             hasMore = page.next != nil
             guard let next = page.next else { break }
             guard next > 0, before.map({ next < $0 }) ?? true else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+            if let ids, ids.isSubset(of: seen) { break }
             before = next
         }
         if trackMore { moreHistory[peer] = hasMore }
         return result
     }
     private func model(_ row: HistoryPage.Row, peer: String) -> SpyderServerMessage {
-        let format = ISO8601DateFormatter(); format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let date = format.string(from: Date(timeIntervalSince1970: Double(row.created_ms) / 1000))
+        let date = timestamp.string(from: Date(timeIntervalSince1970: Double(row.created_ms) / 1000))
         // Receipt timestamps are not exposed by the current journal ABI. Empty
         // strings indicate presence of a receipt only; never invent a timestamp.
         let delivered = row.outgoing && (row.status == .delivered || row.status == .read)
@@ -304,6 +314,19 @@ struct SpyderKnownPeer: Codable, Equatable, Sendable {
     }
     func history(peer: String) async throws -> [SpyderServerMessage] {
         try await rows(peer, pages: historyPages[peer] ?? 8, trackMore: true).reversed().map { model($0, peer: peer) }
+    }
+    // The global search must not take ownership of an open conversation's cursor.
+    func recentMatches(peer: String, term: String) async throws -> [SpyderServerMessage] {
+        let page = try await rows(peer, pages: historyPages[peer] ?? 8)
+        var matches: [SpyderServerMessage] = []
+        for row in page {
+            if !row.has_attachment && !row.text.localizedCaseInsensitiveContains(term) { continue }
+            let item = model(row, peer: peer)
+            guard item.text.localizedCaseInsensitiveContains(term) else { continue }
+            matches.append(item)
+            if matches.count == 20 { break }
+        }
+        return matches
     }
     func canLoadOlder(peer: String) -> Bool { moreHistory[peer] == true && (historyPages[peer] ?? 8) < 64 }
     func expandHistory(peer: String) throws {
@@ -372,6 +395,30 @@ struct SpyderKnownPeer: Codable, Equatable, Sendable {
     func sendReply(peer: String, text: String, reply: String, clientID: String) async throws {
         try await commitAction(["op":"send", "peer":try contact(peer).transport, "text":text, "reply_to":reply, "client_id":clientID])
     }
+    /// Only the active composer owns its draft. Forwards bypass this path.
+    /// Rust clears an exact draft in the same transaction as a new event.
+    /// An idempotent replay returns early, so confirm that draft separately.
+    func sendComposerDraft(peer: String, text: String, reply: String?, clientID: String,
+                           authorized: @MainActor () -> Bool,
+                           saved: @MainActor (LocalState) -> Void) async throws -> LocalState? {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, clean.count <= 2_000, clean.utf8.count <= 10_000, authorized() else {
+            throw SpyderMessengerCutoverPolicy.Failure.contextChanged
+        }
+        let stored = try await changeLocal(peer: peer, change: .draft(clean, reply))
+        guard authorized(), stored.privacy?.blocked == false, stored.draft.utf8.elementsEqual(clean.utf8),
+              stored.draft_reply == reply else { throw SpyderMessengerCutoverPolicy.Failure.contextChanged }
+        saved(stored)
+        if let reply {
+            try await sendReply(peer: peer, text: clean, reply: reply, clientID: clientID)
+        } else {
+            try await send(peer: peer, text: clean, clientID: clientID)
+        }
+        // The event is committed now. A failed refresh is never a send failure.
+        guard authorized(), let current = try? await localState(peer: peer), authorized() else { return nil }
+        guard current.draft.utf8.elementsEqual(clean.utf8), current.draft_reply == reply else { return current }
+        return try? await changeLocal(peer: peer, change: .draft("", nil))
+    }
     func editMessage(peer: String, target: String, text: String, revision: UInt64, clientID: String) async throws {
         try await commitAction(["op":"edit_message", "peer":try contact(peer).transport, "target":target, "text":text, "revision":revision, "client_id":clientID])
     }
@@ -392,22 +439,40 @@ struct SpyderKnownPeer: Codable, Equatable, Sendable {
         let filename: String; let mime: String; let kind: AttachmentKind
         let offset: Int; let total: Int; let next: Int?; let data_hex: String
     }
-    private static let attachmentPageBytes = 1024 * 1024
-    private static func attachmentHex(_ data: Data) -> String {
+    nonisolated private static let attachmentPageBytes = 1024 * 1024
+    // Use a nonisolated async boundary for large hex and JSON conversions.
+    // The current task retains cancellation. No key, store or channel crosses it.
+    nonisolated static func attachmentRequest(transport: String, clientID: String, kind: String,
+                                              filename: String, mime: String, data: Data, caption: String?) async throws -> Data {
+        try Task.checkCancellation()
+        guard (1...SpyderNativeAttachmentInfo.maxBytes).contains(data.count) else {
+            throw SpyderMessengerCutoverPolicy.Failure.unavailable
+        }
         let digits = Array("0123456789abcdef".utf8)
         var result = [UInt8](); result.reserveCapacity(data.count * 2)
-        for byte in data { result.append(digits[Int(byte >> 4)]); result.append(digits[Int(byte & 15)]) }
-        return String(decoding: result, as: UTF8.self)
+        for byte in data {
+            if result.count.isMultiple(of: 131_072) { try Task.checkCancellation() }
+            result.append(digits[Int(byte >> 4)]); result.append(digits[Int(byte & 15)])
+        }
+        var payload: [String: Any] = ["op":"send_attachment", "peer":transport, "client_id":clientID,
+                                      "kind":kind, "filename":filename, "mime":mime,
+                                      "data_hex":String(decoding: result, as: UTF8.self)]
+        if let caption { payload["caption"] = caption }
+        try Task.checkCancellation()
+        return try JSONSerialization.data(withJSONObject: payload)
     }
     func sendAttachment(peer: String, clientID: String, kind: AttachmentKind, filename: String, mime: String, data: Data, caption: String? = nil) async throws -> String {
         let c = try contact(peer)
         guard SpyderNativeAttachmentInfo(kind: kind.rawValue, filename: filename, mime: mime, bytes: data.count).valid, clientID.utf8.count == 32,
               clientID.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
-        var payload: [String: Any] = ["op":"send_attachment", "peer":c.transport, "client_id":clientID, "kind":kind.rawValue, "filename":filename, "mime":mime, "data_hex":Self.attachmentHex(data)]
-        if let caption { payload["caption"] = caption }
-        let commit: Commit = try await call(payload)
-        guard commit.committed, !commit.id.isEmpty else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
-        notify(); return commit.id
+        let request = try await Self.attachmentRequest(transport: c.transport, clientID: clientID, kind: kind.rawValue,
+                                                       filename: filename, mime: mime, data: data, caption: caption)
+        try check()
+        let response = try await channel.command(request)
+        try check()
+        let reply = try JSONDecoder().decode(Result<Commit>.self, from: response)
+        guard reply.ok, reply.value.committed, !reply.value.id.isEmpty else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+        notify(); return reply.value.id
     }
     func fetchAttachment(peer: String, id: String) async throws -> AttachmentProgress {
         let progress: AttachmentProgress = try await call(["op":"fetch_attachment", "peer":try contact(peer).transport, "id":id])
@@ -416,9 +481,12 @@ struct SpyderKnownPeer: Codable, Equatable, Sendable {
     }
     func exportAttachment(peer: String, id: String, outgoing: Bool) async throws -> (filename: String, mime: String, kind: AttachmentKind, data: Data) {
         let result: AttachmentExport = try await call(["op":"export_attachment", "peer":try contact(peer).transport, "id":id, "outgoing":outgoing])
-        return (result.filename, result.mime, result.kind, try Self.decodeAttachmentHex(result.data_hex))
+        let bytes = try await Self.decodeAttachmentHex(result.data_hex)
+        try check()
+        return (result.filename, result.mime, result.kind, bytes)
     }
-    private static func decodeAttachmentHex(_ text: String) throws -> Data {
+    nonisolated static func decodeAttachmentHex(_ text: String) async throws -> Data {
+        try Task.checkCancellation()
         guard text.utf8.count <= attachmentPageBytes * 2 else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
         let hex = Array(text.utf8)
         guard !hex.isEmpty, hex.count.isMultiple(of: 2) else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
@@ -426,7 +494,10 @@ struct SpyderKnownPeer: Codable, Equatable, Sendable {
             if (48...57).contains(b) { return b-48 }; if (97...102).contains(b) { return b-87 }; throw SpyderMessengerCutoverPolicy.Failure.unavailable
         }
         var data = Data(capacity: hex.count/2)
-        for i in stride(from: 0, to: hex.count, by: 2) { data.append(try (nibble(hex[i]) << 4) | nibble(hex[i+1])) }
+        for i in stride(from: 0, to: hex.count, by: 2) {
+            if i.isMultiple(of: 131_072) { try Task.checkCancellation() }
+            data.append(try (nibble(hex[i]) << 4) | nibble(hex[i+1]))
+        }
         return data
     }
     private func exportAttachmentPages(peer: String, id: String, outgoing: Bool, info: SpyderNativeAttachmentInfo,
@@ -443,7 +514,9 @@ struct SpyderKnownPeer: Codable, Equatable, Sendable {
             guard page.offset == offset, page.total == info.bytes, page.filename == info.filename,
                   page.mime == info.mime, page.kind.rawValue == info.kind, page.next == (end < info.bytes ? end : nil),
                   page.data_hex.utf8.count == expected * 2 else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
-            result.append(try Self.decodeAttachmentHex(page.data_hex))
+            let bytes = try await Self.decodeAttachmentHex(page.data_hex)
+            try check(); try checkScope()
+            result.append(bytes)
         }
         return result
     }
@@ -482,18 +555,42 @@ struct SpyderKnownPeer: Codable, Equatable, Sendable {
         return bytes
     }
     func markRead(peer: String, ids: Set<String>) async throws {
+        _ = try await markReadConfirmed(peer: peer, ids: ids, authorized: { true })
+    }
+    // An item can slide out of the current window while awaiting history.
+    // A successful command for A must never suppress a later retry for B.
+    func markReadConfirmed(peer: String, ids: Set<String>, authorized: @MainActor () -> Bool) async throws -> Set<String> {
         let c = try contact(peer)
-        let incoming = Set(try await rows(peer, pages: historyPages[peer] ?? 8).filter { !$0.outgoing && !$0.local_read }.map(\.id))
+        guard !ids.isEmpty, authorized() else { return [] }
+        let incoming = Set(try await rows(peer, pages: historyPages[peer] ?? 8, stopAfterFinding: ids)
+            .filter { !$0.outgoing && !$0.local_read }.map(\.id))
         let targets = ids.intersection(incoming).sorted()
-        for id in targets { try await ack(["op":"mark_read", "peer":c.transport, "id":id]) }
-        if !targets.isEmpty { notify() }
+        var committed: Set<String> = []
+        defer { if !committed.isEmpty { notify() } }
+        for id in targets {
+            guard authorized() else { break }
+            try await ack(["op":"mark_read", "peer":c.transport, "id":id])
+            committed.insert(id)
+        }
+        return committed
     }
     func typing(peer: String, active: Bool) async throws {
         try await ack(["op":"typing", "peer":try contact(peer).transport, "active":active])
     }
     func presence(active: Bool) async throws {
         try check()
-        for c in Array(peers.values) { try await ack(["op":"presence", "peer":c.transport, "online":active]) }
+        var failed = false
+        for c in Array(peers.values) {
+            do { try await ack(["op":"presence", "peer":c.transport, "online":active]) }
+            catch is CancellationError { throw CancellationError() }
+            catch {
+                // A blocked contact or a disabled activity preference is local
+                // to one peer. Leave the Rust privacy decision authoritative.
+                try check()
+                failed = true
+            }
+        }
+        if failed { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
     }
     private func notify() { for c in watchers.values { c.yield(()) } }
     func changes() -> AsyncStream<Void> {

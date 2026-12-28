@@ -46,7 +46,7 @@ import SpyderCore
                             Text(item.key).font(.caption.monospaced()).textSelection(.enabled)
                             Text(item.revoked_at != nil ? sidText("Отозвано", "Revoked") : sidText("Активно · \(item.role)", "Active · \(item.role)", "Faol · \(item.role)")).font(.footnote).foregroundStyle(WalletTheme.secondary)
                             if item.key != device, item.revoked_at == nil, item.role == "wallet", status.stage == "device_active", submissionEnabled {
-                                Button(role: .destructive) { revokeTarget = item.key; confirmRevoke = true } label: { Label(sidText("Отозвать устройство", "Revoke device"), systemImage: "minus.circle") }.frame(minHeight: 44).disabled(busy || pending)
+                                Button(role: .destructive) { revokeTarget = item.key; confirmRevoke = true } label: { Label(sidText("Отозвать устройство", "Revoke device"), systemImage: "minus.circle").frame(minHeight: 44).contentShape(Rectangle()) }.disabled(busy || pending)
                             }
                         }
                     }
@@ -86,14 +86,6 @@ import SpyderCore
     private func reset() {
         generation = UUID(); task?.cancel(); task = nil; authContext?.invalidate(); authContext = nil; busy = false; status = nil; notice = nil; pending = false; submissionEnabled = false; revokeTarget = nil; confirmRevoke = false; requestedName = ""
     }
-    private struct Pending: Codable {
-        let stage: String; let until: UInt64; let target: String?
-        func waiting(_ state: SpyderAccountNetwork.Status) -> Bool {
-            guard state.height <= until else { return false }
-            if let target { return state.devices?.first(where: { $0.key == target })?.revoked_at == nil }
-            return stage == state.stage && !(stage == "device_active" && state.active_name != nil)
-        }
-    }
     private func start(write: Bool, target: String? = nil) {
         guard !busy, phase == .active, let ticket = wallet.identityTicket, ticket.identityID == identity else { return }
         let token = UUID(); generation = token; busy = true; notice = nil; status = nil
@@ -104,24 +96,23 @@ import SpyderCore
             do {
                 let network = try SpyderAccountNetwork()
                 submissionEnabled = network.canSubmit
-                let key = "spyder.identity.pending.v1.\(network.genesis).\(identity).\(device)"
+                let key = SpiderGenesisPolicy.pendingOperationKey(genesis: network.genesis, identity: identity, device: device)
                 var state = try await network.status(identity: identity, device: device, controller: nil, name: nil, stillCurrent: current)
                 guard current() else { return }
                 status = state
-                if UserDefaults.standard.object(forKey: key) != nil {
-                    // Fail closed on malformed metadata: never treat corruption as
-                    // permission to resend a possibly accepted operation.
-                    guard let data = UserDefaults.standard.data(forKey: key), data.count <= 4096,
-                          let previous = try? JSONDecoder().decode(Pending.self, from: data),
-                          ["unregistered", "device_missing", "device_active"].contains(previous.stage),
-                          previous.until > 0, previous.target == nil || SpyderIdentityProfilePolicy.validIdentity(previous.target ?? "") else {
-                        pending = true
-                        notice = sidText("Локальная запись ожидающей операции повреждена. Повторная отправка заблокирована.", "Pending operation metadata is damaged. Resubmission is blocked.", "Kutilayotgan operatsiya yozuvi shikastlangan. Qayta yuborish bloklandi.")
-                        return
-                    }
-                    if previous.waiting(state) {
-                        pending = true; notice = sidText("Операция ожидает финализации или окончания срока действия. Проверьте сеть позже.", "Operation awaits finality or expiry. Check network again.", "Operatsiya yakunlanishi yoki muddati tugashi kutilmoqda. Tarmoqni keyinroq tekshiring."); return
-                    }
+                let previous: SpiderGenesisPolicy.Pending?
+                do {
+                    previous = try SpiderGenesisPolicy.Pending.read(key: key, validTarget: SpyderIdentityProfilePolicy.validIdentity)
+                } catch {
+                    pending = true
+                    notice = sidText("Локальная запись ожидающей операции повреждена. Повторная отправка заблокирована.", "Pending operation metadata is damaged. Resubmission is blocked.", "Kutilayotgan operatsiya yozuvi shikastlangan. Qayta yuborish bloklandi.")
+                    return
+                }
+                if let previous, previous.waiting(stage: state.stage, height: state.height, activeName: state.active_name,
+                    confirmedRevocation: { target in state.devices?.contains { $0.key == target && $0.revoked_at != nil } == true }) {
+                    pending = true
+                    notice = sidText("Операция ожидает финализации или окончания срока действия. Проверьте сеть позже.", "Operation awaits finality or expiry. Check network again.", "Operatsiya yakunlanishi yoki muddati tugashi kutilmoqda. Tarmoqni keyinroq tekshiring.")
+                    return
                 }
                 pending = false; UserDefaults.standard.removeObject(forKey: key)
                 guard write else {
@@ -162,7 +153,13 @@ import SpyderCore
                 guard current() else { return }
                 // Record only public operation metadata BEFORE POST. An ambiguous
                 // network failure is never automatically retried.
-                UserDefaults.standard.set(try JSONEncoder().encode(Pending(stage: state.stage, until: payload.valid_until, target: target)), forKey: key)
+                // A second scene may have submitted while authentication was open.
+                guard UserDefaults.standard.object(forKey: key) == nil else {
+                    pending = true
+                    notice = sidText("Уже есть ожидающая операция. Проверь состояние сети.", "An operation is pending. Check network status.", "Amal kutilmoqda. Tarmoq holatini tekshiring.")
+                    return
+                }
+                UserDefaults.standard.set(try JSONEncoder().encode(SpiderGenesisPolicy.Pending(stage: state.stage, until: payload.valid_until, target: target)), forKey: key)
                 pending = true
                 try await network.submit(signed, stillCurrent: current)
                 guard current() else { return }

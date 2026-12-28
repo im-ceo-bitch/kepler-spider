@@ -26,6 +26,8 @@ import UIKit
     @State private var reviewText = ""
     @State private var reviewOriginal = ""
     @State private var reviewBlocked = false
+    @State private var reviewContext: [String] = []
+    @State private var includeHistory = false
     @State private var pendingDisplay: String?
     @State private var cloudOperation: UUID?
     @State private var cloudClient: PassChatGPTRoute?
@@ -77,7 +79,13 @@ import UIKit
         .toolbar(root ? .hidden : .visible, for: .navigationBar)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { if !root { chatMenu } } }
         .sheet(isPresented: $historyShown) { NavigationStack { historyView }.privacySensitive().modifier(SIDPrivacyShield()).spyderNativeSheetChrome() }
-        .sheet(isPresented: $reviewShown, onDismiss: { reviewText = ""; reviewOriginal = "" }) { NavigationStack { reviewView }.privacySensitive().modifier(SIDPrivacyShield()).spyderNativeSheetChrome() }
+        .sheet(isPresented: $reviewShown, onDismiss: { clearReview() }) {
+            NavigationStack { reviewView }
+                .privacySensitive().modifier(SIDPrivacyShield())
+                .accessibilityHidden(phase != .active)
+                .overlay { if phase != .active { WalletTheme.canvas.ignoresSafeArea() } }
+                .spyderNativeSheetChrome()
+        }
         .sheet(isPresented: $settings, onDismiss: { setupConnection = false }) { NavigationStack { PassChatGPTSettingsView(connectionOnly: setupConnection).environmentObject(store) }.spyderNativeSheetChrome() }
         .sheet(isPresented: $localLibraryShown) {
             NavigationStack {
@@ -114,7 +122,7 @@ import UIKit
                 Button("O‘zbekcha") { locale = "uz-UZ" }
             }
             Button(sidText("Защищённый ввод ключа", "Protected key entry")) { protectedEntry = true }.disabled(processing || !mediaDrafts.isEmpty)
-        } label: { Image(systemName: "ellipsis.circle") }
+        } label: { Image(systemName: "ellipsis.circle").frame(width: 44, height: 44).contentShape(Rectangle()) }
         .accessibilityLabel(sidText("Настройки интеллекта", "Intelligence settings"))
     }
     private var protectedEditor: some View {
@@ -157,7 +165,7 @@ import UIKit
                 }.frame(minHeight: 44)
             }.buttonStyle(.plain)
             Spacer()
-            Button { newChat() } label: { Image(systemName: "square.and.pencil").frame(width: 36, height: 44) }.disabled(processing || proposedRecord != nil || !mediaDrafts.isEmpty).accessibilityLabel(sidText("Новый чат", "New chat"))
+            Button { newChat() } label: { Image(systemName: "square.and.pencil").frame(width: 44, height: 44).contentShape(Rectangle()) }.disabled(processing || proposedRecord != nil || !mediaDrafts.isEmpty).accessibilityLabel(sidText("Новый чат", "New chat"))
             chatMenu.frame(minWidth: 44, minHeight: 44)
         }.font(.subheadline).foregroundStyle(WalletTheme.ink)
     }
@@ -222,8 +230,8 @@ import UIKit
             }
             if let input = turn.cloudInput {
                 HStack(spacing: 20) {
-                    Button { reviewOriginal = input; reviewText = input; reviewBlocked = false; reviewShown = true } label: { Image(systemName: "square.and.pencil") }.accessibilityLabel(sidText("Изменить запрос", "Edit request"))
-                    Button { reviewOriginal = input; reviewText = input; reviewBlocked = false; reviewShown = true } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel(sidText("Повторить запрос", "Retry request"))
+                    Button { openReview(input, previous: true) } label: { Image(systemName: "square.and.pencil").frame(width: 44, height: 44).contentShape(Rectangle()) }.accessibilityLabel(sidText("Изменить запрос", "Edit request"))
+                    Button { openReview(input, previous: true) } label: { Image(systemName: "arrow.clockwise").frame(width: 44, height: 44).contentShape(Rectangle()) }.accessibilityLabel(sidText("Повторить запрос", "Retry request"))
                 }.font(.subheadline).foregroundStyle(WalletTheme.secondary).buttonStyle(.plain).disabled(processing || proposedRecord != nil || !mediaDrafts.isEmpty)
             }
             if let card = turn.card, card.isValid, turn.records.isEmpty {
@@ -322,14 +330,32 @@ import UIKit
     }
     private var reviewView: some View {
         Form {
-            Section { Text(sidText("В ChatGPT будет отправлен только текст ниже. Удали пароли, ключи, адреса и любые личные данные. Исходный текст остаётся на устройстве. Недавние проверенные запросы могут быть отправлены для контекста.", "Only the text below is sent to ChatGPT. Remove passwords, keys, addresses and any personal data. The original stays on device. Recent reviewed requests may also be sent for context.")) }
+            Section {
+                Text(sidText("Проверь текст для ChatGPT. Удали пароли, ключи и личные данные. Вместе с запросом передаётся признак наличия предыдущих результатов поиска, без самих записей.", "Review the text for ChatGPT. Remove passwords, keys and personal data. The request indicates whether previous search results exist, without including those records.", "ChatGPT uchun matnni tekshiring. Parollar, kalitlar va shaxsiy ma’lumotlarni olib tashlang. Avvalgi qidiruv natijalari mavjudligi ko‘rsatiladi, yozuvlar yuborilmaydi."))
+            }
+            if !reviewContext.isEmpty {
+                Section {
+                    Toggle(sidText("Добавить прошлые запросы", "Include previous requests", "Oldingi so‘rovlarni qo‘shish"), isOn: $includeHistory)
+                    if includeHistory {
+                        ForEach(reviewContext.indices, id: \.self) { index in
+                            Text(verbatim: reviewContext[index]).font(.subheadline)
+                        }
+                    }
+                } footer: {
+                    Text(sidText("Выбор действует только для этой отправки. Ответы и файлы не добавляются.", "Applies only to this request. Replies and files are excluded.", "Faqat shu so‘rov uchun. Javoblar va fayllar qo‘shilmaydi."))
+                }
+            }
             Section(sidText("Текст для ChatGPT", "Text for ChatGPT")) {
                 NativePrivateField(sidText("Безопасное описание запроса", "Safe request description"), text: $reviewText, minimumHeight: 100, maximumHeight: 220, singleLine: false).privacySensitive()
                 Button(sidText("Отправить проверенный текст", "Send reviewed text")) {
                     let input = reviewText; let original = reviewOriginal
-                    guard store.unlocked, phase == .active, PassCloudPrivacy.permits(input, secrets: cloudSecrets()) else { reviewBlocked = true; return }
-                    reviewShown = false; reviewText = ""; reviewOriginal = ""
-                    sendCloud(input: input, original: original, candidate: nil, reviewed: true)
+                    let context = includeHistory ? reviewContext : []
+                    let secrets = cloudSecrets()
+                    guard store.authorizedVault, phase == .active, !UIScreen.main.isCaptured,
+                          PassCloudPrivacy.permits(input, secrets: secrets),
+                          PassCloudPrivacy.priorInputs(context, secrets: secrets) == context else { reviewBlocked = true; return }
+                    reviewShown = false; clearReview()
+                    sendCloud(input: input, original: original, candidate: nil, reviewed: true, reviewedContext: context)
                 }.disabled(reviewText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || reviewText.utf8.count > 2500)
                 if reviewBlocked { Text(sidText("Текст содержит возможный секрет или личные данные. Измени описание или сохрани локально.", "Possible secret or personal data detected. Edit the description or save locally.")).font(.footnote).foregroundStyle(WalletTheme.secondary) }
                 Button(sidText("Сохранить только локально", "Save locally only")) {
@@ -423,8 +449,17 @@ import UIKit
         case .needsDescription: openReview(text)
         }
     }
-    private func openReview(_ text: String) {
+    private func clearReview() {
+        reviewText = ""; reviewOriginal = ""; reviewContext = []; includeHistory = false
+    }
+    private func openReview(_ text: String, previous: Bool = false) {
+        clearReview()
         reviewOriginal = text; reviewBlocked = false
+        reviewContext = PassCloudPrivacy.priorInputs(turns.suffix(4).compactMap(\.cloudInput), secrets: cloudSecrets())
+        if previous {
+            reviewText = text; focused = false; reviewShown = true
+            return
+        }
         // A blank review prevents accidentally sending an unrecognized password or mnemonic.
         reviewText = ""
         // Only known search vocabulary can be prefilled, never arbitrary user strings.
@@ -466,8 +501,8 @@ import UIKit
         let items = store.records + (candidate.map { [$0] } ?? [])
         return items.flatMap { item in [item.password, item.username, item.sensitiveNote ? item.note : ""] }.filter { !$0.isEmpty }
     }
-    private func sendCloud(input: String, original: String, candidate: SpyderIDRecord?, reviewed: Bool = false) {
-        guard store.unlocked, store.passVerifiedModel != nil, phase == .active, !UIScreen.main.isCaptured, !processing else { return }
+    private func sendCloud(input: String, original: String, candidate: SpyderIDRecord?, reviewed: Bool = false, reviewedContext: [String] = []) {
+        guard store.authorizedVault, store.passVerifiedModel != nil, phase == .active, !UIScreen.main.isCaptured, !processing else { return }
         let secrets = cloudSecrets(candidate: candidate)
         // Automatic requests may only use fixed public descriptions, never arbitrary record fields.
         let fixedCapture = ["Capture an API credential. Category: API key.", "Capture a private note. Category: Note."] + (["Account"] + PassChatCapture.services.map(\.title)).map { "Capture an account for public service " + $0 + ". Category: Account." }
@@ -481,10 +516,12 @@ import UIKit
         guard let client = PassChatGPTRoute.current(), let model = UserDefaults.standard.string(forKey: "spyder.pass.chatgpt.selected.v1"), PassChatGPTStatus.validModel(model) else {
             if let candidate { saveCandidate(candidate) } else if PassIntelligencePolicy.isRetrieval(original) { searchLocal(original); consumed() } else { add(sidText("ChatGPT", "ChatGPT"), sidText("Подключи и проверь модель ChatGPT в настройках.", "Connect and verify your ChatGPT model in settings.")); settings = true }; return
         }
-        let context = candidate == nil ? PassCloudPrivacy.priorInputs(turns.suffix(4).compactMap(\.cloudInput), secrets: secrets) : []
+        // Automatic descriptors never inherit personal requests from another turn.
+        let context = PassCloudPrivacy.approvedContext(reviewedContext, reviewed: reviewed,
+                                                      capture: candidate != nil, secrets: secrets)
         let prompt: String
         let previousIDs = candidate == nil ? (turns.last?.records ?? []) : []
-        do { prompt = try PassChatPlan.prompt(input: input, context: context, capture: candidate != nil, previousResults: !previousIDs.isEmpty) }
+        do { prompt = try PassChatPlan.prompt(input: input, context: context, capture: candidate != nil, previousResults: reviewed && !previousIDs.isEmpty) }
         catch { add("ChatGPT", sidText("Запрос слишком длинный. Сократи текст для ChatGPT.", "Request too long. Shorten the reviewed text.")); return }
         let session = store.passSession; let job = UUID(); jobID = job
         processing = true; focused = false; cloudClient = client; pendingDisplay = candidate == nil ? input : sidText("Сохранить защищённую запись", "Save protected item")
@@ -509,7 +546,7 @@ import UIKit
                 }
                 guard status.verified, status.model == model else { throw PassChatGPTError(code: status.working ? "STATE_BUSY" : status.code) }
                 try Task.checkCancellation()
-                guard jobID == job, store.unlocked, store.passSession == session, phase == .active, !UIScreen.main.isCaptured,
+                guard jobID == job, store.authorizedVault, store.passSession == session, phase == .active, !UIScreen.main.isCaptured,
                       PassCloudPrivacy.permits(input, secrets: cloudSecrets(candidate: candidate)),
                       context.allSatisfy({ PassCloudPrivacy.permits($0, secrets: cloudSecrets(candidate: candidate)) }) else { throw PassChatGPTError(code: "PRIVACY_BLOCKED") }
                 let operation = UUID(); cloudOperation = operation
@@ -676,7 +713,14 @@ import UIKit
         stopJob(); clearProposal(); clearMediaProposal()
         voice.cancel(); draft = ""; attachments = []; pending = nil; pendingProject = nil; focused = false
     }
-    private func clear() { store.cancelPassLogoDownloads(); clearTransient(); turns = []; threads = []; historyReady = false; historyShown = false; reviewShown = false; reviewText = ""; reviewOriginal = ""; settings = false; localLibraryShown = false; showQuickCapture = false; protectedEntry = false; restrictedPrompt = false }
+    private func clear() {
+        store.cancelPassLogoDownloads()
+        clearTransient(); clearReview()
+        turns = []; threads = []; historyReady = false
+        historyShown = false; reviewShown = false; settings = false
+        localLibraryShown = false; showQuickCapture = false
+        protectedEntry = false; restrictedPrompt = false
+    }
 }
 
 @MainActor private struct PassProtectedSecretEntry: View {

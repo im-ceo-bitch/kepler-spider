@@ -9,7 +9,7 @@ use std::collections::{BTreeMap,HashSet};
 use zeroize::Zeroizing;
 const MAX_TEXT:usize=16*1024;
 const MAX_EVENT:usize=24*1024;
-const MAX_PENDING:usize=512;
+pub(crate) const MAX_PENDING:usize=512;
 const MAX_RATCHET_WRITES:usize=40;
 const NS:&str="im-v1";
 const RATCHET:&str="im-ratchet-v1";
@@ -115,6 +115,12 @@ impl Scope {
 struct Batch{records:BTreeMap<String,Zeroizing<Vec<u8>>>}
 impl Batch{
     fn new()->Self{Self{records:BTreeMap::new()}}
+    fn commit_preferences(self, store: &mut Store) -> R<()> {
+        let rows: Vec<_> = self.records.iter()
+            .map(|(key, value)| (NS, key.as_str(), value.as_slice()))
+            .collect();
+        store.put_privacy_batch(&rows)
+    }
     fn put<T:Serialize>(&mut self,k:String,v:&T)->R<()>{self.records.insert(k,Zeroizing::new(encode(v)?));Ok(())}
     fn get<T:DeserializeOwned>(&self,s:&Store,k:&str)->R<Option<T>>{if let Some(v)=self.records.get(k){return serde_json::from_slice(v).map(Some).map_err(|_|"invalid staged record".into())}load(s,NS,k)}
     fn commit(self,s:&mut Store,ratchet:BTreeMap<String,Zeroizing<Vec<u8>>>)->R<()>{let mut rows:Vec<(&str,&str,&[u8])>=self.records.iter().map(|(k,v)|(NS,k.as_str(),v.as_slice())).collect();rows.extend(ratchet.iter().map(|(k,v)|(RATCHET,k.as_str(),v.as_slice())));s.put_batch(&rows)}
@@ -224,7 +230,7 @@ impl Messenger {
         }
         b.put(c.key("prefs",""),p)
     }
-    pub fn set_preferences_local(&mut self,handle:&str,p:Preferences)->R<()>{let c=Scope::from_local_handle(handle)?;let mut b=Batch::new();self.stage_preferences(&c,&mut b,&p)?;b.commit(&mut self.store,BTreeMap::new())}
+    pub fn set_preferences_local(&mut self,handle:&str,p:Preferences)->R<()>{let c=Scope::from_local_handle(handle)?;let mut b=Batch::new();self.stage_preferences(&c,&mut b,&p)?;b.commit_preferences(&mut self.store)}
     pub fn set_preferences(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,p:Preferences)->R<()>{let c=Scope::verified(local,peer,now)?;self.set_preferences_local(&c.conversation,p)}
     pub fn preferences(&self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64)->R<Preferences>{self.prefs(&Scope::verified(local,peer,now)?)}
     pub(crate) fn stage_attachment(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,client_id:&str,kind:crate::media::MediaKind,filename:String,mime:String,data:&[u8])->R<crate::media::Manifest>{
@@ -262,7 +268,15 @@ impl Messenger {
     }
     #[cfg(feature="transport")]
     pub(crate) fn accept_attachment(&mut self,downloads:&mut crate::media_transport::Downloads,manifest:&crate::media::Manifest,remote:libp2p::PeerId,id:libp2p::request_response::OutboundRequestId,response:crate::media_transport::Response)->R<u32>{downloads.response(&mut self.store,manifest,remote,id,response)}
-    pub(crate) fn export_attachment(&self,manifest:&crate::media::Manifest)->R<Zeroizing<Vec<u8>>>{let mut bytes=Zeroizing::new(Vec::new());manifest.assemble(&self.store,&mut *bytes)?;Ok(bytes)}
+    pub(crate) fn export_attachment(&self,manifest:&crate::media::Manifest)->R<Zeroizing<Vec<u8>>>{
+        if manifest.bytes <= crate::media::EXPORT_PAGE_BYTES as u64 {
+            return self.export_attachment_page(manifest, 0);
+        }
+        let mut bytes=Zeroizing::new(Vec::new());manifest.assemble(&self.store,&mut *bytes)?;Ok(bytes)
+    }
+    pub(crate) fn export_attachment_page(&self, manifest: &crate::media::Manifest, offset: usize) -> R<Zeroizing<Vec<u8>>> {
+        manifest.verified_export_page(&self.store, offset)
+    }
     /// A durable send is successful only after encrypted queue + history + ratchet commit.
     pub async fn send<S:TransactionalSession>(&mut self,engine:&S,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,action:Action)->R<Event>{
         self.send_internal(engine,local,peer,now,action,None).await
@@ -287,10 +301,25 @@ impl Messenger {
             }
         }
         if self.prefs(&c)?.blocked{return Err("send disallowed".into())}
+        // A committed retry has already returned above. Never acknowledge a
+        // fresh UI command that lost a revision race as a successful edit.
+        // Low-level replay and incoming out-of-order events remain compatible.
         match &action {
             Action::Text{reply_to:Some(target),..}=>{if message(&self.store,&b,&c,target)?.hidden{return Err("hidden reply".into())}},
-            Action::Edit{target,..}=>{let m=message(&self.store,&b,&c,target)?;if m.hidden||!m.outgoing||m.attachment.is_some(){return Err("invalid edit target or revision".into())}},
-            Action::Reaction{target,..}=>{let m=message(&self.store,&b,&c,target)?;if m.hidden{return Err("invalid reaction target or revision".into())}},
+            Action::Edit { target, revision, .. } => {
+                let m = message(&self.store, &b, &c, target)?;
+                if m.hidden || !m.outgoing || m.attachment.is_some()
+                    || (client_id.is_some() && *revision <= m.edit_revision)
+                {
+                    return Err("invalid edit target or revision".into());
+                }
+            },
+            Action::Reaction { target, revision, .. } => {
+                let m = message(&self.store, &b, &c, target)?;
+                if m.hidden || (client_id.is_some() && *revision <= m.local_reaction_revision) {
+                    return Err("invalid reaction target or revision".into());
+                }
+            },
             _=>{}
         }
         let e=Event::new(action,now)?;
@@ -385,6 +414,9 @@ impl Messenger {
     pub fn local_chat_state(&self,handle:&str)->R<LocalChatState>{let c=Scope::from_local_handle(handle)?;Ok(load(&self.store,NS,&c.key("local-chat-state",""))?.unwrap_or_default())}
     pub fn change_local_chat(&mut self,handle:&str,change:LocalChatChange)->R<LocalChatState>{
         let c=Scope::from_local_handle(handle)?;let mut state=self.local_chat_state(handle)?;let mut b=Batch::new();
+        let privacy = matches!(&change,
+            LocalChatChange::BlockContact { .. } | LocalChatChange::ShareRead { .. }
+            | LocalChatChange::ShareActivity { .. });
         match change{
             LocalChatChange::BlockContact{value}=>{let mut p=self.prefs(&c)?;p.blocked=value;self.stage_preferences(&c,&mut b,&p)?;},
             LocalChatChange::ShareRead{value}=>{let mut p=self.prefs(&c)?;p.share_read=value;self.stage_preferences(&c,&mut b,&p)?;},
@@ -396,7 +428,10 @@ impl Messenger {
             LocalChatChange::PinMessage{id}=>{if let Some(ref id)=id{check_id(id)?;if message(&self.store,&b,&c,id)?.hidden{return Err("hidden message".into())}}state.pinned_message=id;},
             LocalChatChange::Draft{text,reply}=>{if text.len()>MAX_TEXT{return Err("draft too long".into())}if let Some(ref id)=reply{check_id(id)?;if message(&self.store,&b,&c,id)?.hidden{return Err("hidden reply".into())}}state.draft=text;state.draft_reply=reply;}
         }
-        b.put(c.key("local-chat-state",""),&state)?;b.commit(&mut self.store,BTreeMap::new())?;Ok(state)
+        b.put(c.key("local-chat-state",""),&state)?;
+        if privacy { b.commit_preferences(&mut self.store)?; }
+        else { b.commit(&mut self.store, BTreeMap::new())?; }
+        Ok(state)
     }
     /// Local-only hide. Does not pretend to delete a remote copy or erase backups.
     pub fn hide(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,target:&str)->R<()> {let c=Scope::verified(local,peer,now)?;self.hide_local(&c.conversation,target)}
@@ -405,4 +440,65 @@ impl Messenger {
     /// Cursor is the last inspected local sequence; pass it as `before` next time.
     pub fn history(&self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,before:Option<u64>,limit:usize)->R<(Vec<Message>,Option<u64>)>{let c=Scope::verified(local,peer,now)?;self.history_local(&c.conversation,before,limit)}
     pub fn history_local(&self,handle:&str,before:Option<u64>,limit:usize)->R<(Vec<Message>,Option<u64>)>{let c=Scope::from_local_handle(handle)?;if limit==0||limit>100{return Err("invalid history limit".into())}let b=Batch::new();let end:u64=load(&self.store,NS,&c.key("seq",""))?.unwrap_or(0);let mut seq=before.map(|n|n.saturating_sub(1).min(end)).unwrap_or(end);let mut items=vec![];let mut scanned=0;while seq>0&&items.len()<limit&&scanned<500{let id:String=load(&self.store,NS,&c.key("history",&seq.to_string()))?.ok_or("history gap")?;let m=message(&self.store,&b,&c,&id)?;if !m.hidden{items.push(m)}seq-=1;scanned+=1;}Ok((items,if seq>0{Some(seq+1)}else{None}))}
+}
+
+#[cfg(test)]
+mod privacy_batch_tests {
+    use super::*;
+
+    fn seeded(count: usize, preserve_first: bool) -> (Messenger, Scope) {
+        let mut store = Store::open(std::path::Path::new(":memory:"), Zeroizing::new([3; 32])).unwrap();
+        let scope = Scope::from_local_handle(&"a".repeat(64)).unwrap();
+        let entries: Vec<_> = (0..count).map(|index| QueueEntry {
+            id: format!("{index:032x}"), attempts: 1, next_ms: 1000,
+            last_attempt_ms: Some(18), receipt: true,
+            read_receipt: !preserve_first || index != 0, direct_accepted: false,
+        }).collect();
+        let mut batch = Batch::new();
+        batch.put(scope.key("pending", ""), &entries).unwrap();
+        batch.put(scope.key("packet", &entries[0].id), &"kept").unwrap();
+        batch.put(scope.key("packet", &entries[count - 1].id), &"last").unwrap();
+        batch.commit(&mut store, BTreeMap::new()).unwrap();
+        (Messenger::new(store), scope)
+    }
+
+    #[test]
+    fn blocking_full_queue_is_atomic_and_retains_delivery_receipts() {
+        let (mut app, scope) = seeded(MAX_PENDING, true);
+        app.change_local_chat(&scope.conversation, LocalChatChange::BlockContact { value: true }).unwrap();
+        assert!(app.local_preferences(&scope.conversation).unwrap().blocked);
+        let entries = queue(&app.store, &Batch::new(), &scope).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert!(!entries[0].read_receipt);
+        let first = app.store.get(NS, &scope.key("packet", &entries[0].id)).unwrap().unwrap();
+        assert_eq!(first.as_slice(), br#""kept""#);
+        let last = scope.key("packet", &format!("{:032x}", MAX_PENDING - 1));
+        assert_eq!(app.store.get(NS, &last).unwrap().unwrap().as_slice(), b"null");
+        app.change_local_chat(&scope.conversation, LocalChatChange::BlockContact { value: false }).unwrap();
+        assert_eq!(queue(&app.store, &Batch::new(), &scope).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn sharing_off_cancels_every_read_without_relaxing_normal_batch_cap() {
+        for count in [62, MAX_PENDING] {
+            let (mut app, scope) = seeded(count, false);
+            app.change_local_chat(&scope.conversation, LocalChatChange::ShareRead { value: false }).unwrap();
+            assert!(!app.local_preferences(&scope.conversation).unwrap().share_read);
+            app.set_preferences_local(&scope.conversation, Preferences::normal()).unwrap();
+            assert!(queue(&app.store, &Batch::new(), &scope).unwrap().is_empty());
+            assert!(app.store.put_batch(&[(NS, "example", b"null".as_slice()); 65]).is_err());
+        }
+    }
+
+    #[test]
+    fn oversized_cancellation_is_rejected_and_failed_write_rolls_back() {
+        let (mut app, scope) = seeded(MAX_PENDING + 1, false);
+        assert!(app.change_local_chat(&scope.conversation, LocalChatChange::BlockContact { value: true }).is_err());
+        assert!(!app.local_preferences(&scope.conversation).unwrap().blocked);
+        assert_eq!(queue(&app.store, &Batch::new(), &scope).unwrap().len(), MAX_PENDING + 1);
+        let key = scope.key("packet", &format!("{:032x}", 0));
+        let before = app.store.get(NS, &key).unwrap().unwrap();
+        assert!(app.store.put_privacy_batch(&[(NS, &key, b"null"), (NS, "", b"{}")]).is_err());
+        assert_eq!(app.store.get(NS, &key).unwrap().unwrap().as_slice(), before.as_slice());
+    }
 }

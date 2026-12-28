@@ -6,6 +6,7 @@ import UIKit
 /// copies, exports, logs, or synchronizes the recovery phrase automatically.
 @MainActor struct SpiderRecoveryPhraseView: View {
     @EnvironmentObject private var access: WalletAccess
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.scenePhase) private var phase
     @Environment(\.dismiss) private var dismiss
     @State private var words: [String] = []
@@ -50,7 +51,7 @@ import UIKit
                     }.buttonStyle(SpyderActionButtonStyle()).disabled(!challenge.verifies(answers, words: words))
                     Button(sidText("Показать слова снова", "Show words again")) { verifying = false; answers = ["", "", ""] }.buttonStyle(SpyderActionButtonStyle(.secondary))
                 } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 105))], spacing: 10) {
+                    LazyVGrid(columns: typeSize.isAccessibilitySize ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 132))], spacing: 10) {
                         ForEach(words.indices, id: \.self) { index in
                             Text("\(index+1). \(words[index])").font(.body.monospaced()).padding(8).frame(maxWidth: .infinity, alignment: .leading).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 10))
                         }
@@ -68,17 +69,22 @@ import UIKit
         .onChange(of: access.identitySessionEpoch) { _, _ in clear(); confirmed = false }
         .onChange(of: access.unlocked) { _, value in if !value { clear() } }
         .onDisappear { clear() }
+        .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in
+            if UIScreen.main.isCaptured { clear() }
+        }
+        .modifier(SIDPrivacyShield())
+        .accessibilityHidden(phase != .active)
         .overlay { if phase != .active && !words.isEmpty { WalletTheme.canvas.ignoresSafeArea() } }
     }
     private func reveal() {
-        guard !busy, let ticket = access.identityTicket else { return }
+        guard !busy, phase == .active, !UIScreen.main.isCaptured, let ticket = access.identityTicket else { return }
         let attempt = UUID(); generation = attempt; busy = true; notice = ""
         let auth = LAContext(); context = auth
         job = Task { @MainActor in
             defer { auth.invalidate(); if generation == attempt { busy = false; context = nil; job = nil } }
             do {
                 let result = try await Task.detached(priority: .userInitiated) { try WalletVault.revealForSigning(id: ticket.rootAccountID, reason: "Spider ID recovery", context: auth) }.value
-                guard generation == attempt, !Task.isCancelled, access.isCurrentIdentity(ticket, active: phase != .background), result.count == 24 else { return }
+                guard generation == attempt, !Task.isCancelled, !UIScreen.main.isCaptured, access.isCurrentIdentity(ticket, active: phase != .background), result.count == 24 else { return }
                 let decoys = try WalletVault.makeNewPhrase(wordCount: 24)
                 guard let check = RecoveryChallenge(words: result, decoys: RecoveryInputModel.tokens(decoys)) else { throw WalletVault.VaultError.invalidPhrase }
                 revealedTicket = ticket; words = result; challenge = check

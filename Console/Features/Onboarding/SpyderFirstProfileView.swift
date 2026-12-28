@@ -128,6 +128,9 @@ struct SpyderGenesisStages: View {
     private var validName: Bool {
         draft.domain.isEmpty || (try? IdentityNetworkOperation.label(draft.domain)) != nil
     }
+    private var validLength: Bool {
+        draft.name.count <= SpyderIdentityProfilePolicy.maxName && draft.bio.count <= SpyderIdentityProfilePolicy.maxBio
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text(sidText("Твоё пространство", "Your space", "Shaxsiy makoning")).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
@@ -153,7 +156,8 @@ struct SpyderGenesisStages: View {
                         .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 16))
                     Text(sidText("Имя пользователя", "Username", "Foydalanuvchi ismi")).font(.headline)
                     HStack {
-                        TextField("aziz", text: $draft.domain)
+                        TextField(sidText("Например, aziz", "For example, aziz", "Masalan, aziz"), text: $draft.domain)
+                            .accessibilityLabel(sidText("Имя пользователя", "Username", "Foydalanuvchi ismi"))
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                             .keyboardType(.asciiCapable)
                         Text(verbatim: ".spyder").foregroundStyle(WalletTheme.secondary)
@@ -165,6 +169,10 @@ struct SpyderGenesisStages: View {
                     TextField(sidText("О себе (необязательно)", "About (optional)", "O‘zim haqimda (ixtiyoriy)"), text: $draft.bio, axis: .vertical)
                         .lineLimit(2...4).padding(14)
                         .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+                    if !validLength {
+                        Label(sidText("Сократи имя до 40 символов и описание до 160.", "Use at most 40 characters for your name and 160 for your bio.", "Ism 40, tavsif 160 belgidan oshmasin."), systemImage: "exclamationmark.circle")
+                            .font(.footnote).foregroundStyle(WalletTheme.accentText)
+                    }
                 }.disabled(saving)
                 if !spaceReady {
                     Toggle(sidText("Создать личное пространство (черновик)", "Create a personal space (draft)", "Shaxsiy makon yaratish (qoralama)"), isOn: $wantsSpace)
@@ -180,12 +188,12 @@ struct SpyderGenesisStages: View {
                 }
                 Button(sidText("Сохранить черновик", "Save draft", "Qoralamani saqlash")) {
                     save(finish: false)
-                }.buttonStyle(SpyderActionButtonStyle(.secondary)).disabled(!current || !validName || photoBusy || saving)
+                }.buttonStyle(SpyderActionButtonStyle(.secondary)).disabled(!current || !validName || !validLength || photoBusy || saving)
                 Button(access.finishingSetup
                        ? sidText("Продолжить в Spyder", "Continue to Spyder", "Spyderga davom etish")
                        : sidText("Готово", "Done", "Tayyor")) {
                     save(finish: true)
-                }.buttonStyle(SpyderActionButtonStyle()).disabled(!current || !validName || photoBusy || saving)
+                }.buttonStyle(SpyderActionButtonStyle()).disabled(!current || !validName || !validLength || photoBusy || saving)
                 Text(sidText("Настрой восстановление позже в разделе безопасности. Без резервного способа потеря устройства может означать потерю ключа.", "Set up recovery later in Security. Without backup, losing your device may mean losing your key.", "Tiklashni keyin xavfsizlik bo‘limida sozlang. Zaxira bo‘lmasa qurilma bilan kalit ham yo‘qolishi mumkin."))
                     .font(.footnote).foregroundStyle(WalletTheme.secondary)
             } else {
@@ -208,8 +216,10 @@ struct SpyderGenesisStages: View {
             do {
                 guard let data = try await item.loadTransferable(type: Data.self),
                       current, photo == item, !Task.isCancelled else { return }
-                newPhoto = try SpyderIdentityAvatarStore.prepare(data)
-                avatar = SpyderIdentityAvatarStore.image(newPhoto)
+                let prepared = try await SpyderIdentityAvatarStore.preparePhoto(data)
+                guard current, photo == item, !Task.isCancelled else { return }
+                newPhoto = prepared
+                avatar = SpyderIdentityAvatarStore.image(prepared)
             } catch {
                 guard current, photo == item, !Task.isCancelled else { return }
                 notice = sidText("Не удалось загрузить фото.", "Could not load photo.", "Rasm yuklanmadi.")
@@ -253,12 +263,11 @@ struct SpyderGenesisStages: View {
         } catch { wantsSpace = false }
     }
     private func save(finish: Bool) {
-        guard current, loaded, validName, !saving, !photoBusy else { return }
+        guard current, loaded, validName, validLength, !saving, !photoBusy else { return }
         saving = true; defer { saving = false }
         notice = ""
         do {
-            draft.name = String(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
-            draft.bio = String(draft.bio.prefix(160))
+            draft.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
             if !draft.domain.isEmpty { draft.domain = try IdentityNetworkOperation.label(draft.domain) }
             baseline = try SpyderIdentityProfilePolicy.saveGenesis(account: binding.accountID, expected: baseline, draft: draft)
             profileReady = true

@@ -40,6 +40,13 @@ struct RecoveryInputModel {
     }
     var filled: Int { fields.filter { !$0.isEmpty }.count }
     var completePhrase: String? { filled == count ? fields.joined(separator: " ") : nil }
+
+    // A failed edit deliberately leaves the last good fields on screen. They
+    // must not be submitted in place of the input that was just rejected.
+    func candidate(hasInputIssue: Bool, requiredCount: Int) -> String? {
+        guard !hasInputIssue, count == requiredCount else { return nil }
+        return completePhrase
+    }
 }
 
 /// Verification choices are regenerated per creation attempt. Nothing is stored on disk.

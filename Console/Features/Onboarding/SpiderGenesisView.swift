@@ -58,7 +58,11 @@ import PhotosUI
                                 else { Image(systemName: index < completed ? "checkmark.circle.fill" : "circle").foregroundStyle(index < completed ? Color.green : WalletTheme.secondary) }
                                 Text(stages[index]).font(.subheadline.weight(.medium))
                                 Spacer(minLength: 0)
-                            }.accessibilityElement(children: .combine).accessibilityValue(index < completed ? sidText("Подтверждено", "Confirmed") : sidText("Ожидает", "Pending"))
+                            }.accessibilityElement(children: .ignore)
+                                .accessibilityLabel(stages[index])
+                                .accessibilityValue(index < completed ? sidText("Подтверждено", "Confirmed", "Tasdiqlandi")
+                                    : index == completed && busy ? sidText("В процессе", "In progress", "Jarayonda")
+                                    : sidText("Ожидает", "Pending", "Kutilmoqda"))
                         }
                         ProgressView(value: Double(completed), total: 6).tint(WalletTheme.accent)
                         Text(sidText("Завершено \(completed) из 6 этапов", "\(completed) of 6 stages complete", "6 bosqichdan \(completed) tasi yakunlandi")).font(.footnote).foregroundStyle(WalletTheme.secondary)
@@ -104,6 +108,10 @@ import PhotosUI
                 }
             }.padding(WalletTheme.pageInset).frame(maxWidth: 540).frame(maxWidth: .infinity)
         }.background(WalletTheme.canvas.ignoresSafeArea()).foregroundStyle(WalletTheme.ink)
+        .privacySensitive().modifier(SIDPrivacyShield())
+        .accessibilityHidden(phase != .active)
+        .overlay { if phase != .active { WalletTheme.canvas.ignoresSafeArea() } }
+        .scrollDismissesKeyboard(.interactively)
         .sheet(isPresented: $showRecovery) { NavigationStack { SpiderRecoveryPhraseView() } }
         .onAppear { load(); if phase == .active, loaded, !busy && completed != 6 { run(write: false) } }
         .onDisappear {
@@ -135,7 +143,10 @@ import PhotosUI
                           generation == token, photo == item, phase == .active,
                           pendingAccount == ticket.rootAccountID, deferredAccount != ticket.rootAccountID,
                           access.isCurrentIdentity(ticket, active: true) else { return }
-                    let data = try SpyderIdentityAvatarStore.prepare(bytes)
+                    let data = try await SpyderIdentityAvatarStore.preparePhoto(bytes)
+                    guard generation == token, photo == item, !Task.isCancelled, phase == .active,
+                          pendingAccount == ticket.rootAccountID, deferredAccount != ticket.rootAccountID,
+                          access.isCurrentIdentity(ticket, active: true) else { return }
                     try SpyderIdentityAvatarStore.save(identity: ticket.identityID, expected: expected, replacement: data)
                     avatarBytes = data; avatar = SpyderIdentityAvatarStore.image(data)
                 } catch {
@@ -161,6 +172,10 @@ import PhotosUI
             }.padding(14).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 16))
             if let availableName, availableName == label { Label(sidText("Доступно на проверенной высоте", "Available at verified height"), systemImage: "checkmark.circle").font(.footnote).foregroundStyle(.green) }
             TextField(sidText("О себе (необязательно)", "About (optional)"), text: $profile.bio, axis: .vertical).lineLimit(2...4).padding(14).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+            if profile.name.count > SpyderIdentityProfilePolicy.maxName || profile.bio.count > SpyderIdentityProfilePolicy.maxBio || profile.domain.count > 64 {
+                Label(sidText("Проверь длину полей. Имя до 40 символов, описание до 160, имя .spyder до 32.", "Check field lengths. Use up to 40 characters for the name, 160 for the bio and 32 for the .spyder name.", "Ism 40, tavsif 160, .spyder nomi 32 belgidan oshmasin."), systemImage: "exclamationmark.circle")
+                    .font(.footnote).foregroundStyle(WalletTheme.accentText)
+            }
             if label != nil && verifiedName == nil {
                 Button(sidText("Проверить доступность имени", "Check name availability")) { run(write: false) }.buttonStyle(SpyderActionButtonStyle(.secondary))
             }
@@ -184,9 +199,7 @@ import PhotosUI
     }
     private func saveProfile() throws {
         guard loaded else { throw SpyderIdentityProfilePolicy.Failure.corrupt }
-        profile.name = String(profile.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
-        profile.bio = String(profile.bio.prefix(160))
-        profile.domain = String(profile.domain.prefix(64))
+        profile.name = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
         baseline = try SpyderIdentityProfilePolicy.saveGenesis(account: ticket.rootAccountID, expected: baseline, draft: profile)
     }
     private func continueLocally() {
@@ -230,21 +243,28 @@ import PhotosUI
                     checks += 1
                     let state = try await network.status(identity: session.identityID, device: device, controller: nil, name: requested, stillCurrent: current)
                     guard current() else { return }
-                    completed = SpiderGenesisPolicy.completedNetworkStages(stage: state.stage, activeName: state.active_name)
                     verifiedName = state.active_name.flatMap { try? IdentityNetworkOperation.label($0) }.map { $0 + ".spyder" }
+                    guard state.active_name == nil || verifiedName != nil else { throw SpyderAccountNetwork.Failure.invalid }
+                    completed = SpiderGenesisPolicy.completedNetworkStages(stage: state.stage, activeName: verifiedName)
                     if state.name_available == true { availableName = requested }
                     else { availableName = nil }
                     
-                    if let data = UserDefaults.standard.data(forKey: key) {
-                        // Corrupted metadata fails closed rather than issuing a duplicate write.
-                        let previous = try JSONDecoder().decode(SpiderGenesisPolicy.Pending.self, from: data)
-                        if previous.waiting(stage: state.stage, height: state.height, activeName: state.active_name) {
+                    let pending: SpiderGenesisPolicy.Pending?
+                    do {
+                        pending = try SpiderGenesisPolicy.Pending.read(key: key, validTarget: SpyderIdentityProfilePolicy.validIdentity)
+                    } catch {
+                        notice = sidText("Запись ожидающей операции повреждена. Повторная отправка заблокирована. Обратись в поддержку.", "Pending operation metadata is damaged. Resubmission is blocked. Contact support.", "Kutilayotgan amal yozuvi shikastlangan. Qayta yuborish bloklandi. Yordam xizmatiga murojaat qiling.")
+                        return
+                    }
+                    if let previous = pending {
+                        if previous.waiting(stage: state.stage, height: state.height, activeName: state.active_name,
+                            confirmedRevocation: { target in state.devices?.contains { $0.key == target && $0.revoked_at != nil } == true }) {
                             notice = sidText("Ожидаем финализации операции на блокчейне.", "Waiting for blockchain finality.")
                             if !write { return }
                             try await Task.sleep(nanoseconds: 2_000_000_000); continue
                         }
                         UserDefaults.standard.removeObject(forKey: key)
-                        if previous.stage == state.stage && !(state.stage == "device_active" && state.active_name != nil) {
+                        if previous.target == nil && previous.stage == state.stage && !(state.stage == "device_active" && state.active_name != nil) {
                             notice = sidText("Срок предыдущей операции истёк. Продолжи регистрацию повторно.", "The previous operation expired. Continue registration again."); return
                         }
                     }
@@ -312,6 +332,11 @@ import PhotosUI
                         return try PersonalIdentityStore.signNetworkSetup(phrase: words.joined(separator: " "), payload: payload, expectedGenesis: network.genesis, expectedIdentity: session.identityID, expectedDevice: device, expectedName: name, height: prepared.height, context: approval)
                     }()
                     guard current() else { return }
+                    // Recheck after awaits so a second scene cannot overwrite a pending mutation.
+                    guard UserDefaults.standard.object(forKey: key) == nil else {
+                        notice = sidText("Уже есть ожидающая операция. Проверь состояние сети.", "An operation is pending. Check network status.", "Amal kutilmoqda. Tarmoq holatini tekshiring.")
+                        return
+                    }
                     UserDefaults.standard.set(try JSONEncoder().encode(SpiderGenesisPolicy.Pending(stage: state.stage, until: payload.valid_until)), forKey: key)
                     submissions += 1
                     try await network.submit(signed, stillCurrent: current)

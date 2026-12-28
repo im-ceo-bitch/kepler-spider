@@ -946,3 +946,27 @@
 "монет" = "coins";
 "печатает…" = "typing…";
 "— 24ч" = "— 24h";
+
+/* Messenger conversation and accessibility */
+"Сообщение" = "Xabar";
+"Отправить сообщение" = "Xabar yuborish";
+"Открыть профиль собеседника" = "Suhbatdosh profilini ochish";
+"Ожидает отправки" = "Navbatda";
+"Доставлено" = "Yetkazildi";
+"Прочитано" = "O‘qildi";
+"К последним сообщениям" = "Oxirgi xabarlarga o‘tish";
+"Поиск в переписке" = "Yozishmadan qidirish";
+"Загружаем переписку…" = "Xabarlar yuklanmoqda…";
+"Напиши первое сообщение." = "Birinchi xabarni yuboring.";
+"В избранных" = "Tanlangan";
+"Закреплено" = "Mahkamlangan";
+"Позиция воспроизведения" = "Ijro holati";
+"Скопировать ссылку" = "Havolani nusxalash";
+"Сегодня" = "Bugun";
+"Вчера" = "Kecha";
+"Поиск в чате" = "Chatdan qidirish";
+"Ссылки" = "Havolalar";
+"Сообщения и ссылки" = "Xabarlar va havolalar";
+"Ничего не найдено" = "Hech narsa topilmadi";
+"Сообщение слишком длинное: максимум 2000 символов и 10 КБ текста." = "Xabar juda uzun. Cheklov 2000 belgi va 10 KB.";
+"Ожидаем готовность ключей шифрования" = "Shifrlash kalitlari kutilmoqda";

@@ -51,7 +51,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.spyder.wallet
         PRODUCT_NAME: Console
-        SWIFT_VERSION: 5.10
+        SWIFT_VERSION: "5.0"
 
         # One SwiftUI product for iPhone + iPad + Mac Catalyst.
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -82,6 +82,6 @@ targets:
         product: SpyderNativeCollection
     settings:
       base:
-        SWIFT_VERSION: 5.10
+        SWIFT_VERSION: "5.0"
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.spyder.wallet.tests

@@ -61,7 +61,7 @@ import SpyderCore
                     WalletCard {
                         NavigationLink { SpyderCardsHome() } label: {
                             SpyderIdentityRow(symbol: "person.crop.rectangle",title: "Spyder Card",
-                                detail: sidText("Визитки · NFC · Печать", "Cards · NFC · Print", "Kartalar · NFC · Bosma"))
+                                detail: sidText("Дизайн визитки и печать", "Card design and print", "Vizitka dizayni va bosma"))
                         }.buttonStyle(.plain)
                     }
                     if let loadedTicket {

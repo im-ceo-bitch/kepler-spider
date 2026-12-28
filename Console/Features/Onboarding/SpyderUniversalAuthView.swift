@@ -215,6 +215,7 @@ private func authNotice(_ error: Error) -> String {
                     } else {
                         Label(sidText("Вход из приложения пока недоступен", "Sign-in from the app is not enabled yet", "Ilovadan kirish hali yoqilmagan"), systemImage: "clock")
                             .font(.headline)
+                            .accessibilityIdentifier("entry.webUnavailable")
                         Text(sidText("Можно открыть сайт отдельно. Это не авторизует локальное приложение.", "You can open the website separately. This does not sign in the local app.", "Saytni alohida ochish mumkin. Bu mahalliy ilovaga kirish hisoblanmaydi."))
                             .foregroundStyle(WalletTheme.secondary)
                         websiteLink

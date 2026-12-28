@@ -689,3 +689,27 @@
 "Убрать файл" = "Remove file";
 "Превышен допустимый размер вложений." = "Attachment selection exceeds the size limit.";
 "В защищённой очереди: %lld из %lld" = "In secure queue: %lld of %lld";
+
+/* Messenger conversation and accessibility */
+"Сообщение" = "Message";
+"Отправить сообщение" = "Send message";
+"Открыть профиль собеседника" = "Open contact profile";
+"Ожидает отправки" = "Queued";
+"Доставлено" = "Delivered";
+"Прочитано" = "Read";
+"К последним сообщениям" = "Jump to latest messages";
+"Поиск в переписке" = "Search this chat";
+"Загружаем переписку…" = "Loading messages…";
+"Напиши первое сообщение." = "Send the first message.";
+"В избранных" = "Favorite";
+"Закреплено" = "Pinned";
+"Позиция воспроизведения" = "Playback position";
+"Скопировать ссылку" = "Copy link";
+"Сегодня" = "Today";
+"Вчера" = "Yesterday";
+"Поиск в чате" = "Search chat";
+"Ссылки" = "Links";
+"Сообщения и ссылки" = "Messages and links";
+"Ничего не найдено" = "Nothing found";
+"Сообщение слишком длинное: максимум 2000 символов и 10 КБ текста." = "Message too long. Limit of 2,000 characters and 10 KB.";
+"Ожидаем готовность ключей шифрования" = "Waiting for encryption keys";

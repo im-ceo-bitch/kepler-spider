@@ -52,6 +52,24 @@ public final class SpyderNativeHost: @unchecked Sendable {
     /// Do not retry a mutating operation after a lost response, except using its
     /// original client ID where the Rust contract explicitly allows this.
     public func command(_ data: Data) async throws -> Data {
+        try await command(data, forwardPeerRejection: false)
+    }
+
+    // The directory adapter alone understands explicit install_peer rejection.
+    // Never turn a timeout, invalid command or a different mutation into retry.
+    static func isRejectedPeerInstall(request: Data, response: Data) -> Bool {
+        struct Operation: Decodable { let op: String }
+        struct Refusal: Decodable { let ok: Bool; let error: String }
+        guard request.count <= 256 * 1024, response.count <= 1024,
+              let refusal = try? JSONDecoder().decode(Refusal.self, from: response),
+              !refusal.ok, refusal.error == "command rejected",
+              let body = (try? JSONSerialization.jsonObject(with: response)) as? [String: Any],
+              Set(body.keys) == ["ok", "error"],
+              let command = try? JSONDecoder().decode(Operation.self, from: request) else { return false }
+        return command.op == "install_peer"
+    }
+
+    func command(_ data: Data, forwardPeerRejection: Bool) async throws -> Data {
         guard !data.isEmpty, data.count <= 48 * 1024 * 1024 else { throw Failure.invalidInput }
         try Task.checkCancellation()
         return try await withCheckedThrowingContinuation { continuation in
@@ -68,7 +86,10 @@ public final class SpyderNativeHost: @unchecked Sendable {
                 out.count = count
                 guard let json = (try? JSONSerialization.jsonObject(with: out)) as? [String: Any],
                       let ok = json["ok"] as? Bool else { continuation.resume(throwing: Failure.malformed); return }
-                guard ok else { continuation.resume(throwing: Failure.rejected); return }
+                guard ok || (forwardPeerRejection && Self.isRejectedPeerInstall(request: data, response: out)) else {
+                    continuation.resume(throwing: Failure.rejected)
+                    return
+                }
                 continuation.resume(returning: out)
             }
         }

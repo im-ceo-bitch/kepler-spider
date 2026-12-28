@@ -470,8 +470,8 @@ struct SpyderStorageStatusView: View {
                 }
                 if photoBusy { ProgressView() }
                 if stagedPhoto != nil {
-                    Button(sidText("Сохранить фото", "Save photo", "Rasmni saqlash")) { savePhoto(remove: false) }.disabled(!current)
-                    Button(sidText("Отменить выбор", "Discard selection", "Tanlovni bekor qilish"), role: .cancel) { discardPhoto() }
+                    Button(sidText("Сохранить фото", "Save photo", "Rasmni saqlash")) { savePhoto(remove: false) }.disabled(!current || photoBusy)
+                    Button(sidText("Отменить выбор", "Discard selection", "Tanlovni bekor qilish"), role: .cancel) { discardPhoto() }.disabled(photoBusy)
                 } else if storedPhoto != nil {
                     Button(sidText("Удалить фото", "Remove photo", "Rasmni o‘chirish"), role: .destructive) { confirmRemove = true }
                         .disabled(!current || photoBusy)
@@ -551,7 +551,7 @@ struct SpyderStorageStatusView: View {
             do {
                 guard let input = try await item.loadTransferable(type: Data.self), input.count <= 20 * 1024 * 1024 else { throw SpyderIdentityAvatarStore.Failure.invalid }
                 guard generation == token, !Task.isCancelled, current else { return }
-                let prepared = try SpyderIdentityAvatarStore.prepare(input)
+                let prepared = try await SpyderIdentityAvatarStore.preparePhoto(input)
                 guard generation == token, current, !Task.isCancelled else { return }
                 stagedPhoto = prepared; displayedPhoto = SpyderIdentityAvatarStore.image(prepared)
             } catch {

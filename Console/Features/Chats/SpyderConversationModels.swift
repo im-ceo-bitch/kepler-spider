@@ -32,13 +32,10 @@ enum SpyderMessageReceipt: String {
 
 enum SpyderConversationClock {
     static func text(_ input: String) -> String {
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        guard let date = iso.date(from: input) else { return "" }
-        let formatter = DateFormatter()
-        formatter.dateStyle = Calendar.current.isDateInToday(date) ? .none : .short
-        formatter.timeStyle = Calendar.current.isDateInToday(date) ? .short : .none
-        return formatter.string(from: date)
+        guard let date = SpyderMessengerTimeline.date(input) else { return "" }
+        return Calendar.current.isDateInToday(date)
+            ? date.formatted(date: .omitted, time: .shortened)
+            : date.formatted(date: .numeric, time: .omitted)
     }
 }
 
@@ -70,13 +67,17 @@ struct SpyderReceiptMark: View {
     let state: SpyderMessageReceipt
     let accent: Color
     var body: some View {
-        HStack(spacing: -5) {
-            Image(systemName: state == .queued ? "clock" : "checkmark")
-            if state == .delivered || state == .read { Image(systemName: "checkmark") }
+        Group {
+            switch state {
+            case .queued: Image(systemName: "clock")
+            case .sent: Image(systemName: "checkmark")
+            case .delivered: Image(systemName: "checkmark.circle")
+            case .read: Image(systemName: "checkmark.circle.fill")
+            }
         }
-        .font(.system(size: 10, weight: .semibold))
-        .foregroundStyle(state == .read ? accent : WalletTheme.secondary)
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(accent)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(state.title)
+        .accessibilityLabel(Text(LocalizedStringKey(state.title)))
     }
 }

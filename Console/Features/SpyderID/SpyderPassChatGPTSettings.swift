@@ -45,14 +45,22 @@ import Security
             VStack(spacing:24) {
                 Image("PassChatGPTMark").resizable().renderingMode(.template).scaledToFit().frame(width:64,height:64).accessibilityHidden(true)
                 Text(sidText("Подключить ChatGPT", "Connect ChatGPT")).font(.largeTitle.bold())
-                Text(sidText("Войдите в свой аккаунт на официальной странице OpenAI. Поддерживаемые запросы используют ваш план ChatGPT. Данные сейфа остаются локально.", "Sign in on the official OpenAI page. Eligible requests use your ChatGPT plan. Your vault remains local.")).foregroundStyle(WalletTheme.secondary).multilineTextAlignment(.center)
+                Text(sidText("Войди через OpenAI. Для поддерживаемых запросов используется твой план ChatGPT.", "Sign in through OpenAI. Eligible requests use your ChatGPT plan.", "OpenAI orqali kiring. Mos so‘rovlar ChatGPT tarifingizdan foydalanadi."))
+                    .foregroundStyle(WalletTheme.secondary).multilineTextAlignment(.center)
+                Label(sidText("При поиске и сохранении ChatGPT может автоматически получить название сервиса или тип записи. Произвольный текст и прошлые запросы отправляются только после проверки.", "Search and capture can automatically share a service name or item type with ChatGPT. Free text and previous requests require review.", "Qidirish va saqlashda xizmat nomi yoki yozuv turi ChatGPT ga avtomatik yuborilishi mumkin. Erkin matn va avvalgi so‘rovlar tekshiruvdan so‘ng yuboriladi."), systemImage: "hand.raised")
+                    .font(.subheadline).foregroundStyle(WalletTheme.secondary)
                 if connected,let email {Text(email).font(.subheadline).foregroundStyle(WalletTheme.secondary).privacySensitive()}
                 if job != nil {
                     ProgressView(sidText("Подключаем ChatGPT…", "Connecting ChatGPT…"))
                     Button(sidText("Отменить", "Cancel"),action:stop).buttonStyle(SpyderActionButtonStyle(.secondary))
                 } else {
-                    Button(connected ? sidText("Проверить подключение", "Verify connection") : "Continue with ChatGPT") {connect()}
-                        .font(.headline).foregroundStyle(Color.white).frame(maxWidth:.infinity,minHeight:52).background(Color.black,in:Capsule()).buttonStyle(.plain)
+                    Button { connect() } label: {
+                        Text(connected ? sidText("Проверить подключение", "Verify connection", "Ulanishni tekshirish") : sidText("Продолжить с ChatGPT", "Continue with ChatGPT", "ChatGPT bilan davom etish"))
+                            .font(.headline).foregroundStyle(WalletTheme.onInk)
+                            .padding(.horizontal, 16).padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, minHeight: 52)
+                            .background(WalletTheme.ink, in: Capsule()).contentShape(Capsule())
+                    }.buttonStyle(.plain)
                     if connected || registered {
                         Button(sidText("Войти повторно", "Sign in again")) {connect(reauthorize:true)}.buttonStyle(SpyderActionButtonStyle(.secondary))
                         Button(sidText("Отключить аккаунт", "Disconnect account"),role:.destructive) {confirmForget=true}
@@ -141,7 +149,7 @@ import Security
                 Text(sidText("Подключение пока недоступно в этой версии.", "Connection is not available in this version yet.")).font(.subheadline).foregroundStyle(WalletTheme.secondary)
             }.padding(20).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
             Button(action: library) { Label(sidText("Локальная библиотека", "Local library"), systemImage: "folder").frame(maxWidth: .infinity, minHeight: 44) }.buttonStyle(.plain)
-            Label(sidText("Ваши данные хранятся локально", "Your data stays on this device"), systemImage: "lock.shield").font(.footnote).foregroundStyle(WalletTheme.secondary)
+            Label(sidText("Сейф хранится на устройстве. Для ответов ChatGPT данные запроса передаются внешнему сервису.", "The vault is stored on device. ChatGPT requests send data to an external service.", "Seyf qurilmada saqlanadi. ChatGPT so‘rovlaridagi ma’lumotlar tashqi xizmatga yuboriladi."), systemImage: "lock.shield").font(.footnote).foregroundStyle(WalletTheme.secondary)
         }.foregroundStyle(WalletTheme.ink)
     }
 }

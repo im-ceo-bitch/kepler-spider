@@ -17,7 +17,7 @@ struct SpyderMessengerHistoryView: View {
     @State private var pendingURL: URL?
 
     private enum Mode: Hashable { case messages, links }
-    private struct SharedLink: Identifiable {
+    private struct SharedLink: Identifiable, Sendable {
         let id: String
         let messageID: String
         let url: URL
@@ -29,34 +29,64 @@ struct SpyderMessengerHistoryView: View {
         guard currentScope else { return [] }
         return (chat.messageByPeer[peerID] ?? []).reversed().filter { $0.verified && (chat.usesCandidateEvents || !$0.text.hasPrefix(SpyderChatReaction.prefix)) }
     }
-    private var results: [SpyderServerMessage] {
-        history.filter { SpyderMessengerTimeline.matches(chat.usesCandidateEvents ? $0.text : Self.safePreview($0), query: query, verified: $0.verified) }
+    private struct SearchInput: Equatable {
+        let active: Bool
+        let query: String
+        let mode: Mode
+        let rows: [SpyderServerMessage]
     }
-    private var links: [SharedLink] {
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return [] }
-        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return history.flatMap { message -> [SharedLink] in
-            guard !message.text.hasPrefix("spyder:") else { return [] }
-            return detector.matches(in: message.text, range: NSRange(message.text.startIndex..., in: message.text)).enumerated().compactMap { index, match in
+    @State private var results: [SpyderServerMessage] = []
+    @State private var links: [SharedLink] = []
+    @State private var finished: SearchInput?
+    private var input: SearchInput {
+        SearchInput(active: currentScope, query: query.trimmingCharacters(in: .whitespacesAndNewlines), mode: mode, rows: history)
+    }
+
+    // One detector per pass. Avoid doing a complete detector pass in both
+    // isEmpty and ForEach, and discard results if the visible snapshot changes.
+    private nonisolated static func findLinks(_ rows: [SpyderServerMessage], term: String) async throws -> [SharedLink] {
+        let detector = try NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+        var output: [SharedLink] = []
+        for message in rows where message.verified && !message.text.hasPrefix("spyder:") {
+            try Task.checkCancellation()
+            let text = message.text
+            let matches = detector.matches(in: text, range: NSRange(text.startIndex..., in: text))
+            for (index, match) in matches.enumerated() {
                 guard let url = match.url, SpyderMessengerTimeline.isWebLink(url),
-                      term.isEmpty || url.absoluteString.localizedCaseInsensitiveContains(term) else { return nil }
-                return SharedLink(id: message.id + ":" + String(index), messageID: message.id, url: url)
+                      term.isEmpty || url.absoluteString.localizedCaseInsensitiveContains(term) else { continue }
+                output.append(SharedLink(id: message.id + ":" + String(index), messageID: message.id, url: url))
             }
         }
+        return output
     }
+    private nonisolated static func findMessages(_ rows: [SpyderServerMessage], term: String) async throws -> [SpyderServerMessage] {
+        guard !term.isEmpty else { return [] }
+        var output: [SpyderServerMessage] = []
+        for message in rows {
+            try Task.checkCancellation()
+            if message.verified && message.text.localizedCaseInsensitiveContains(term) { output.append(message) }
+        }
+        return output
+    }
+    @State private var failed = false
     static func safePreview(_ message: SpyderServerMessage) -> String {
         guard message.verified else { return "" }
         return message.text
     }
 
     var body: some View {
-        NavigationStack {
+        let request = input
+        return NavigationStack {
             List {
                 Picker("Содержимое переписки", selection: $mode) {
                     Text("Сообщения").tag(Mode.messages)
                     Text("Ссылки").tag(Mode.links)
                 }.pickerStyle(.segmented).listRowBackground(Color.clear)
-                if mode == .links {
+                if finished != request {
+                    ProgressView(sidText("Поиск…", "Searching…", "Qidirilmoqda…"))
+                } else if failed {
+                    Text(sidText("Не удалось найти ссылки. Попробуй ещё раз.", "Link search failed. Try again.", "Havolalar topilmadi. Qayta urining."))
+                } else if mode == .links {
                     Section {
                         if links.isEmpty {
                             ContentUnavailableView("Нет ссылок", systemImage: "link", description: Text("Здесь появятся веб-ссылки из загруженных проверенных сообщений."))
@@ -101,6 +131,27 @@ struct SpyderMessengerHistoryView: View {
                     }
                 }
             }
+            .task(id: request) {
+                finished = nil; failed = false; results = []; links = []
+                guard currentScope else { return }
+                do {
+                    if !request.query.isEmpty { try await Task.sleep(for: .milliseconds(150)) }
+                    switch request.mode {
+                    case .messages:
+                        let found = try await Self.findMessages(request.rows, term: request.query)
+                        guard currentScope, !Task.isCancelled, input == request else { return }
+                        results = found
+                    case .links:
+                        let found = try await Self.findLinks(request.rows, term: request.query)
+                        guard currentScope, !Task.isCancelled, input == request else { return }
+                        links = found
+                    }
+                    finished = request
+                } catch {
+                    guard currentScope, !Task.isCancelled, input == request else { return }
+                    failed = true; finished = request
+                }
+            }
             .navigationTitle("Поиск в чате")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Сообщения и ссылки")
@@ -119,5 +170,8 @@ struct SpyderMessengerHistoryView: View {
         guard currentScope, history.contains(where: { $0.id == id }) else { return }
         onSelect(id); close()
     }
-    private func close() { query = ""; pendingURL = nil; dismiss() }
+    private func close() {
+        owner = nil; server = nil; query = ""; pendingURL = nil
+        links = []; results = []; finished = nil; dismiss()
+    }
 }

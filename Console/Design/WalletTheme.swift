@@ -3,6 +3,21 @@ import UIKit
 
 // Spyder 2.0 adaptive palette; QR codes and fixed brand artwork keep their own contrast.
 enum WalletTheme {
+    // Message content stays matte even when system controls use glass.
+    enum Conversation {
+        static let bubble: CGFloat = 19
+        static let joint: CGFloat = 6
+        static let inset: CGFloat = 12
+        static let hitTarget: CGFloat = 44
+        static let outgoing = Color(red: 0.15, green: 0.15, blue: 0.16)
+        static let onOutgoing = Color.white
+        static let secondaryOnOutgoing = Color.white.opacity(0.80)
+        static let metadata = Font.caption.monospacedDigit()
+        static func interaction(reduced: Bool) -> Animation? {
+            reduced ? nil : .snappy(duration: 0.22, extraBounce: 0)
+        }
+    }
+
     static let pageInset: CGFloat = 20
     static let cornerRadius: CGFloat = 28
     static let financialCardRadius: CGFloat = 18
