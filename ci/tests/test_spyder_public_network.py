@@ -136,6 +136,7 @@ class PublicNetworkTests(unittest.TestCase):
             with self.assertRaises(public.Refused):
                 self.authorize(raw, self.sign(raw))
         for raw in (self.raw.replace(b"/dns4/relay.spyder-qa.org", b"/ip4/127.0.0.1"),
+                    encoded(dict(self.network, pilot_topology="single-vps-v1")),
                     encoded(dict(self.network, pilot_services={}))):
             with self.assertRaises(public.Refused):
                 self.authorize(raw, self.sign(raw))

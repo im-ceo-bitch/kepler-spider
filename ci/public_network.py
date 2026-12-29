@@ -85,7 +85,7 @@ def check_config(raw, authority):
     require(anchor == expected and validators['chain_id'] == anchor['chain_id']
             and validators['genesis_hash'] == anchor['genesis_hash'],
             'Chain, genesis or consensus commitment differs from independent pin')
-    require('pilot_services' not in cfg, 'Pilot operator settings cannot be distributed')
+    require('pilot_services' not in cfg and 'pilot_topology' not in cfg, 'Pilot operator settings cannot be distributed')
     members = validators['members']
     require(type(members) is list and 1 <= len(members) <= 128, 'Invalid validator count')
     keys = [row['public_key'] for row in members]

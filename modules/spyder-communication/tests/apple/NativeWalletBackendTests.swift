@@ -89,6 +89,10 @@ private actor HostDouble {
         switch op {
         case "own_name": value = "owner.spyder"
         case "chain_height": value = 1
+        case "refresh_chain":
+            precondition(p["evidence"] as? [String] == ["proof-2", "proof-3"])
+            precondition(p["snapshot"] as? String == "snapshot-3")
+            value = !wrongOwner
         case "resolve": value = p["name"] as? String == "owner" && !wrongOwner ? own : (resolvedOwner ?? remote)
         case "search": value = [["name":"alex", "record":["identity_id":remote, "retired_at":NSNull()]], ["name":"alex-old", "record":["identity_id":remote, "retired_at":1]]]
         case "install_peer":
@@ -921,7 +925,66 @@ private actor HostDouble {
         print("PASS native event fan-out, bounded burst, idle, resubscription and lock")
     }
 
+    @MainActor private static func pilotRefresh() async throws {
+        let host = HostDouble()
+        let backend = try await make(host)
+        defer { backend.lock() }
+        let source = try SpyderIdentityProofSource(origin: URL(string: "https://pilot.invalid")!) { url, _ in
+            if url.lastPathComponent == "snapshot" {
+                return try JSONSerialization.data(withJSONObject: ["height":3, "proof_required":true, "snapshot":"snapshot-3"])
+            }
+            return Data(("proof-" + url.lastPathComponent).utf8)
+        }
+        try backend.maintainPilot(sources: [source], signed: Data("{}".utf8))
+        let before = await host.commands
+        try await backend.refreshPilotIfDue()
+        let initial = await host.commands
+        precondition(before == initial)
+        try await backend.refreshPilotIfDue(force: true)
+        let retained = await host.commands
+        precondition(retained == initial + ["chain_height", "refresh_chain"])
+        await host.setWrongOwner()
+        do {
+            try await backend.refreshPilotIfDue(force: true)
+            preconditionFailure("changed owner restored")
+        } catch {}
+        let denied = await host.commands
+        precondition(denied == retained + ["chain_height", "refresh_chain", "resolve"])
+        print("PASS live proof refresh without transient disconnect and no reinstall for changed owner")
+    }
+
+    @MainActor private static func pilotPublication() async throws {
+        let backend = try await make(HostDouble())
+        let origin = URL(string: "https://pilot.invalid")!
+        let body = Data("public binding".utf8)
+        let (events, stream) = AsyncStream.makeStream(of: String.self)
+        backend.publishPilotBinding(body, origin: origin) { url, sent in
+            precondition(url.absoluteString == "https://pilot.invalid/v1/messenger/devices" && sent == body)
+            stream.yield("start")
+            do {
+                try await Task.sleep(nanoseconds: 10_000_000_000)
+            } catch {
+                stream.yield("cancel")
+                throw error
+            }
+            preconditionFailure("publication survived wallet lock")
+        }
+        var state = events.makeAsyncIterator()
+        let first = await state.next()
+        precondition(first == "start")
+        backend.lock()
+        let last = await state.next()
+        precondition(last == "cancel")
+        backend.publishPilotBinding(body, origin: origin) { _, _ in
+            preconditionFailure("publication scheduled while locked")
+        }
+        await Task.yield()
+        stream.finish()
+    }
+
     @MainActor static func main() async throws {
+        try await pilotPublication()
+        try await pilotRefresh()
         try await identityContinuity()
         try await withdrawnRequest()
         try await pendingDuringRestore()

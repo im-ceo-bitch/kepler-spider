@@ -14,6 +14,13 @@ if [[ "$mode" == rust ]]; then
   cargo test --manifest-path "$module/Cargo.toml" --locked --no-default-features --features transport,signal-lab,server-fixtures --test binding
   cargo test --manifest-path "$module/Cargo.toml" --locked --no-default-features --features transport,signal-lab --tests
   cargo test --manifest-path "$module/Cargo.toml" --locked --no-default-features --features transport --bin spyder-push
+  if [[ "$(uname -s)" == Linux ]]; then
+    cargo test --manifest-path "$chain/Cargo.toml" --locked --lib bft_runtime::pilot
+    cargo test --manifest-path "$module/Cargo.toml" --locked --no-default-features --features transport,server-fixtures --bin spyder-directory --bin spyder-probe
+    cargo build --manifest-path "$module/Cargo.toml" --locked --no-default-features --features transport,pilot-validator --bins
+    cargo build --manifest-path "$module/Cargo.toml" --locked --no-default-features --features transport,server-fixtures --example pilot-fixture
+    python3 -B deploy/messenger/pilot_smoke.py --bin-dir "${CARGO_TARGET_DIR:-$module/target}/debug"
+  fi
   exit 0
 fi
 [[ "$mode" == local ]] || { echo 'Usage: verify_messenger_testflight.sh [local|rust]'; exit 64; }

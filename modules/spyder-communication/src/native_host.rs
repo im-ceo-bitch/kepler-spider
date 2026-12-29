@@ -47,6 +47,7 @@ struct InboxTarget { peer: String, handle: String }
 #[serde(tag="op",rename_all="snake_case",deny_unknown_fields)]
 enum Command {
     UpdateChain { evidence:Vec<String>, snapshot:String },
+    RefreshChain { evidence:Vec<String>, snapshot:String },
     FollowChain { evidence:Vec<String> },
     ChainHeight {},
     NetworkReconnected {},
@@ -313,8 +314,12 @@ impl Host {
     async fn command(&mut self,c:Command)->R<Value>{
         let policy = self.policy();
         let t = policy.now_ms;
-        self.expire_owner(policy);
-        self.check_calls(t);
+        // An invalid refresh must leave all host state untouched. A valid one
+        // checks expiry as part of the atomic re-verification below.
+        if !matches!(&c, Command::RefreshChain { .. }) {
+            self.expire_owner(policy);
+            self.check_calls(t);
+        }
         let v=match c {
             Command::UpdateChain { evidence, snapshot } => {
                 let height = self.engine.chain_height();
@@ -323,6 +328,14 @@ impl Host {
                 // A failed update leaves the last verified state untouched.
                 if self.engine.chain_height() != height { self.clear_verified_state(); }
                 json!(null)
+            }
+            Command::RefreshChain { evidence, snapshot } => {
+                let retained = self.engine.refresh_chain(
+                    &evidence.into_iter().map(String::into_bytes).collect::<Vec<_>>(),
+                    snapshot.into_bytes(), policy,
+                )?;
+                if !retained { self.clear_verified_state(); }
+                json!(retained)
             }
             Command::FollowChain { evidence } => {
                 let height = self.engine.follow_chain(&evidence.into_iter().map(String::into_bytes).collect::<Vec<_>>(), policy)?;

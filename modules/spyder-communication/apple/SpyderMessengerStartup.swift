@@ -51,6 +51,7 @@ import SpyderCore
                 let next = try JSONDecoder().decode(SpyderCheckpointRecord.self, from: data)
                 try checkpoints.persistVerified(next, floor: floor, requireExisting: saved != nil)
             }, stillUnlocked: stillUnlocked, listenAddresses: config.listen_addresses,
+            publicationOrigin: config.pilotPublicationOrigin,
             directory: { name, identity in try await peers.lookup(name: name, identity: identity) })
     }
 }

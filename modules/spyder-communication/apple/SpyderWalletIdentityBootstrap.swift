@@ -14,12 +14,12 @@ import SpyderCore
                                  sources: [SpyderIdentityProofSource],
                                  persistCheckpoint: @escaping @Sendable (Data) throws -> Void,
                                  stillUnlocked: @escaping @MainActor () -> Bool,
-                                 listenAddresses: [String] = [], directory: @escaping SpyderNativeWalletBackend.PeerDirectory) async throws -> any SpyderMessengerCandidateBackend {
+                                 listenAddresses: [String] = [], publicationOrigin: URL? = nil, directory: @escaping SpyderNativeWalletBackend.PeerDirectory) async throws -> any SpyderMessengerCandidateBackend {
         try await SpyderMessengerCandidateRegistry.provision(expectedIdentity: identity, stillUnlocked: stillUnlocked) {
             try await start(config: config, chain: chain, genesis: genesis, identity: identity, device: device,
                             name: name, databaseExists: databaseExists, allowCreate: allowCreate,
                             sources: sources, persistCheckpoint: persistCheckpoint, stillUnlocked: stillUnlocked,
-                            listenAddresses: listenAddresses, directory: directory)
+                            listenAddresses: listenAddresses, publicationOrigin: publicationOrigin, directory: directory)
         }
     }
     static func start(config: Data, chain: String, genesis: String, identity: String, device: String,
@@ -27,7 +27,7 @@ import SpyderCore
                       sources: [SpyderIdentityProofSource],
                       persistCheckpoint: @escaping @Sendable (Data) throws -> Void,
                       stillUnlocked: @escaping @MainActor () -> Bool,
-                      listenAddresses: [String] = [], directory: @escaping SpyderNativeWalletBackend.PeerDirectory) async throws -> SpyderNativeWalletBackend {
+                      listenAddresses: [String] = [], publicationOrigin: URL? = nil, directory: @escaping SpyderNativeWalletBackend.PeerDirectory) async throws -> SpyderNativeWalletBackend {
         guard SpyderMessengerCutoverPolicy.nativeLinked, stillUnlocked(), !Task.isCancelled else { throw SpyderMessengerCutoverPolicy.Failure.contextChanged }
         guard listenAddresses.count <= 8, listenAddresses.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 512 }) else {
             throw SpyderMessengerCutoverPolicy.Failure.unavailable
@@ -48,8 +48,9 @@ import SpyderCore
         do {
             try startup.check()
             let channel = host.walletChannel(startup: startup)
+            let signedLocal = try JSONEncoder().encode(signed)
             let backend = try await SpyderNativeWalletBackend.openSynchronized(channel:channel,name:name,identity:identity,
-                sources:sources,signedLocal:JSONEncoder().encode(signed),signalKey:material.signal_key,
+                sources:sources,signedLocal:signedLocal,signalKey:material.signal_key,
                 peerStore:SpyderKnownPeerKeychain.store(chain:chain,genesis:genesis,identity:identity,device:device),directory:directory)
             candidate = backend
             try startup.check()
@@ -62,6 +63,10 @@ import SpyderCore
                 }
             }
             try startup.finish()
+            if let publicationOrigin {
+                try backend.maintainPilot(sources: sources, signed: signedLocal)
+                backend.publishPilotBinding(signedLocal, origin: publicationOrigin)
+            }
             return backend
         } catch {
             candidate?.lock()

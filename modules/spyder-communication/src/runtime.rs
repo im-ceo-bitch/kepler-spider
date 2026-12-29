@@ -124,6 +124,70 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
         if self.node.checkpoint() != Some(checkpoint) { self.invalidate_authority(); }
         self.node=next;self.snapshot=Some(snapshot);Ok(())
     }
+    /// Keep a running wallet only when *every* endpoint independently passes
+    /// the new checkpoint. An invalid proof never touches the current state.
+    /// A valid revocation must advance durable state even if no route survives.
+    #[cfg(feature="signal-lab")]
+    pub(crate) fn refresh_chain(&mut self, evidence: &[Vec<u8>], snapshot: Vec<u8>,
+                                policy: FreshnessPolicy) -> R<bool> {
+        let mut next = self.node.clone();
+        if !evidence.is_empty() { next.follow_batch(evidence)?; }
+        let verify = binding::wallet_batch(&next, &snapshot, policy)?;
+        self.persist.persist(next.checkpoint().ok_or("no checkpoint")?)?;
+        // No actor suspension or network dispatch during staging/installation.
+        let retained = self.reverify_wallet(verify, policy);
+        self.node = next;
+        self.snapshot = Some(snapshot);
+        match retained {
+            Ok((local, peers)) => {
+                self.local = Some(local);
+                self.peers = peers;
+                Ok(true)
+            }
+            Err(_) => {
+                self.invalidate_authority();
+                Ok(false)
+            }
+        }
+    }
+
+    #[cfg(feature="signal-lab")]
+    fn reverify_wallet(&mut self, verify: impl Fn(&str, &SignedBinding) -> R<VerifiedBinding>,
+                       policy: FreshnessPolicy) -> R<(VerifiedBinding, HashMap<PeerId, VerifiedBinding>)> {
+        self.check_network_owner(policy)?;
+        let previous = self.node.verify_identity_snapshot(self.snapshot()?)?;
+        let height = self.node.height();
+        let renew = |old: &VerifiedBinding, peer: PeerId| -> R<VerifiedBinding> {
+            if old.height() != height || !old.usable_at(policy.now_ms) {
+                return Err("inactive endpoint".into());
+            }
+            // Names come from the previously authenticated registry, never a
+            // caller or directory. The new registry must resolve that exact
+            // active name to the same identity as the signed device binding.
+            let name = previous.active_name(&old.binding().identity_id)
+                .map_err(|e| e.to_string())?.ok_or("missing active name")?;
+            let current = verify(&name, old.signed())?;
+            if current.binding() != old.binding() || transport::peer_id(&current)? != peer {
+                return Err("endpoint changed".into());
+            }
+            Ok(current)
+        };
+        let local = renew(self.local.as_ref().ok_or("local proof missing")?, *self.swarm.local_peer_id())?;
+        let b = local.binding();
+        if !self.local_pin.as_ref().is_some_and(|(id, device, signal)|
+            id == &b.identity_id && device == &b.device_key && signal == &b.signal_identity) {
+            return Err("local pin mismatch".into());
+        }
+        self.messenger.verify_owner(&local)?;
+        let mut peers = HashMap::with_capacity(self.peers.len());
+        for (&peer, old) in &self.peers {
+            let current = renew(old, peer)?;
+            self.messenger.verify_contact(&local, &current, policy.now_ms)?;
+            peers.insert(peer, current);
+        }
+        Ok((local, peers))
+    }
+
     /// Verify and persist a bounded intermediate batch without trusting a snapshot.
     /// Invalidate all active proofs until the exact final snapshot is verified.
     /// This allows first sync from genesis without accepting stale identity data.

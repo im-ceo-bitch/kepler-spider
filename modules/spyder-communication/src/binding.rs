@@ -62,12 +62,16 @@ impl Binding {
 }
 /// Not deserializable: minted only by verification against a trusted Light Node.
 #[derive(Clone, Debug)]
-pub struct VerifiedBinding { binding: Binding, height: u64, usable_until_ms: u64 }
+pub struct VerifiedBinding { signed: std::sync::Arc<SignedBinding>, height: u64, usable_until_ms: u64 }
 impl VerifiedBinding {
-    pub fn binding(&self) -> &Binding { &self.binding }
+    pub fn binding(&self) -> &Binding { &self.signed.binding }
+    // Recheck the original device signature on a new checkpoint. Never copy
+    // the height or extend the lease from an earlier verification result.
+    #[cfg(all(feature = "signal-lab", feature = "transport"))]
+    pub(crate) fn signed(&self) -> &SignedBinding { &self.signed }
     pub fn height(&self) -> u64 { self.height }
     pub fn usable_until_ms(&self) -> u64 { self.usable_until_ms }
-    pub fn usable_at(&self, now_ms: u64) -> bool { now_ms >= self.binding.issued_ms && now_ms < self.usable_until_ms }
+    pub fn usable_at(&self, now_ms: u64) -> bool { now_ms >= self.binding().issued_ms && now_ms < self.usable_until_ms }
 }
 pub fn verify(node: &LightNode, snapshot: &[u8], signed: &SignedBinding, expected_identity: &str, role: DeviceRole, policy: FreshnessPolicy) -> Result<VerifiedBinding, String> {
     verify_enrolled(node, Enrollment::Snapshot(snapshot), signed, expected_identity, role, policy)
@@ -120,5 +124,5 @@ fn verify_enrolled(node: &LightNode, enrollment: Enrollment<'_>, signed: &Signed
     // No claim that the proof is the live tip. Refresh after reconnect/revocation.
     let usable_until_ms = b.expires_ms.min(c.timestamp_ms.saturating_add(policy.max_age_ms));
     if usable_until_ms <= policy.now_ms { return Err("proof expired".into()); }
-    Ok(VerifiedBinding { binding: b.clone(), height: c.height, usable_until_ms })
+    Ok(VerifiedBinding { signed: std::sync::Arc::new(signed.clone()), height: c.height, usable_until_ms })
 }

@@ -125,6 +125,11 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
     private var pathGeneration: UUID? = UUID()
     private static let restorationDelays: [Duration] = [.seconds(1), .seconds(5), .seconds(20)]
     private var closed = false
+    private var publication: Task<Void, Never>?
+    private var proofLoop: Task<Void, Never>?
+    private var renewing: Task<Void, Error>?
+    private var proofContext: (sync: SpyderIdentityProofSync, signed: Data)?
+    private var renewedAt = ContinuousClock.now
     private var watchers: [UUID: AsyncStream<Void>.Continuation] = [:]
     private var watcherTask: Task<Void, Never>?
     #if SPYDER_MESSENGER_V2 && SPYDER_MESSENGER_CALLS
@@ -260,6 +265,13 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
     func wakeMailbox() async throws {
         try check()
         guard let generation = pathGeneration else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+        // Never gate reconnection on the availability of the directory.
+        // A stale native proof still rejects traffic independently.
+        if proofContext != nil, renewedAt.duration(to: .now) >= .seconds(160) {
+            try? await refreshPilotIfDue()
+            try check()
+            guard generation == pathGeneration else { throw CancellationError() }
+        }
         try await ack(["op":"mailbox_wake"])
         try check()
         guard generation == pathGeneration else { throw CancellationError() }
@@ -267,6 +279,13 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
     }
     func recoverNetwork() async throws {
         guard let generation = pathGeneration else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+        // Never gate reconnection on the availability of the directory.
+        // A stale native proof still rejects traffic independently.
+        if proofContext != nil, renewedAt.duration(to: .now) >= .seconds(160) {
+            try? await refreshPilotIfDue()
+            try check()
+            guard generation == pathGeneration else { throw CancellationError() }
+        }
         try await ack(["op":"network_reconnected"])
         try check()
         guard generation == pathGeneration else { throw CancellationError() }
@@ -1090,8 +1109,87 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
         watchers.removeValue(forKey: token)
         if watchers.isEmpty { watcherTask?.cancel(); watcherTask = nil }
     }
+    // Refresh before the pilot's 5-minute proof horizon. Keep the old session
+    // only when Rust has verified every binding against the fresh state.
+    func maintainPilot(sources: [SpyderIdentityProofSource], signed: Data) throws {
+        try check()
+        guard sources.count == 1, proofLoop == nil else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+        proofContext = (try SpyderIdentityProofSync(sources: sources, command: channel.command), signed)
+        renewedAt = .now
+        proofLoop = Task { @MainActor [weak self] in
+            var delay = 100
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                guard let self, !self.closed else { return }
+                guard self.pathGeneration != nil else { continue }
+                do {
+                    try await self.refreshPilotIfDue()
+                    delay = 100
+                } catch {
+                    delay = 20
+                }
+            }
+        }
+    }
+
+    func refreshPilotIfDue(force: Bool = false) async throws {
+        guard let context = proofContext else { return }
+        try check()
+        if let renewing { return try await renewing.value }
+        guard force || renewedAt.duration(to: .now) >= .seconds(80) else { return }
+        let task = Task { @MainActor [weak self] in
+            let retained = try await context.sync.refresh()
+            guard let self else { throw CancellationError() }
+            try self.check()
+            if !retained {
+                // Persistent conversations, pins and local drafts survive.
+                // Old in-memory routes can no longer authorize any request.
+                self.restoration?.cancel()
+                for task in self.routeUpdates.values { task.cancel() }
+                self.peers.removeAll()
+                self.admitting.removeAll()
+                self.notify()
+                let name = try SpyderMessengerCutoverPolicy.name(self.own.username ?? "", prefix: false)
+                let owner: String = try await self.call(["op":"resolve", "name":name])
+                guard owner == self.own.id else { throw SpyderMessengerCutoverPolicy.Failure.contextChanged }
+                try await self.ack(["op":"install_local", "identity":owner, "signed":try Self.object(context.signed)])
+                self.retryKnownContacts(immediately: true)
+            }
+            self.renewedAt = .now
+        }
+        renewing = task
+        defer { renewing = nil }
+        try await task.value
+    }
+
+    // Only a verified, already installed public binding goes to the pilot.
+    // Publication cannot delay local chat startup, enrollment or proof sync.
+    func publishPilotBinding(_ signed: Data, origin: URL,
+                             submit: @escaping @Sendable (URL, Data) async throws -> Data = {
+                                 try await SpyderBoundedProofHTTP.submit($0, body: $1)
+                             }) {
+        guard !closed, origin.scheme == "https", !signed.isEmpty, signed.count <= 4096 else { return }
+        let url = origin.appendingPathComponent("v1/messenger/devices")
+        publication?.cancel()
+        publication = Task { @MainActor [weak self] in
+            for delay in [0, 2, 10, 45] {
+                if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000) }
+                guard self?.closed == false, !Task.isCancelled else { return }
+                do {
+                    let receipt = try await submit(url, signed)
+                    if let value = try? JSONDecoder().decode([String: Bool].self, from: receipt),
+                       value == ["ok": true] { return }
+                } catch is CancellationError { return }
+                catch { continue }
+            }
+        }
+    }
+
     func lock() {
         guard !closed else { return }; closed = true
+        publication?.cancel(); publication = nil
+        proofLoop?.cancel(); proofLoop = nil
+        renewing?.cancel(); renewing = nil; proofContext = nil
         #if SPYDER_MESSENGER_V2 && SPYDER_MESSENGER_CALLS
         foregroundCalls?.shutdown(); foregroundCalls = nil
         #endif

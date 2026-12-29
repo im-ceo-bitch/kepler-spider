@@ -572,6 +572,49 @@ fn recovery_revokes_a_pending_sender_before_resume() {
 }
 
 #[test]
+fn refresh_chain_keeps_a_live_session_only_until_verified_revocation() {
+    let a = Device::new("alice", 31);
+    let b = Device::new("boris", 41);
+    let mut registry = Names::new(&a, &b);
+    let Delivery { mut alice, mut boris, rows, .. } = first_delivery(&registry, &a, &b);
+    boris.call(json!({"op":"resolve_request","peer":a.peer(),"handle":rows[0]["handle"],"decision":"accept"}));
+    let chat = json!({"op":"conversation","peer":b.peer()});
+    let handle = alice.call(chat.clone());
+    let old = registry.snapshot();
+    assert_eq!(alice.call(json!({"op":"refresh_chain","evidence":[],"snapshot":old})), true);
+
+    registry.advance(vec![]);
+    let wrong = json!({"op":"refresh_chain","evidence":&registry.evidence[3..],"snapshot":old});
+    assert_eq!(alice.invoke(&wrong)["ok"], false);
+    assert_eq!(alice.call(json!({"op":"chain_height"})), 3);
+    assert_eq!(a.checkpoint.lock().unwrap().as_ref().unwrap()["height"], 3);
+    assert_eq!(alice.call(chat.clone()), handle);
+
+    let refresh = json!({"op":"refresh_chain","evidence":&registry.evidence[3..],"snapshot":registry.snapshot()});
+    assert_eq!(alice.call(refresh.clone()), true);
+    assert_eq!(boris.call(refresh), true);
+    assert_eq!(alice.call(chat.clone()), handle);
+    assert_eq!(a.checkpoint.lock().unwrap().as_ref().unwrap()["height"], 4);
+    // No new installation, address hint or prekey exchange on either host.
+    answer(&mut alice, &mut boris);
+
+    let reg = registry.ledger.identity_registry().unwrap();
+    let revoke = spider_chain::identity::device::revoke_device(
+        reg, &a.id(), &public_key(&a.device), &a.controller, 10,
+    ).unwrap();
+    registry.advance(vec![revoke]);
+    let refresh = json!({"op":"refresh_chain","evidence":&registry.evidence[4..],"snapshot":registry.snapshot()});
+    assert_eq!(alice.call(refresh.clone()), false);
+    assert_eq!(boris.call(refresh), false);
+    assert_eq!(alice.invoke(&chat)["ok"], false);
+    assert_eq!(boris.invoke(&json!({"op":"mailbox_wake"}))["ok"], false);
+    assert_eq!(b.checkpoint.lock().unwrap().as_ref().unwrap()["height"], 5);
+    assert_eq!(boris.call(json!({"op":"refresh_chain","evidence":[],"snapshot":registry.snapshot()})), false);
+    boris.call(json!({"op":"install_local","identity":b.id(),"signed":b.signed(&registry)}));
+    assert_eq!(boris.invoke(&json!({"op":"conversation","peer":a.peer()}))["ok"], false);
+}
+
+#[test]
 fn checkpoint_refresh_drops_activity_and_requires_fresh_routes() {
     let a = Device::new("alice", 31);
     let b = Device::new("boris", 41);
