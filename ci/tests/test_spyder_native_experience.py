@@ -15,9 +15,20 @@ QA = ROOT / "qa/NativeExperience"
 class NativeExperience(unittest.TestCase):
     def test_ui_route_matches_accessibility_identifiers(self):
         test = (QA / "SpyderEntryUITests.swift").read_text()
-        source = (ROOT / "Console/Features/Onboarding/WalletOnboardingView.swift").read_text()
-        for identifier in set(re.findall(r'"(entry\.\w+)"', test)):
+        screens = ROOT / "Console/Features/Onboarding"
+        source = "\n".join((screens / name).read_text() for name in
+                           ("WalletOnboardingView.swift", "SpyderFirstProfileView.swift"))
+        identifiers = set(re.findall(r'"(entry\.\w+)"', test))
+        self.assertTrue({"entry.create", "entry.existing", "entry.username", "entry.preview", "entry.localCreate",
+                         "entry.back", "entry.acceptTerms", "entry.keychain", "entry.recoverWords"} <= identifiers)
+        for identifier in identifiers:
             self.assertIn(f'accessibilityIdentifier("{identifier}")', source)
+        self.assertNotIn("entry.recovery", test)
+        self.assertIn('field.typeText("admin")', test)
+        self.assertIn('"adminqa.spyder"', test)
+        self.assertIn("assertNoWebSignIn()", test)
+        self.assertEqual(set(re.findall(r'tap\("(entry\.[^"]+)"\)', test)),
+                         {"entry.create", "entry.existing", "entry.localCreate", "entry.back", "entry.recoverWords"})
         self.assertNotIn('tap("entry.acceptTerms")', test)
         self.assertNotIn('tap("entry.keychain")', test)
         subprocess.run(["bash", "-n", str(QA / "simulator.sh")], check=True)

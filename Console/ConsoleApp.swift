@@ -1,22 +1,15 @@
 import SwiftUI
-import NativeSplashKit
 
 @main
-struct ConsoleApp: App {
+@MainActor struct ConsoleApp: App {
     @UIApplicationDelegateAdaptor(SpyderPushAppDelegate.self) private var pushDelegate
     @AppStorage("spyder.wallet.appearance") private var appearance = WalletAppearance.system.rawValue
     @AppStorage("spyder.wallet.language") private var language = SpiderGenesisPolicy.systemLanguage
     @AppStorage(SpiderGenesisPolicy.pendingKey) private var genesisPending = ""
     @AppStorage(SpiderGenesisPolicy.deferredKey) private var genesisDeferred = ""
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage(SpyderMotionKeys.accent) private var signalAccent = SpyderSignalAccent.red.rawValue
-    @AppStorage(SpyderMotionKeys.enabled) private var motionEnabled = true
-    @AppStorage(SpyderMotionKeys.introSeen) private var introSeen = false
-    @State private var showingBrand = false
-    // Fixed for this process launch: do not remount the wallet or replay the splash
-    // when authentication, settings or scenePhase changes.
-    @State private var startupMotion: SpyderLaunchMotion?
-    @State private var externalInvite: SpyderPendingIdentityInvite?
+    private let launchMark = SpyderLaunchMark()
+    @State private var enrollment: SpyderEnrollmentRequest?
+    @State private var externalInvite = SpyderLaunchInvitation()
 
     init() {
         PassTemporaryMedia.cleanStale()
@@ -30,14 +23,6 @@ struct ConsoleApp: App {
             }
             defaults.set(true, forKey: SpyderMotionKeys.nativeSplashMigrated)
         }
-        let choice = SpyderLaunchMotion(rawValue: defaults.string(forKey: SpyderMotionKeys.launch) ?? "") ?? .signature
-        let enabled = defaults.object(forKey: SpyderMotionKeys.enabled) as? Bool ?? true
-        let everyTime = defaults.object(forKey: SpyderMotionKeys.launchEveryTime) as? Bool ?? true
-        let seenKey = choice == .signature ? SpyderMotionKeys.nativeSplashSeen : SpyderMotionKeys.introSeen
-        let play = enabled && choice != .simple && (everyTime || !defaults.bool(forKey: seenKey))
-        _startupMotion = State(initialValue: play ? choice : nil)
-        _showingBrand = State(initialValue: play && choice != .signature)
-        if play && choice == .signature { defaults.set(true, forKey: seenKey) }
     }
     @StateObject private var walletAccess = WalletAccess()
     @StateObject private var spyderChat = SpyderChatStore()
@@ -59,7 +44,7 @@ struct ConsoleApp: App {
     private var safeRoute: some View {
         Group {
             switch WalletSessionPolicy.route(hasWallet: walletAccess.hasWallet, unlocked: walletAccess.unlocked, finishingSetup: walletAccess.finishingSetup) {
-            case .onboarding: WalletOnboardingView()
+            case .onboarding: WalletOnboardingView(enrollment: $enrollment)
             case .unlock: WalletUnlockView()
             case .home:
 #if SPYDER_MESSENGER_V2
@@ -70,7 +55,7 @@ struct ConsoleApp: App {
                 switch destination {
                 case .genesis:
                     if let ticket, genesisPending == ticket.rootAccountID {
-                        SpiderGenesisView(ticket: ticket).id(ticket.rootAccountID)
+                        SpiderGenesisView(ticket: ticket, enrollment: enrollment).id(ticket)
                     }
                 case .localHome, .registeredHome:
                     SpyderIdentityOnlyRootView(externalInvite: $externalInvite)
@@ -87,37 +72,47 @@ struct ConsoleApp: App {
         .environmentObject(spyderChat)
     }
 
-    @ViewBuilder private var launchRoot: some View {
-        if startupMotion == .signature {
-            // WalletAccess already selects a safe login/unlock/home route synchronously.
-            // Never wait for or change authentication as part of this animation.
-            SignatureHeaderDockHost(ready: true, aspectRatio: 1,
-                                    background: WalletTheme.canvas, accessibilityLabel: "Spyder", maximumMarkWidth: 112) {
-                SpyderSpiderLogo()
-            } content: { safeRoute }
-        } else {
-            ZStack {
-                safeRoute.opacity(showingBrand ? 0 : 1)
-                    .allowsHitTesting(!showingBrand).accessibilityHidden(showingBrand)
-                if showingBrand, let startupMotion {
-                    SpyderBrandHandoff(motion: startupMotion,
-                        accent: SpyderSignalAccent(rawValue: signalAccent) ?? .red,
-                        onSkip: { showingBrand = false })
-                    .transition(.opacity).zIndex(1)
-                }
+    // The same authenticated route stays mounted throughout the launch.
+    // Only the existing decorative logo can animate. No full-screen handoff.
+    @ViewBuilder private var invitationNotice: some View {
+        if (!walletAccess.hasWallet || walletAccess.unlocked),
+           externalInvite.issue != nil || externalInvite.waiting {
+            let needsRegistration = walletAccess.sessionReady && !genesisPending.isEmpty && genesisDeferred == genesisPending
+            let connected = genesisPending.isEmpty && !SpiderGenesisPolicy.registrationPending()
+                && spyderChat.isCandidateReady(for: walletAccess.identityTicket)
+            if !connected || externalInvite.held || externalInvite.issue != nil {
+                SpyderInvitationNotice(invitation: $externalInvite, connected: connected, needsRegistration: needsRegistration)
             }
         }
     }
 
     var body: some Scene {
         WindowGroup {
-            launchRoot
+            safeRoute
+            .environment(\.spyderLaunchMark, launchMark)
+            .safeAreaInset(edge: .top, spacing: 0) { invitationNotice }
+            .spyderConcealWhenInactive()
             .preferredColorScheme(preferredScheme)
             .environment(\.locale, Locale(identifier: language))
             .tint(WalletTheme.ink)
             .onOpenURL { url in
-                guard let invite = SpyderIdentityInvite.parse(url.absoluteString) else { return }
-                externalInvite = SpyderPendingIdentityInvite(invite: invite)
+                guard url.scheme?.lowercased() == "spyder", url.host?.lowercased() == "contact" else { return }
+                launchMark.end()
+                guard let invite = SpyderIdentityInvite.parse(url.absoluteString) else {
+                    externalInvite.discard(.invalid)
+                    return
+                }
+                externalInvite.receive(invite, ticket: walletAccess.identityTicket)
+            }
+            .task(id: externalInvite.expiresAt) {
+                guard let expiry = externalInvite.expiresAt else { return }
+                let remaining = min(600, max(0, expiry.timeIntervalSinceNow))
+                do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
+                guard !Task.isCancelled, externalInvite.expiresAt == expiry else { return }
+                externalInvite.discard(.expired)
+            }
+            .onChange(of: walletAccess.identitySessionEpoch) { _, _ in
+                externalInvite.reconcile(ticket: walletAccess.identityTicket)
             }
 #if SPYDER_MESSENGER_V2
             .onChange(of: authorizedCandidateTicket) { _, _ in
@@ -186,16 +181,50 @@ struct ConsoleApp: App {
                     guard !Task.isCancelled, genesisPending.isEmpty, !SpiderGenesisPolicy.registrationPending(),
                           walletAccess.isCurrentIdentity(ticket, active: scenePhase == .active) else { return }
                     if !spyderChat.isCandidateReady(for: ticket) { spyderChat.requestCandidateRestart() }
+                    else if spyderChat.recoveryFailed && !spyderChat.pathUnavailable {
+                        await spyderChat.recoverConnection(for: ticket)
+                    }
                 }
             }
-            .task(id: scenePhase == .active) {
-                guard scenePhase == .active else { return }
+            .task(id: scenePhase == .active ? desiredCandidateTicket : nil) {
+                guard scenePhase == .active, let ticket = desiredCandidateTicket else { return }
+                spyderChat.synchronizeCandidateSession(ticket)
                 await spyderChat.resumeCandidatePushRegistration()
+                while !Task.isCancelled, walletAccess.isCurrentIdentity(ticket, active: scenePhase == .active) {
+                    do { try await Task.sleep(for: .seconds(20)) } catch { return }
+                    guard !Task.isCancelled, walletAccess.isCurrentIdentity(ticket, active: scenePhase == .active),
+                          !spyderChat.pathUnavailable else { continue }
+                    if spyderChat.pushEnabled && !spyderChat.candidateAPNsTokenReady {
+                        await spyderChat.resumeCandidatePushRegistration()
+                    } else if spyderChat.hasPushGateway {
+                        await spyderChat.syncDelivery()
+                    }
+                }
+            }
+            .task(id: "connectivity-\(scenePhase == .active)-\(walletAccess.identitySessionEpoch)-\(spyderChat.candidateMessageEpoch ?? -1)-\(genesisPending.isEmpty)") {
+                guard scenePhase == .active, let ticket = desiredCandidateTicket else { return }
+                var changes = SpyderPathChanges()
+                for await path in SpyderPathChanges.events() {
+                    guard !Task.isCancelled, walletAccess.isCurrentIdentity(ticket, active: scenePhase == .active),
+                          desiredCandidateTicket == ticket else { return }
+                    spyderChat.updateNetworkPath(offline: path == .offline)
+                    let ready = spyderChat.isCandidateReady(for: ticket)
+                    if changes.observe(path, running: ready) {
+                        await spyderChat.recoverConnection(for: ticket)
+                        guard !Task.isCancelled, walletAccess.isCurrentIdentity(ticket, active: scenePhase == .active) else { return }
+                        await spyderChat.syncDelivery()
+                    }
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .spyderChatWakeRequested)) { _ in
+                guard scenePhase == .active, let ticket = desiredCandidateTicket, spyderChat.canOpenNotification(ticket) else { return }
+                Task { await spyderChat.recoverConnection(for: ticket) }
             }
 #endif
             .onChange(of: walletAccess.unlocked) { _, unlocked in
                 if !unlocked {
-                    externalInvite = nil
+                    enrollment?.cancel(); enrollment = nil
+                    externalInvite.interrupt()
                     if spyderChat.usesCandidateEvents { spyderChat.synchronizeCandidateSession(nil) }
                     else {
                         SpyderMessengerCandidateRegistry.lock()
@@ -206,7 +235,9 @@ struct ConsoleApp: App {
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { walletAccess.resumeAfterBackground() }
                 if phase == .background {
-                    externalInvite = nil
+                    launchMark.end()
+                    enrollment?.cancel(); enrollment = nil
+                    externalInvite.interrupt()
                     walletAccess.suspendForBackground()
                     if spyderChat.usesCandidateEvents { spyderChat.synchronizeCandidateSession(nil) }
                     else {
@@ -214,16 +245,6 @@ struct ConsoleApp: App {
                         spyderChat.clearDecryptedCache()
                     }
                 }
-            }
-            .task {
-                guard showingBrand else { return }
-                let animation = startupMotion ?? .simple
-                let shouldPlay = motionEnabled && !reduceMotion && animation != .simple && animation != .signature
-                guard shouldPlay else { showingBrand = false; return }
-                introSeen = true
-                try? await Task.sleep(nanoseconds: UInt64(animation.duration * 1_000_000_000))
-                guard !Task.isCancelled, showingBrand else { return }
-                withAnimation(.easeInOut(duration: 0.18)) { showingBrand = false }
             }
         }
     }

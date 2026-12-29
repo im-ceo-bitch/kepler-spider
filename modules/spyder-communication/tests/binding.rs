@@ -15,7 +15,7 @@ use spider_chain::{
         DeviceRole, Operation, Payload, SignedOperation, VERSION,
     },
     ledger::{Asset, Genesis, Ledger},
-    light_node::{FreshnessPolicy, LightNode, TrustAnchor, BalanceSnapshot},
+    light_node::{FreshnessPolicy, LightNode, TrustAnchor},
     SPD,
 };
 use std::{
@@ -443,6 +443,76 @@ mod instant_messaging {
         assert_eq!(alice.due(&a,&b,20,10).unwrap().len(),1);
     }
     #[tokio::test]
+    async fn composer_retry_survives_restart_and_distinguishes_a_new_identical_message() {
+        use spyder_communication::messaging::{LocalChatChange, LocalChatState};
+        let old: LocalChatState = serde_json::from_str(
+            r#"{"pinned":false,"archived":false,"draft":"old","draft_reply":null}"#
+        ).unwrap();
+        assert_eq!(old.draft, "old");
+        assert!(old.draft_client_id.is_none());
+
+        let scratch = Scratch::new();
+        let (a, b) = bindings(&scratch);
+        let path = scratch.0.join("draft.db");
+        let mut app = open(&path, 7);
+        let handle = Messenger::conversation_handle(&a, &b, 14).unwrap();
+        let first = "12345678-1234-1234-1234-123456789abc";
+        let next = "ab".repeat(16);
+        let content = "send exactly once 🧭";
+        assert!(app.composer_draft(&b, &a, 15, &handle, text(content), first, false).is_err());
+        assert!(app.composer_draft(&a, &b, 15, &handle, text(content), "short", false).is_err());
+        let (empty, missing) = app.composer_draft(&a, &b, 15, &handle, text(content), first, true).unwrap();
+        assert!(missing.is_none() && empty.draft.is_empty());
+        let (draft, prior) = app.composer_draft(&a, &b, 15, &handle, text(content), first, false).unwrap();
+        assert!(prior.is_none());
+        assert_eq!(draft.draft_client_id.as_deref(), Some(first));
+        assert!(app.send_with_client_id(&FailSeal, &a, &b, 16, text(content), first).await.is_err());
+        drop(app);
+        let bytes = std::fs::read(&path).unwrap();
+        for needle in [content, first] {
+            assert!(!bytes.windows(needle.len()).any(|w| w == needle.as_bytes()));
+        }
+        let mut app = open(&path, 7);
+        let (draft, prior) = app.composer_draft(&a, &b, 17, &handle, text(content), &next, false).unwrap();
+        assert!(prior.is_none());
+        assert_eq!(draft.draft_client_id.as_deref(), Some(first));
+        assert!(app.due(&a, &b, 17, 10).unwrap().is_empty()); // recovery alone never submits
+        let event = app.send_with_client_id(&TestOnlySession, &a, &b, 18, text(content), first).await.unwrap();
+        drop(app); // caller never observes the durable commit
+        let mut app = open(&path, 7);
+        for check in [true, false] {
+            let (draft, prior) = app.composer_draft(&a, &b, 19, &handle, text(content), first, check).unwrap();
+            assert_eq!(prior.as_deref(), Some(event.id.as_str()));
+            assert!(draft.draft.is_empty() && draft.draft_client_id.is_none());
+        }
+        assert!(app.composer_draft(&a, &b, 19, &handle, text("other"), first, true).is_err());
+        let reply = Action::Text { text: content.into(), reply_to: Some(event.id.clone()) };
+        assert!(app.composer_draft(&a, &b, 19, &handle, reply.clone(), first, true).is_err());
+        assert_eq!(app.history_local(&handle, None, 10).unwrap().0.len(), 1);
+        let (draft, prior) = app.composer_draft(&a, &b, 20, &handle, text(content), &next, false).unwrap();
+        assert!(prior.is_none());
+        assert_eq!(draft.draft_client_id.as_deref(), Some(next.as_str()));
+        // A different action with identical text must not consume this attempt.
+        let forwarded = app.send_with_client_id(&TestOnlySession, &a, &b, 21, text(content), &"f".repeat(32)).await.unwrap();
+        assert_eq!(app.local_chat_state(&handle).unwrap().draft_client_id.as_ref(), Some(&next));
+        let second = app.send_with_client_id(&TestOnlySession, &a, &b, 22, text(content), &next).await.unwrap();
+        assert_ne!(event.id, second.id);
+        assert_ne!(forwarded.id, second.id);
+        assert_eq!(app.history_local(&handle, None, 10).unwrap().0.len(), 3);
+        assert_eq!(app.due(&a, &b, 23, 10).unwrap().len(), 3);
+        let rid = "2".repeat(32);
+        app.composer_draft(&a, &b, 24, &handle, reply.clone(), &rid, false).unwrap();
+        let edited = app.change_local_chat(&handle, LocalChatChange::Draft { text: "edited".into(), reply: None }).unwrap();
+        assert!(edited.draft_client_id.is_none());
+        app.composer_draft(&a, &b, 25, &handle, reply.clone(), &rid, false).unwrap();
+        app.hide_local(&handle, &event.id).unwrap();
+        assert!(app.local_chat_state(&handle).unwrap().draft_client_id.is_none());
+        assert!(app.composer_draft(&a, &b, 26, &handle, reply, &rid, false).is_err());
+        app.change_local_chat(&handle, LocalChatChange::BlockContact { value: true }).unwrap();
+        assert!(app.composer_draft(&a, &b, 27, &handle, text("cannot send"), &rid, false).is_err());
+    }
+
+    #[tokio::test]
     async fn failed_crypto_does_not_commit_history_and_reconnect_retries_once(){
         let scratch=Scratch::new();let(a,b)=bindings(&scratch);let ap=scratch.0.join("a.db");let mut alice=open(&ap,7);let ah=Messenger::conversation_handle(&a,&b,14).unwrap();
         assert!(alice.send(&FailSeal,&a,&b,15,text("must not persist")).await.is_err());drop(alice);let mut alice=open(&ap,7);assert!(alice.history_local(&ah,None,10).unwrap().0.is_empty());assert!(alice.due(&a,&b,16,10).unwrap().is_empty());
@@ -591,3 +661,7 @@ fn native_host_abi_open_command_close_and_reopen(){
     let n=unsafe{spyder_comm_host_command_v1(h,cmd.as_ptr(),cmd.len(),out.as_mut_ptr(),out.len())};assert!(n>0);assert_eq!(serde_json::from_slice::<serde_json::Value>(&out[..n as usize]).unwrap()["ok"],false); // no verified snapshot
     unsafe{spyder_comm_host_close_v1(h)};let h=open();assert!(!h.is_null());unsafe{spyder_comm_host_close_v1(h)};
 }
+
+#[cfg(all(feature = "signal-lab", feature = "transport"))]
+#[path = "fixtures/native_requests.rs"]
+mod native_requests;

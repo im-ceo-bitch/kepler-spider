@@ -65,54 +65,84 @@ struct SpyderNavigationButton: View {
     }
 }
 
-/// A static system launch screen hands off to this optional in-app animation.
-/// Financial pages remain accessible via a persistent skip control.
-struct SpyderBrandHandoff: View {
-    let motion: SpyderLaunchMotion
-    let accent: SpyderSignalAccent
-    let onSkip: () -> Void
+/// Shared by the existing welcome, unlock and root marks. Claiming a mark
+/// affects only its appearance, never the content or authorization beneath it.
+@MainActor final class SpyderLaunchMark {
+    private var policy = SpyderLaunchMarkPolicy()
 
+    func claim(reduceMotion: Bool, voiceOver: Bool) -> SpyderLaunchMotion? {
+        let defaults = UserDefaults.standard
+        let choice = SpyderLaunchMotion(rawValue: defaults.string(forKey: SpyderMotionKeys.launch) ?? "") ?? .signature
+        let enabled = defaults.object(forKey: SpyderMotionKeys.enabled) as? Bool ?? true
+        let everyTime = defaults.object(forKey: SpyderMotionKeys.launchEveryTime) as? Bool ?? false
+        let seenKey = choice == .signature ? SpyderMotionKeys.nativeSplashSeen : SpyderMotionKeys.introSeen
+        guard policy.claim(active: true, enabled: enabled, simple: choice == .simple, seen: defaults.bool(forKey: seenKey),
+                           repeatOnLaunch: everyTime, reduceMotion: reduceMotion, voiceOver: voiceOver,
+                           lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled) else { return nil }
+        defaults.set(true, forKey: seenKey)
+        return choice
+    }
+
+    func end() { policy.end() }
+}
+
+private struct SpyderLaunchMarkKey: EnvironmentKey {
+    static let defaultValue: SpyderLaunchMark? = nil
+}
+
+extension EnvironmentValues {
+    var spyderLaunchMark: SpyderLaunchMark? {
+        get { self[SpyderLaunchMarkKey.self] }
+        set { self[SpyderLaunchMarkKey.self] = newValue }
+    }
+}
+
+/// Animate inside the existing fixed-size logo. The native controls stay
+/// visible, hittable and in the accessibility tree from the first frame.
+@MainActor struct SpyderBrandHandoff: ViewModifier {
+    @Environment(\.spyderLaunchMark) private var launch
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.scenePhase) private var phase
+    @State private var motion: SpyderLaunchMotion?
+    @AppStorage(SpyderMotionKeys.accent) private var accentValue = SpyderSignalAccent.red.rawValue
+    var onAccent = false
 
-    var body: some View {
-        ZStack {
-            Color("SpyderLaunchCanvas").ignoresSafeArea()
-            VStack(spacing: 12) {
-                Spacer()
+    func body(content: Content) -> some View {
+        let active = phase == .active && !reduceMotion && !voiceOver
+        let style = active ? motion : nil
+        let tint = onAccent ? SpyderSignalAccent.white : (SpyderSignalAccent(rawValue: accentValue) ?? .red)
+        return content
+            .scaleEffect(style == .signature ? 0.92 : 1)
+            .opacity(style == .eye || style == .particles ? 0 : 1)
+            .overlay {
                 Group {
-                    if reduceMotion || motion == .simple {
-                        Image("SpyderLaunchLogo")
-                            .resizable().renderingMode(.template).scaledToFit()
-                            .foregroundStyle(accent.color)
-                            .frame(width: 166, height: 166)
-                    } else if motion == .particles {
-                        SpyderParticleLogoView(accent: accent, duration: motion.duration)
-                            .frame(width: 230, height: 230)
-                    } else {
-                        NativeEyeAnimationView(duration: motion.duration, repeats: false,
-                                               accent: accent)
-                            .frame(maxWidth: 345)
-                            .clipShape(RoundedRectangle(cornerRadius: 24))
+                    if style == .particles {
+                        SpyderParticleLogoView(accent: tint, duration: SpyderLaunchMotion.particles.duration)
+                    } else if style == .eye {
+                        NativeEyeAnimationView(duration: SpyderLaunchMotion.eye.duration, repeats: false, accent: tint)
                     }
                 }
-                Image("SpyderBrandText")
-                    .resizable().renderingMode(.template).scaledToFit()
-                    .foregroundStyle(WalletTheme.ink)
-                    .frame(width: 230, height: 74)
-                Spacer()
+                .clipped()
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
             }
-            .padding(.horizontal, 20)
-
-            VStack {
-                Spacer()
-                Button("Пропустить") { onSkip() }
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(WalletTheme.secondary)
-                    .frame(minWidth: 100, minHeight: 44)
-                    .padding(.bottom, 22)
+            .task(id: active) {
+                guard phase == .active, let launch else { motion = nil; return }
+                guard let choice = launch.claim(reduceMotion: reduceMotion, voiceOver: voiceOver), active else {
+                    motion = nil
+                    return
+                }
+                if choice == .signature {
+                    withAnimation(.easeOut(duration: 0.10)) { motion = choice }
+                } else {
+                    motion = choice
+                }
+                do {
+                    try await Task.sleep(for: .seconds(choice == .signature ? 0.10 : choice.duration))
+                    try Task.checkCancellation()
+                    withAnimation(.easeOut(duration: 0.18)) { motion = nil }
+                } catch { motion = nil }
             }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Заставка Spyder")
     }
 }

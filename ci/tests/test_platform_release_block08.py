@@ -85,8 +85,19 @@ class PlatformReleaseBlock08(unittest.TestCase):
         self.assertIn('handedOff = true; deferredAccount = ""; pendingAccount = ""', genesis)
         self.assertIn('deferredAccount = ticket.rootAccountID // Keep pendingAccount intact.', genesis)
         self.assertIn('chat.endCandidateSession(ticket: ticket)', genesis)
-        self.assertIn('SpyderIdentityProfilePolicy.saveGenesis', genesis)
-        self.assertIn('SpyderIdentityAvatarStore.prepare', genesis)
+        self.assertIn('SpyderIdentityProfilePolicy.saveGenesis(account: ticket.rootAccountID, expected: baseline', genesis)
+        self.assertNotIn('SpyderIdentityAvatarStore', genesis)
+        self.assertNotIn('PhotosPicker', genesis)
+        self.assertIn('SpyderIdentityAvatarStore.preparePhoto(', read('Console/Features/SpyderID/SpyderUnifiedIdentityView.swift'))
+        local = genesis.split('private func continueLocally()', 1)[1].split('private func handleConflict()', 1)[0]
+        self.assertNotIn('pendingAccount = ""', local)
+        self.assertLess(local.index('chat.endCandidateSession('), local.index('deferredAccount = ticket.rootAccountID'))
+        handoff = genesis.split('private func handOffIfReady()', 1)[1].split('private func load()', 1)[0]
+        for gate in ('phase == .active', 'completed == 6', 'access.isCurrentIdentity(ticket',
+                     'pendingAccount == ticket.rootAccountID', 'deferredAccount != ticket.rootAccountID',
+                     'chat.isCandidateReady(for: ticket)', 'chat.activePersonaID == ticket.identityID',
+                     'chat.myUsername == verifiedName'):
+            self.assertLess(handoff.index(gate), handoff.index('pendingAccount = ""'))
         self.assertIn('!SpiderGenesisPolicy.registrationPending()', read('Console/Security/SpyderUniversalAuthTransport.swift'))
 
     def test_privacy_resource_and_release_flags(self):

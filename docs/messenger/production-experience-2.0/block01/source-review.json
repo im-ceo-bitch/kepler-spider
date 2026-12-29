@@ -1,0 +1,107 @@
+{
+  "base_commit_zip_comment": "12fe6e66e1789b667a8faa56a119e2f786ae63f3",
+  "base_zip_sha256": "6df1be0cd1d0769a80e032eb0e4062f2717e221c232318a7d40db66ffb4366b9",
+  "block": 1,
+  "changes_before_after": {
+    "Console/ConsoleApp.swift": [
+      "441c8eaa76e7ac981bb72050c03580d89a1c8422b0d675e0186547be3ac75c89",
+      "97e3b069594ccb58bf369ded4d65b8756f25e80f455c5639120c6639f1c782a4"
+    ],
+    "Console/Features/Chats/SpyderCandidateChatsRoot.swift": [
+      "49e9cecaefc45e52184cc9b149a9dfa4e4bbf5ab99cc72602cbb59967aafeb2a",
+      "38e6bdbc6d834be87721260b01f1a6d63541a7e755c1f22d229b1628962bf012"
+    ],
+    "Console/Features/Onboarding/SpiderGenesisView.swift": [
+      "ddfe773e044b378e2c581ce5427ad3886c4ff3a788a4600a33dd6617c4bae1ac",
+      "470b1905d3b87dd0a7aede4ba055038553851c7cba6b6d7c4f1932d2713ec38c"
+    ],
+    "Console/Features/Onboarding/SpyderEnrollmentRequest.swift": [
+      null,
+      "901a2be7a33ca547e1bcdecdf6c46870ae152f2e494acadfc32ca84d488535bb"
+    ],
+    "Console/Features/Onboarding/SpyderFirstProfileView.swift": [
+      "6bea7b9aa0ba5255afa4f6324356fa9671f8bc86681170fed259c29c16be0aa6",
+      "5b31aa3aaf4cf60c4fc9cbde94c654a396854616410f025ffdc8c530b2969731"
+    ],
+    "Console/Features/Onboarding/SpyderIdentityOnlyRootView.swift": [
+      "43020f9dc1788c9fc9fd2c5b23149084812a3fd033e471ba409f66fcd7c5dff2",
+      "e1880b9aa30e6169f1224c3d0494a50b4e353d8391bfe4bb2f5017b1fb9a2c68"
+    ],
+    "Console/Features/Onboarding/SpyderRecoveryPreflight.swift": [
+      null,
+      "b7da215b7a6d67c53686e3ecb4a780f40a8e6abae541d62b4c977df14984f76a"
+    ],
+    "Console/Features/Onboarding/WalletOnboardingView.swift": [
+      "059449f6e71378cd6f7650186285f549935fc4467e1af4446c80c768d4948d88",
+      "5074813768edf2ad644fe155a8246c6f9d186c89792c81322ce6e2cb134a10b0"
+    ],
+    "Console/Features/SpyderID/SpyderIdentityPlatformHome.swift": [
+      "d3ac892ea3b677bd64fc4bffdd2e46f87985fc87483b3ef08f90ee7ef64c6e38",
+      "8a382f3d61d5f0571a9cce486e7f45fd4b443671fb428749ba00708c4d7d5844"
+    ],
+    "DESIGN_RULES.md": [
+      "86b47b899dc4552f9064937d216ef04d88f185f2b5ba3926c23096a3b9c916b9",
+      "794313b9ae09cb109849d6c56cb975e5ff008e1057fe87170039a2403ec37c4e"
+    ],
+    "ci/tests/spyder_entry_experience_driver.swift": [
+      null,
+      "b47428ccc8d5b1b202d6f7739fc399aeb86565dbf1d7427afc80cc9df42dc7fd"
+    ],
+    "ci/tests/test_identity_experience_block03.py": [
+      "9db98e3d0d5a9eae383930cb414e5eced2530181f60e3c819a0728bc0e611ce1",
+      "6edf73d8c2e1606f9c50a538187fd9412520ab363969d0c629dd87dc8bdbd4e4"
+    ],
+    "ci/tests/test_native_entry.py": [
+      "17f8876c81e6e29b03bb0e9668baa5aea31249f315e681a5b4442a3741fc321c",
+      "3d00c8c300543b893382a2e98d6dde0b23df4f99cd75ffbae832941b1be2c413"
+    ],
+    "ci/tests/test_platform_release_block08.py": [
+      "65de43dbbf98e2bb5412be2f391900a574939924e189246542fea832bcc5f54f",
+      "76e733bbfc695888616a89a3dd0a73d4aad48c8f9da3ed45f894d94f56b56b94"
+    ],
+    "ci/tests/test_spider_genesis.py": [
+      "edb5ae699b63d5edd0f05169297d32787b4795f6176909b180f7867e6b5c54dc",
+      "526ffad66757b97ec1977ab7df5b659e5ae9a234dc075cf93886eb260ad47f9f"
+    ],
+    "ci/tests/test_spyder_entry_experience.py": [
+      null,
+      "7972770a57ff5b882254c99621ac32490cd2cfaf624be3a57a1baafb6c6bb80c"
+    ],
+    "ci/tests/test_spyder_identity_reliability.py": [
+      "36c9ccb5c292d96463b547bdf191db745515969d5f35ff0da326b094d3739b05",
+      "2231579cfbfc3b3ff6d34164cfab87e1aa41e950e08201de99c6cc93a6aa7612"
+    ],
+    "ci/tests/test_spyder_native_experience.py": [
+      "821fc91f6c6c9c93a4bb76c7b1416edf4577948f33adcae5d594735046622886",
+      "d99dd2739925d2fc0ec48cbb5ad3e5012204e60327bd2728ab08ab524ea2a3f1"
+    ],
+    "ci/tests/test_universal_auth_block02.py": [
+      "16255b555485f6930c9ff1336927acfb63f3693fb83ad2e445a944a4ed0d44ef",
+      "23f8f04b69c5d2be778eda8de8050f69be3e099ad6822407fc47ae80f0110630"
+    ],
+    "ci/tests/test_wallet_installation_session.py": [
+      "9b4f70ab25ac5f7b6fd1ed1f65235faed0cfde97637947eee2c1190a95135533",
+      "c3b7fe311346e0770657e0e64e858679bbe212a7e8f7ebffb3bf8d4a88ad684a"
+    ],
+    "qa/NativeExperience/README.md": [
+      "6e04e851f10920994e7eb3085301542e108f40f808f7315a1d041638f87ba4e0",
+      "9357a01049526f51f88374a6acf988e60bc559239005cc138ad199485a28a94e"
+    ],
+    "qa/NativeExperience/SpyderEntryUITests.swift": [
+      "9209560e12699ff9bbd2e8d6b8cd3857188febd004585aab9c9dda251faa8cbd",
+      "b9eb5b29915d92a1209e069b09fe47d283cf00afa3bd9486d9bd16afdb2f7f04"
+    ]
+  },
+  "previous_snapshot_sha256": "5b7da2784f13f5bbeefe94e254633c2b1e83da43ea071de1cb2fc5b0a1b20a2b",
+  "production_ready": false,
+  "required_apple_validation": [
+    "Xcode build",
+    "XCUITest",
+    "physical device authentication",
+    "signed V2 registry and provider handoff"
+  ],
+  "review_instructions": "qa/NativeExperience/README.md",
+  "schema": 1,
+  "scope": "Onboarding, consent, protected recovery, enrollment and first authenticated handoff to chats",
+  "series": "Spyder Messenger Production Experience 2.0"
+}

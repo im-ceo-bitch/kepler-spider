@@ -12,11 +12,34 @@ private actor HostDouble {
     func resetMediaExport() { badMediaExport = false }
     var blocked = false; var shareRead = true; var shareActivity = true
     var stalePrivacyResponse = false
+    func setBlocked() { blocked = true }
     func omitPrivacy() { stalePrivacyResponse = true }
     func restorePrivacy() { stalePrivacyResponse = false }
     var favoriteContact = false
     var hiddenContact = false
     var pinned = false; var archived = false; var pinnedMessage: String?; var draft = ""; var draftReply: String?
+    var draftID: String?
+    var composerAttempts: [String] = []
+    var composerCommits: [String: (String, String?)] = [:]
+    var loseCommit = false
+    var loseCheck = false
+    var wrongComposer = false
+    func interruptComposer(loseLookup: Bool) { loseCommit = true; loseCheck = loseLookup }
+    func redirectComposer() { wrongComposer = true }
+    var sessionReply = "ready"
+    var incoming: [SpyderMessageRequest] = []
+    var historyVersion: UInt64 = 1
+    var wrongStamp = false
+    func reviseHistory() { historyVersion += 1 }
+    func misrouteStamp() { wrongStamp = true }
+    var decisions: [String] = []
+    var loseDecisionResponses = 0
+    var rejectDecision = false
+    func refuseDecisions() { rejectDecision = true }
+    func setRequests(_ rows: [SpyderMessageRequest]) { incoming = rows }
+    func loseNextDecisionResponse(count: Int = 1) { loseDecisionResponses = count }
+    func setSessionReply(_ reply: String) { sessionReply = reply }
+    func allowCommit() { committed = true }
     func rejectCommit() { committed = false }
     func setWrongOwner() { wrongOwner = true }
     func setBlockHistory() { blockHistory = true }
@@ -35,12 +58,61 @@ private actor HostDouble {
                 return try JSONSerialization.data(withJSONObject: ["ok":false,"error":"command rejected"])
             }
             value = "transport-remote"
-        case "ensure_session": precondition(p["peer"] as? String == "transport-remote" && p["local_name"] as? String == "owner"); value = "ready"
+        case "ensure_session": precondition(p["peer"] as? String == "transport-remote" && p["local_name"] as? String == "owner"); value = sessionReply
+        case "message_requests":
+            guard let known = p["known"] as? [String] else { preconditionFailure("missing owner-scoped filter") }
+            precondition(known == known.sorted() && !known.contains(own))
+            value = incoming.map { row -> [String: Any] in
+                ["identity":row.identity, "name":row.name, "peer":row.peer, "handle":row.handle, "active":row.active]
+            }
+        case "resolve_request":
+            precondition(p["peer"] as? String == "transport-remote" && p["handle"] as? String == "verified-handle")
+            guard let action = p["decision"] as? String else { preconditionFailure("missing decision") }
+            precondition(!incoming.isEmpty || decisions.last == action)
+            decisions.append(action)
+            if rejectDecision { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+            incoming = []
+            if loseDecisionResponses > 0 { loseDecisionResponses -= 1; throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+            value = NSNull()
         case "conversation": value = "verified-handle"
+        case "composer_draft":
+            guard p["handle"] as? String == "verified-handle", p["peer"] as? String == "transport-remote",
+                  let id = p["client_id"] as? String, let text = p["text"] as? String,
+                  let checking = p["check_only"] as? Bool else { preconditionFailure("Wrong stage scope") }
+            let reply = p["reply_to"] as? String
+            if checking && loseCheck { loseCheck = false; throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+            var event: Any = NSNull()
+            if let prior = composerCommits[id] {
+                precondition(prior.0.utf8.elementsEqual(text.utf8) && prior.1 == reply)
+                event = String(repeating: "e", count: 32)
+            } else if !checking {
+                if !draft.utf8.elementsEqual(text.utf8) || draftReply != reply || draftID == nil { draftID = id }
+                draft = text
+                draftReply = reply
+            }
+            let state: [String:Any] = ["draft":draft, "draft_client_id":draftID.map { $0 as Any } ?? NSNull(),
+                "draft_reply":draftReply.map { $0 as Any } ?? NSNull(), "pinned":pinned, "archived":archived,
+                "privacy":["blocked":blocked, "muted":false,"share_read":shareRead,"share_activity":shareActivity]]
+            value = ["handle":wrongComposer ? "other" : "verified-handle", "id":event, "state":state]
         case "send":
             precondition(p["peer"] as? String == "transport-remote")
-            if p["reply_to"] != nil { precondition(p["reply_to"] as? String == "in" && p["client_id"] as? String == "reply-id") }
-            value = ["id":"sent-id", "committed":committed]
+            if let handle = p["composer_handle"] as? String {
+                guard let id = p["client_id"] as? String, handle == "verified-handle", draftID == id,
+                      let text = p["text"] as? String, text.utf8.elementsEqual(draft.utf8),
+                      p["reply_to"] as? String == draftReply else { preconditionFailure("Unstaged send") }
+                composerAttempts.append(id)
+                if committed {
+                    precondition(composerCommits[id] == nil)
+                    composerCommits[id] = (draft, draftReply)
+                    draft = ""; draftID = nil; draftReply = nil
+                    if loseCommit { loseCommit = false; throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+                }
+                value = ["id":String(repeating: "e", count: 32), "committed":committed] as [String:Any]
+            } else {
+                precondition(p["keep_draft"] as? Bool == true)
+                if p["reply_to"] != nil { precondition(p["reply_to"] as? String == "in" && p["client_id"] as? String == "reply-id") }
+                value = ["id":"sent-id", "committed":committed]
+            }
         case "edit_message":
             precondition(p["peer"] as? String == "transport-remote" && p["target"] as? String == "out" && p["text"] as? String == "edited" && p["revision"] as? Int == 2 && p["client_id"] as? String == "edit-id")
             value = ["id":"edit-event", "committed":committed]
@@ -60,15 +132,22 @@ private actor HostDouble {
                 case "pin": pinned = change["value"] as? Bool == true
                 case "archive": archived = change["value"] as? Bool == true
                 case "pin_message": pinnedMessage = change["id"] as? String
-                case "draft": draft = change["text"] as? String ?? ""; draftReply = change["reply"] as? String
+                case "draft": draftID = nil; draft = change["text"] as? String ?? ""; draftReply = change["reply"] as? String
                 default: preconditionFailure("invalid local mutation")
                 }
             }
             var state: [String: Any] = ["favorite_contact":favoriteContact, "hidden_contact":hiddenContact, "pinned":pinned, "archived":archived, "pinned_message":pinnedMessage.map { $0 as Any } ?? NSNull(), "draft":draft, "draft_reply":draftReply.map { $0 as Any } ?? NSNull()]
+            state["draft_client_id"] = draftID
             if !stalePrivacyResponse { state["privacy"] = ["blocked":blocked,"muted":false,"share_read":shareRead,"share_activity":shareActivity] }
             value = state
         case "hide_message":
             precondition(p["handle"] as? String == "verified-handle" && p["id"] as? String == "in"); value = NSNull()
+        case "inbox_stamps":
+            let targets = p["targets"] as? [[String:String]]
+            precondition(targets == [["peer":"transport-remote","handle":"verified-handle"]])
+            let visible = !blocked && shareActivity
+            value = [["version":historyVersion, "handle":wrongStamp ? "other" : "verified-handle",
+                      "online":visible, "typing":visible, "muted":false] as [String:Any]]
         case "peer_activity":
             precondition(p["peer"] as? String == "transport-remote"); value = ["typing":true,"online":true]
         case "send_attachment":
@@ -91,7 +170,10 @@ private actor HostDouble {
         case "history_local":
             precondition(p["handle"] as? String == "verified-handle")
             if blockHistory { try await Task.sleep(for: .milliseconds(100)) }
-            if p["before"] != nil { value = ["items":[], "next":NSNull()] }
+            if p["limit"] as? Int == 1 {
+                value = ["items":[["id":"request", "outgoing":false, "text":String(repeating:"a", count:777),
+                    "created_ms":3000, "status":"delivered", "local_read":false, "has_attachment":true]], "next":NSNull()]
+            } else if p["before"] != nil { value = ["items":[], "next":NSNull()] }
             else if mediaHistory { value = ["items":[["id":"media-id", "outgoing":false, "text":"", "created_ms":3000, "status":"delivered", "local_read":false, "has_attachment":true, "attachment_info":["kind":"document", "filename":"test.bin", "mime":"application/octet-stream", "bytes":3]], ["id":"invalid-media", "outgoing":false, "text":"", "created_ms":2000, "status":"delivered", "local_read":false, "has_attachment":true, "attachment_info":["kind":"document", "filename":"../unsafe", "mime":"application/octet-stream", "bytes":3]]], "next":NSNull()] }
             else { value = ["items":[["id":"out", "outgoing":true, "text":"queued", "created_ms":2000, "status":"queued", "local_read":false, "has_attachment":false, "reply_to":"in", "edit_revision":1], ["id":"in", "outgoing":false, "text":"hello", "created_ms":1000, "status":"delivered", "local_read":false, "has_attachment":false, "local_reaction":"👍", "remote_reaction":"❤️", "local_reaction_revision":1]], "next":1] }
         case "import_mailbox_plan":
@@ -111,7 +193,385 @@ private actor HostDouble {
             .init(signedBinding:Data("{}".utf8), addresses:["/ip4/127.0.0.1/tcp/8000"])
         }
     }
+    @MainActor private static func interruptedDraft() async throws {
+        let host = HostDouble()
+        let backend = try await make(host)
+        defer { backend.lock() }
+        let peer = try await backend.prepareConversation(name: "alex.spyder", expectedIdentity: host.remote)
+        try await backend.establishSession(peer: peer.id)
+        let reply = String(repeating: "d", count: 32)
+        let first = UUID().uuidString.lowercased()
+        let next = UUID().uuidString.lowercased()
+        let text = "É"
+        await host.rejectCommit()
+        do {
+            _ = try await backend.sendComposerDraft(peer: peer.id, text: text, reply: reply, clientID: first,
+                authorized: { true }, saved: { precondition($0.draft_client_id == first) })
+            preconditionFailure("Rejected commit appeared successful")
+        } catch SpyderMessengerCutoverPolicy.Failure.unavailable {}
+        let restored = try await backend.localState(peer: peer.id)
+        precondition(restored.retryID(text: text, reply: reply) == first)
+        precondition(restored.retryID(text: text, reply: nil) == nil)
+        precondition(restored.retryID(text: "E\u{0301}", reply: reply) == nil)
+        await host.allowCommit()
+        await host.interruptComposer(loseLookup: false)
+        let recovered = try await backend.sendComposerDraft(peer: peer.id, text: text, reply: reply, clientID: next,
+            authorized: { true }, saved: { precondition($0.draft_client_id == first) })
+        precondition(recovered?.draft == "" && recovered?.draft_client_id == nil)
+        var attempts = await host.composerAttempts
+        precondition(attempts == [first, first])
+        await host.interruptComposer(loseLookup: true)
+        do {
+            _ = try await backend.sendComposerDraft(peer: peer.id, text: text, reply: reply, clientID: next,
+                authorized: { true }, saved: { precondition($0.draft_client_id == next) })
+            preconditionFailure("Unknown status became success")
+        } catch SpyderMessengerCutoverPolicy.Failure.unavailable {}
+        let again = try await backend.sendComposerDraft(peer: peer.id, text: text, reply: reply, clientID: next,
+            authorized: { true }, saved: { _ in preconditionFailure("Restaged an existing commit") })
+        precondition(again?.draft == "")
+        attempts = await host.composerAttempts
+        precondition(attempts == [first, first, next])
+        let inJournal = await host.composerCommits.count
+        precondition(inJournal == 2)
+        await host.redirectComposer()
+        do {
+            _ = try await backend.sendComposerDraft(peer: peer.id, text: text, reply: reply, clientID: UUID().uuidString.lowercased(),
+                authorized: { true }, saved: { _ in preconditionFailure("Accepted wrong route") })
+            preconditionFailure("Wrong peer accepted")
+        } catch SpyderMessengerCutoverPolicy.Failure.contextChanged {}
+        let finalAttempts = await host.composerAttempts
+        precondition(finalAttempts == attempts)
+        print("PASS encrypted draft attempt reuse, exact UTF-8 and reply scope, lost commit response, interrupted lookup, explicit repeat")
+    }
+
+    @MainActor private static func firstDraft() async throws {
+        let host = HostDouble()
+        let backend = try await make(host)
+        defer { backend.lock() }
+        await host.setSessionReply("failed")
+        let peer = try await backend.prepareConversation(name: "alex.spyder", expectedIdentity: host.remote)
+        let prepared = await host.commands
+        precondition(prepared.contains("install_peer") && prepared.contains("conversation"))
+        precondition(!prepared.contains("ensure_session") && !prepared.contains("send"))
+        let text = "Hello before the connection"
+        _ = try await backend.changeLocal(peer: peer.id, change: .draft(text, nil))
+        do {
+            try await backend.establishSession(peer: peer.id)
+            preconditionFailure("rejected prekey was accepted")
+        } catch SpyderMessengerCutoverPolicy.Failure.unavailable {}
+        let afterFailure = try await backend.localState(peer: peer.id)
+        let failedTrace = await host.commands
+        precondition(afterFailure.draft == text && !failedTrace.contains("send"))
+        await host.setSessionReply("ready")
+        try await backend.establishSession(peer: peer.id)
+        let ready = try await backend.localState(peer: peer.id)
+        precondition(ready.draft == text)
+        await host.rejectCommit()
+        do {
+            _ = try await backend.sendComposerDraft(peer: peer.id, text: text, reply: nil, clientID: "12345678-1234-1234-1234-123456789abc",
+                                                    authorized: { true }, saved: { precondition($0.draft == text) })
+            preconditionFailure("draft cleared after rejected commit")
+        } catch {}
+        let afterRejection = try await backend.localState(peer: peer.id)
+        precondition(afterRejection.draft == text)
+        await host.allowCommit()
+        let committed = try await backend.sendComposerDraft(peer: peer.id, text: text, reply: nil,
+            clientID: "12345678-1234-1234-1234-123456789abc", authorized: { true }, saved: { precondition($0.draft == text) })
+        precondition(committed?.draft == "")
+        let trace = await host.commands
+        precondition(trace.firstIndex(of: "change_local_chat")! < trace.firstIndex(of: "ensure_session")!)
+        precondition(trace.firstIndex(of: "ensure_session")! < trace.firstIndex(of: "send")!)
+        print("PASS first draft before prekey, retained through rejected handshake and commit, cleared after durable retry")
+    }
+
+    @MainActor private static func peerCapacity() async throws {
+        let owner = String(repeating: "a", count: 64)
+        let hints: [SpyderKnownPeer] = (1...129).map { i in
+            let suffix = String(i, radix: 16)
+            return SpyderKnownPeer(identity: String(repeating: "0", count: 64 - suffix.count) + suffix,
+                                   name: String(repeating: "x", count: 32 - suffix.count) + suffix)
+        }
+        precondition(SpyderKnownPeer.limit == 128)
+        for count in [0, 1, 64, 65, 128, 129] {
+            let records = Array(hints.prefix(count))
+            let bytes = try JSONEncoder().encode(records)
+            if count <= 128 {
+                precondition(bytes.count <= 16_384)
+                let decoded = try SpyderKnownPeer.decode(bytes, owner: owner)
+                precondition(decoded == records)
+            } else {
+                // The count limit must also reject short records under the byte budget.
+                let short = records.map { SpyderKnownPeer(identity: $0.identity, name: String($0.name.suffix(5))) }
+                let compact = try JSONEncoder().encode(short)
+                precondition(compact.count <= 16_384)
+                do { _ = try SpyderKnownPeer.decode(compact, owner: owner); preconditionFailure("129 hints accepted") } catch {}
+            }
+        }
+        let full = try JSONEncoder().encode(Array(hints.prefix(128)))
+        let padded = full + Data(repeating: 32, count: 16_384 - full.count)
+        let exact = try SpyderKnownPeer.decode(padded, owner: owner)
+        precondition(exact.count == 128)
+        do { _ = try SpyderKnownPeer.decode(padded + Data([32]), owner: owner); preconditionFailure("oversize hints accepted") } catch {}
+
+        for count in [64, 128] {
+            let host = HostDouble()
+            var bytes = try JSONEncoder().encode(Array(hints.prefix(count)))
+            let original = bytes
+            let store = SpyderKnownPeerStore(load: { bytes }, save: { bytes = $0 })
+            let backend = try await make(host, store: store)
+            defer { backend.lock() }
+            if count == 64 {
+                _ = try await backend.prepareConversation(name: "alex", expectedIdentity: host.remote)
+                let after = try SpyderKnownPeer.decode(bytes, owner: host.own)
+                precondition(after.count == 65 && after.last?.identity == host.remote)
+            } else {
+                do {
+                    _ = try await backend.prepareConversation(name: "alex", expectedIdentity: host.remote)
+                    preconditionFailure("full store accepted another peer")
+                } catch SpyderFirstMessageError.capacity {}
+                let trace = await host.commands
+                precondition(bytes == original && !trace.contains("install_peer"))
+            }
+        }
+        print("PASS known peer bounds 0/1/64/65/128/129, full-length names, 16 KiB item and no eviction")
+    }
+
+    @MainActor private static func firstIncoming() async throws {
+        let host = HostDouble()
+        let backend = try await make(host)
+        defer { backend.lock() }
+        let request = SpyderMessageRequest(identity: host.remote, name: "alex", peer: "transport-remote",
+                                           handle: "verified-handle", active: true)
+        await host.setRequests([request])
+        let listed = try await backend.messageRequests()
+        let before = try await backend.contacts()
+        let trace = await host.commands
+        precondition(listed == [request] && before.isEmpty)
+        precondition(!trace.contains("mark_read") && !trace.contains("history_local") &&
+                     !trace.contains("ensure_session") && !trace.contains("resolve_request"))
+        let preview = try await backend.requestPreview(request)
+        precondition(preview.0 == String(repeating: "a", count: 500) && preview.1)
+        let previewTrace = await host.commands
+        precondition(previewTrace.contains("history_local") && !previewTrace.contains("fetch_attachment") &&
+                     !previewTrace.contains("mark_read") && !previewTrace.contains("resolve_request"))
+        for forged in [
+            SpyderMessageRequest(identity: host.own, name: "alex", peer: request.peer, handle: request.handle, active: true),
+            SpyderMessageRequest(identity: host.remote, name: "other", peer: request.peer, handle: request.handle, active: true),
+            SpyderMessageRequest(identity: host.remote, name: "alex", peer: "another-peer", handle: request.handle, active: true),
+            SpyderMessageRequest(identity: host.remote, name: "alex", peer: request.peer, handle: "another-handle", active: true)
+        ] {
+            do { _ = try await backend.decide(forged, decision: .accept); preconditionFailure("forged request accepted") }
+            catch SpyderFirstMessageError.invalidRequest {}
+        }
+        let rejected = await host.commands
+        precondition(!rejected.contains("resolve_request"))
+        for payload in [
+            [request, request],
+            [SpyderMessageRequest(identity: host.own, name: "alex", peer: request.peer, handle: request.handle, active: true)],
+            [SpyderMessageRequest(identity: String(repeating: "0", count: 64), name: "alex", peer: request.peer, handle: request.handle, active: true)],
+            [SpyderMessageRequest(identity: host.remote, name: "alex", peer: request.peer, handle: "invalid handle", active: true)]
+        ] {
+            await host.setRequests(payload)
+            do { _ = try await backend.messageRequests(); preconditionFailure("invalid request list accepted") }
+            catch SpyderFirstMessageError.invalidRequest {}
+        }
+
+        for action in [SpyderRequestDecision.decline, .block] {
+            let other = HostDouble()
+            await other.setRequests([request])
+            let isolated = try await make(other)
+            defer { isolated.lock() }
+            let person = try await isolated.decide(request, decision: action)
+            let visible = try await isolated.contacts()
+            let pending = try await isolated.messageRequests()
+            let commands = await other.commands
+            let actions = await other.decisions
+            precondition(person == nil && pending.isEmpty && visible.isEmpty && actions == [action.rawValue])
+            precondition(!commands.contains("mark_read") && !commands.contains("conversation") &&
+                         !commands.contains("install_peer") && !commands.contains("ensure_session"))
+        }
+
+        let refused = HostDouble()
+        await refused.setRequests([request])
+        await refused.refuseDecisions()
+        var journal: Data?
+        let rollback = try await make(refused, store: SpyderKnownPeerStore(load: { journal }, save: { journal = $0 }))
+        do { _ = try await rollback.decide(request, decision: .accept); preconditionFailure("rejected host decision accepted") }
+        catch SpyderMessengerCutoverPolicy.Failure.unavailable {}
+        let stillPending = try await rollback.messageRequests()
+        let restored = try SpyderKnownPeer.decode(journal ?? Data(), owner: refused.own)
+        let afterRollback = try await rollback.contacts()
+        precondition(stillPending == [request] && restored.isEmpty && afterRollback.isEmpty)
+        rollback.lock()
+
+        let stored = HostDouble()
+        var saved: Data?
+        var fail = true
+        let store = SpyderKnownPeerStore(load: { saved }, save: {
+            if fail { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+            saved = $0
+        })
+        let recipient = try await make(stored, store: store)
+        defer { recipient.lock() }
+        await stored.setRequests([request])
+        do { _ = try await recipient.decide(request, decision: .accept); preconditionFailure("ignored storage failure") }
+        catch SpyderMessengerCutoverPolicy.Failure.unavailable {}
+        let pending = try await recipient.messageRequests()
+        let noDecision = await stored.decisions
+        let noContacts = try await recipient.contacts()
+        precondition(pending == [request] && noDecision.isEmpty && noContacts.isEmpty && saved == nil)
+        fail = false
+        await stored.loseNextDecisionResponse()
+        let accepted = try await recipient.decide(request, decision: .accept)
+        let known = try await recipient.contacts()
+        let remaining = try await recipient.messageRequests()
+        let retries = await stored.decisions
+        let activeTrace = await stored.commands
+        guard let accepted else { preconditionFailure("no accepted contact") }
+        precondition(known == [accepted] && accepted.id == stored.remote && remaining.isEmpty)
+        precondition(retries == ["accept", "accept"] && saved != nil && !activeTrace.contains("mark_read"))
+        if let routeRefresh = activeTrace.firstIndex(of: "install_peer") {
+            precondition(routeRefresh > activeTrace.lastIndex(of: "resolve_request")!)
+        }
+        precondition(!activeTrace.contains("ensure_session"))
+        do { _ = try await recipient.decide(request, decision: .accept); preconditionFailure("replayed stale request") }
+        catch SpyderFirstMessageError.invalidRequest {}
+
+        for valid in [false, true] {
+            let remote = HostDouble()
+            let offline = SpyderMessageRequest(identity: remote.remote, name: "alex", peer: request.peer,
+                                               handle: valid ? request.handle : "replaced-handle", active: false)
+            await remote.setRequests([offline])
+            let other = try await make(remote)
+            defer { other.lock() }
+            if valid {
+                let connected = try await other.decide(offline, decision: .accept)
+                precondition(connected?.id == remote.remote)
+            } else {
+                do { _ = try await other.decide(offline, decision: .accept); preconditionFailure("inactive route switched") }
+                catch SpyderFirstMessageError.identityChanged {}
+            }
+            let pass = await remote.commands
+            precondition(pass.contains("install_peer") && pass.contains("conversation"))
+            precondition(pass.contains("resolve_request") == valid && !pass.contains("mark_read"))
+        }
+        print("PASS requests stay private until approval, forged input, decline/block, lost acceptance response, storage failure, inactive revalidation")
+    }
+
+    @MainActor private static func reconcileRequests() async throws {
+        let sender = HostDouble()
+        let request = SpyderMessageRequest(identity: sender.remote, name: "alex", peer: "transport-remote",
+                                           handle: "verified-handle", active: true)
+        var journal: Data?
+        let store = SpyderKnownPeerStore(load: { journal }, save: { journal = $0 })
+        let backend = try await make(sender, store: store)
+        await sender.setRequests([request])
+        do {
+            _ = try await backend.prepareConversation(name: "alex", expectedIdentity: sender.remote)
+            preconditionFailure("directory consumed an incoming request")
+        } catch SpyderFirstMessageError.pendingRequest {}
+        let commands = await sender.commands
+        precondition(journal == nil && !commands.contains("install_peer") && !commands.contains("resolve_request"))
+
+        // Simulate a committed native decision with both acknowledgements lost.
+        await sender.loseNextDecisionResponse(count: 2)
+        do {
+            _ = try await backend.decide(request, decision: .accept)
+            preconditionFailure("ambiguous acknowledgement reported success")
+        } catch SpyderMessengerCutoverPolicy.Failure.unavailable {}
+        let saved = try SpyderKnownPeer.decode(journal ?? Data(), owner: sender.own)
+        precondition(saved.map(\.identity) == [sender.remote])
+        backend.lock()
+        let acceptedHost = HostDouble()
+        let accepted = try await make(acceptedHost, store: store)
+        for _ in 0..<100 {
+            if try await accepted.contacts().count == 1 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let restored = try await accepted.contacts()
+        precondition(restored.map(\.id) == [sender.remote])
+        accepted.lock()
+
+        // Same hint, but lock happened before the native decision committed.
+        let pendingHost = HostDouble()
+        await pendingHost.setRequests([request])
+        let pending = try await make(pendingHost, store: store)
+        _ = try await pending.contacts()
+        for _ in 0..<100 {
+            if pending.restorationStatus == .complete { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let noContacts = try await pending.contacts()
+        let stillPending = try await pending.messageRequests()
+        let hints = try SpyderKnownPeer.decode(journal ?? Data(), owner: pendingHost.own)
+        let trace = await pendingHost.commands
+        precondition(hints.isEmpty && noContacts.isEmpty && stillPending == [request])
+        precondition(!trace.contains("install_peer") && !trace.contains("resolve_request"))
+        pending.lock()
+        print("PASS directory cannot skip pending requests, double lost acknowledgement, both sides of restart boundary")
+    }
+
+    @MainActor private static func blockedReview() async throws {
+        let host = HostDouble()
+        await host.setBlocked()
+        let backend = try await make(host)
+        defer { backend.lock() }
+        do {
+            _ = try await backend.prepareConversation(name: "alex", expectedIdentity: host.remote)
+            preconditionFailure("blocked conversation opened without confirmation")
+        } catch SpyderFirstMessageError.blocked {}
+        let empty = try await backend.contacts()
+        precondition(empty.isEmpty)
+        let person = try await backend.prepareConversation(name: "alex", expectedIdentity: host.remote, reviewingBlocked: true)
+        do {
+            try await backend.establishSession(peer: person.id)
+            preconditionFailure("blocked conversation connected")
+        } catch SpyderFirstMessageError.blocked {}
+        let trace = await host.commands
+        precondition(!trace.contains("ensure_session") && !trace.contains("change_local_chat"))
+        let state = try await backend.changeLocal(peer: person.id, change: .blockContact(false))
+        precondition(state.privacy?.blocked == false)
+        try await backend.establishSession(peer: person.id)
+        print("PASS blocked request can be reviewed, cannot connect until explicitly unblocked")
+    }
+
+    @MainActor private static func inboxInvalidation() async throws {
+        let host = HostDouble()
+        let backend = try await make(host)
+        defer { backend.lock() }
+        let remote = try await backend.prepareConversation(name:"alex", expectedIdentity:host.remote)
+        let initial = try await backend.window(peer: remote.id)
+        let first = try await backend.conversations()
+        precondition(first[0].typing && first[0].unread_count == 1)
+        let cold = await host.commands.filter { $0 == "history_local" }.count
+        precondition(cold == 2)
+        _ = try await backend.changeLocal(peer:remote.id, change:.shareActivity(false))
+        for _ in 0..<10 {
+            let warm = try await backend.conversations()
+            precondition(!warm[0].typing && !warm[0].online && warm[0].unread_count == 1)
+        }
+        let warm = await host.commands.filter { $0 == "history_local" }.count
+        precondition(warm == cold)
+        await host.reviseHistory()
+        let changed = try await backend.window(peer: remote.id)
+        precondition(changed != initial)
+        _ = try await backend.conversations()
+        let refreshed = await host.commands.filter { $0 == "history_local" }.count
+        precondition(refreshed == cold + 2)
+        await host.misrouteStamp()
+        do { _ = try await backend.conversations(); preconditionFailure("wrong handle reused") }
+        catch SpyderFirstMessageError.identityChanged {}
+        print("PASS inbox versions, changing privacy, 10 warm refreshes without history commands, rejected handle mismatch")
+    }
+
     @MainActor static func main() async throws {
+        try await inboxInvalidation()
+        try await blockedReview()
+        try await reconcileRequests()
+        try await firstDraft()
+        try await interruptedDraft()
+        try await peerCapacity()
+        try await firstIncoming()
         let mirrorHost = HostDouble()
         let mirrorBackend = try await SpyderNativeWalletBackend.open(channel: mirrorHost.channel(), name:"owner.spyder", identity:mirrorHost.own, evidence:[], snapshot:"fixture", signedLocal:Data("{}".utf8)) { _, _ in
             .init(signedBinding:Data("{\"reject\":true}".utf8), addresses:["/untrusted"], nextMirror: {
@@ -254,7 +714,7 @@ private actor HostDouble {
             preconditionFailure("wrong owner accepted")
         } catch {}
         let mismatchClosed = await mismatch.closed; precondition(mismatchClosed)
-        // Device-local hints persist only after verified binding and session.
+        // Device-local hints require a verified binding and exact conversation handle.
         var persisted: Data?; var writes = 0; var failWrite = false
         let store = SpyderKnownPeerStore(load: { persisted }, save: { bytes in
             if failWrite { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
@@ -278,7 +738,7 @@ private actor HostDouble {
         precondition(restoredContacts.map(\.id) == [restoredHost.remote] && writes == 1)
         let restoredHistory = try await restored.history(peer:restoredHost.remote); precondition(restoredHistory.count == 2)
         let restoredTrace = await restoredHost.commands
-        precondition(restoredTrace.contains("install_peer") && restoredTrace.contains("ensure_session"))
+        precondition(restoredTrace.contains("install_peer") && restoredTrace.contains("conversation") && !restoredTrace.contains("ensure_session"))
         restored.lock()
         // A name now assigned to another identity cannot silently reconnect.
         let otherID = String(repeating:"c",count:64)

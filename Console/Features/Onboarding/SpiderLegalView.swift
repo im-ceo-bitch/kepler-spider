@@ -4,8 +4,36 @@ enum SpiderLegalDocument: String, Identifiable {
     case terms, privacy
     var id: String { rawValue }
     var title: String {
-        self == .terms ? sidText("Условия использования", "Terms of Use") : sidText("Политика конфиденциальности", "Privacy Policy")
+        self == .terms ? sidText("Условия использования", "Terms of Use", "Foydalanish shartlari") : sidText("Политика конфиденциальности", "Privacy Policy", "Maxfiylik siyosati")
     }
+    var address: URL? {
+        SpyderOperator.link(self == .terms ? "SpyderTermsURL" : "SpyderPrivacyURL")
+    }
+
+    var details: [String] {
+        switch self {
+        case .terms:
+            return [sidText("Спам, угрозы, травля, выдача себя за другого человека и распространение материалов без согласия запрещены. В запросе на переписку и профиле собеседника можно пожаловаться и заблокировать переписку на этом устройстве.",
+                            "Spam, threats, bullying, impersonation and nonconsensual distribution are prohibited. Report a person or block a conversation on this device from a message request or the person’s profile.",
+                            "Spam, tahdid, tazyiq, o‘zini boshqa odam deb ko‘rsatish va roziliksiz tarqatish taqiqlanadi. Xabar so‘rovi yoki suhbatdosh profilidan shikoyat yuboring yoki shu qurilmada suhbatni bloklang.")]
+        case .privacy:
+            return [
+                sidText("При подключении уведомлений сервис получает публичный ID и токен доставки Apple. В уведомление не включается текст переписки. Управлять подпиской можно в настройках Spider ID.",
+                        "When you enable notifications the service receives your public ID and Apple delivery token. The alert excludes message text. Manage your subscription in Spider ID settings.",
+                        "Bildirishnomalar yoqilganda xizmat ochiq ID va Apple yetkazish tokenini oladi. Xabar matni bildirishnomaga qo‘shilmaydi. Obunani Spider ID sozlamalarida boshqaring."),
+                sidText("В подключённую службу обращений передаются публичный ID, подпись, номер запроса и время. Жалоба также содержит ID собеседника, причину и сертификат устройства. Текст чатов и файлы не прикладываются. Статус доступен 30 дней после закрытия обращения.",
+                        "The configured service receives a public ID, signature, request number and time. A report also includes the other person's ID, reason and device certificate. Chat text and files are excluded. Status remains available for 30 days after closure.",
+                        "Ulangan xizmat ochiq ID, imzo, murojaat raqami va vaqtini oladi. Shikoyatda suhbatdosh ID si, sabab va qurilma sertifikati ham bo‘ladi. Chat matni va fayllar qo‘shilmaydi. Holat yopilgandan so‘ng 30 kun ko‘rinadi."),
+                sidText("Запрос на удаление аккаунта доступен в настройках Spider ID при подключении службы обращений. Локальные ключи, Spider Pass и копии у собеседников сохраняются.",
+                        "With the service configured, request account deletion in Spider ID settings. Local keys, Spider Pass and recipients’ copies remain.",
+                        "Xizmat ulanganda Spider ID sozlamalarida akkauntni o‘chirishni so‘rashingiz mumkin. Mahalliy kalitlar, Spider Pass va suhbatdoshlardagi nusxalar saqlanadi."),
+                sidText("Если подключён ChatGPT, OpenAI обрабатывает данные входа и запросы к модели. Перед отправкой показывается текст. Прошлые запросы добавляются только по твоему выбору. Сохранять записи и искать в сейфе можно локально.",
+                        "If you connect ChatGPT, OpenAI processes sign-in data and model requests. Review the text before sending. Earlier prompts are included only if you choose. Vault search and saving are available locally.",
+                        "ChatGPT ulansa, OpenAI kirish ma’lumotlari va so‘rovlarni qayta ishlaydi. Yuborishdan oldin matn ko‘rsatiladi. Avvalgi so‘rovlar faqat tanlovingiz bilan qo‘shiladi. Seyfda mahalliy izlash va saqlash mumkin.")
+            ]
+        }
+    }
+
     var paragraphs: [String] {
         switch self {
         case .terms:
@@ -25,9 +53,18 @@ struct SpiderLegalView: View {
     var body: some View {
         ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    Text(document.title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                    Text(document.title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader).accessibilityIdentifier("legal." + document.rawValue)
+                    if let url = document.address {
+                        Link(destination: url) {
+                            Label(sidText("Открыть на сайте", "Open on website", "Saytda ochish"), systemImage: "arrow.up.right.square")
+                        }.frame(minHeight: 44).accessibilityIdentifier("legal.website")
+                    }
                     Text(SpiderGenesisPolicy.legalVersion).font(.footnote).foregroundStyle(WalletTheme.secondary)
-                    ForEach(document.paragraphs, id: \.self) { Text($0).font(.body) }
+                    ForEach(document.paragraphs + document.details, id: \.self) { Text($0).font(.body) }
+                    if let url = SpyderOperator.link("SpyderSupportURL") {
+                        Link(sidText("Связаться с поддержкой", "Contact support", "Yordamga murojaat qilish"), destination: url)
+                            .frame(minHeight: 44)
+                    }
                 }.frame(maxWidth: 620, alignment: .leading).padding(WalletTheme.pageInset).frame(maxWidth: .infinity)
         }.background(WalletTheme.canvas)
     }

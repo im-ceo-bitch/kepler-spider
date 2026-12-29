@@ -1,12 +1,29 @@
 //! Block 09 composition of the verified identity, journal and direct transport.
 //! The host drives one instance on one task. A real TransactionalSession is a
 //! prerequisite; no lab adapter, HTTP fallback or plaintext implementation.
+#[cfg(feature="signal-lab")]
+pub(crate) mod requests;
 use crate::{binding::{self,SignedBinding,VerifiedBinding}, messaging::{Action,Event,Incoming,Message,Messenger,TransactionalSession}, messaging_transport::{self,DirectRequests}, transport::{self,Behaviour,BehaviourEvent}, wire::TransportAck};
 use libp2p::{PeerId,Swarm,Multiaddr,request_response::{Event as NetworkEvent,Message as NetworkMessage},swarm::SwarmEvent};
 use spider_chain::{identity::{DeviceRole,names::NameMatch},light_node::{Checkpoint,FreshnessPolicy,LightNode}};
 use std::collections::{HashMap,HashSet,VecDeque};
 use crate::{mailbox,mailbox_transport::{self,ReadRoute,WriteRoute,Uploads,Fetches}};
-struct MailboxRoutes{read:Vec<ReadRoute>,write:Vec<WriteRoute>}
+struct MailboxRoutes {
+    read: Vec<ReadRoute>,
+    write: Vec<WriteRoute>,
+    addresses: Vec<(PeerId, Multiaddr)>,
+}
+impl MailboxRoutes {
+    fn refresh(&self, swarm: &mut Swarm<Behaviour>) {
+        for (relay, address) in &self.addresses {
+            transport::add_address(swarm, *relay, address.clone());
+        }
+    }
+
+    fn uses(&self, relay: PeerId) -> bool {
+        self.read.iter().any(|r| r.relay==relay) || self.write.iter().any(|r| r.relay==relay)
+    }
+}
 use futures::StreamExt;
 const MAX_PEERS:usize=256;
 type R<T>=Result<T,String>;
@@ -23,12 +40,13 @@ pub struct Runtime<S:TransactionalSession,P:CheckpointStore> {
     incoming:VecDeque<(PeerId,Incoming)>,
     restored_mailboxes:HashSet<PeerId>,
     direct_network: crate::direct_network::DirectNetwork,
+    direct_hints: HashMap<PeerId, Vec<Multiaddr>>,
     media_downloads:crate::media_transport::Downloads,
     media_pending:HashMap<libp2p::request_response::OutboundRequestId,(PeerId,String)>,
 }
 impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
     pub fn new(node:LightNode,persist:P,swarm:Swarm<Behaviour>,messenger:Messenger,session:S)->Self {
-        Self{node,persist,snapshot:None,local:None,local_pin:None,peers:HashMap::new(),swarm,messenger,session,requests:DirectRequests::default(),mailboxes:HashMap::new(),uploads:Uploads::default(),fetches:Fetches::default(),incoming:VecDeque::new(),restored_mailboxes:HashSet::new(),direct_network:Default::default(),media_downloads:Default::default(),media_pending:HashMap::new()}
+        Self{node,persist,snapshot:None,local:None,local_pin:None,peers:HashMap::new(),swarm,messenger,session,requests:DirectRequests::default(),mailboxes:HashMap::new(),uploads:Uploads::default(),fetches:Fetches::default(),incoming:VecDeque::new(),restored_mailboxes:HashSet::new(),direct_network:Default::default(),direct_hints:HashMap::new(),media_downloads:Default::default(),media_pending:HashMap::new()}
     }
     pub fn configure_direct_network(&mut self, addresses:&[String])->R<()> {
         self.direct_network = crate::direct_network::DirectNetwork::new(addresses, *self.swarm.local_peer_id())?;
@@ -36,6 +54,25 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
         Ok(())
     }
     pub fn maintain_direct_network(&mut self) { self.direct_network.maintain(&mut self.swarm); }
+    pub(crate) fn check_network_owner(&self, policy: FreshnessPolicy) -> R<()> {
+        self.node.require_recent(policy)?;
+        self.local.as_ref()
+            .filter(|b| b.height() == self.node.height() && b.usable_at(policy.now_ms))
+            .map(|_| ()).ok_or_else(|| "local proof missing".into())
+    }
+
+    /// Only authenticated bindings can cause a dispatch. No peer ID, address
+    /// or packet is taken from the OS network hint.
+    pub(crate) fn network_reconnected(&mut self) {
+        self.direct_network.reconnected(&mut self.swarm);
+        self.fetches.reconnected();
+    }
+
+    pub(crate) fn wake_pending(&mut self, peer: PeerId, now: u64) -> R<()> {
+        let (a,b) = self.endpoints(&peer, now)?;
+        self.messenger.network_reconnected(&a, &b, now)
+    }
+
     /// A new finalised checkpoint invalidates all device proof caches. Existing
     /// history remains local. No traffic resumes until bindings are reverified.
     pub fn update_chain(&mut self,evidence:&[Vec<u8>],snapshot:Vec<u8>,policy:FreshnessPolicy)->R<()> {
@@ -75,6 +112,12 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
     pub fn install_named_peer(&mut self,name:&str,expected:&str,signed:&SignedBinding,role:DeviceRole,policy:FreshnessPolicy)->R<PeerId>{
         let actual=self.resolve(name,policy)?;if actual!=expected{return Err("name owner changed".into())}
         let v=binding::verify(&self.node,self.snapshot()?,signed,&actual,role,policy)?;
+        let peer = self.cache_verified_peer(v)?;
+        // A fresh directory lookup supplies the current set of hints.
+        self.direct_hints.remove(&peer);
+        Ok(peer)
+    }
+    fn cache_verified_peer(&mut self,v:VerifiedBinding)->R<PeerId>{
         let id=transport::peer_id(&v)?;
         if self.peers.len()>=MAX_PEERS&&!self.peers.contains_key(&id){return Err("peer limit".into())}
         if let Some(old)=self.peers.get(&id){if old.binding().identity_id!=v.binding().identity_id || old.binding().device_key!=v.binding().device_key || old.binding().signal_identity!=v.binding().signal_identity{return Err("peer binding changed; explicit rekey required".into())}}
@@ -88,10 +131,13 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
         let v=binding::verify(&self.node,self.snapshot()?,signed,&actual,DeviceRole::Wallet,policy)?;
         let local=self.local.as_ref().ok_or("local proof missing")?;
         if !local.usable_at(policy.now_ms)||local.height()!=self.node.height()||local.binding().identity_id==actual||transport::peer_id(&v)?!=remote{return Err("prekey requester mismatch".into())}
-        self.install_named_peer(name,&actual,signed,DeviceRole::Wallet,policy)?;Ok(())
+        self.cache_verified_peer(v)?;Ok(())
     }
     pub(crate) fn request_prekey(&mut self,peer:PeerId,request:crate::prekey::Request,now:u64)->R<libp2p::request_response::OutboundRequestId>{
-        self.endpoints(&peer,now)?;Ok(self.swarm.behaviour_mut().prekeys.send_request(&peer,request))
+        let (a,b) = self.endpoints(&peer,now)?;
+        if self.messenger.preferences(&a,&b,now)?.blocked { return Err("blocked contact".into()); }
+        self.refresh_direct_hints(peer);
+        Ok(self.swarm.behaviour_mut().prekeys.send_request(&peer,request))
     }
     pub(crate) fn reply_prekey(&mut self,channel:libp2p::request_response::ResponseChannel<crate::prekey::Response>,reply:crate::prekey::Response){let _=self.swarm.behaviour_mut().prekeys.send_response(channel,reply);}
     fn endpoints(&self,peer:&PeerId,now:u64)->R<(VerifiedBinding,VerifiedBinding)>{
@@ -101,9 +147,30 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
     /// Standard/direct mode only. Do not use for a relay-only privacy policy.
     pub fn add_direct_address(&mut self,peer:PeerId,address:Multiaddr,now:u64)->R<()> {self.endpoints(&peer,now)?;
         let address=self.direct_network.checked_contact_route(address,peer)?;
+        let hints = self.direct_hints.entry(peer).or_default();
+        if !hints.contains(&address) {
+            if hints.len() >= 16 { return Err("direct hint limit".into()); }
+            hints.push(address.clone());
+        }
         transport::add_address(&mut self.swarm,peer,address);Ok(())}
+
+    /// libp2p evicts failed addresses. Keep only checked local hints and add
+    /// them back when a request is actually queued, before polling the swarm.
+    /// This does not dial idle peers or advertise hints on the public DHT.
+    fn refresh_direct_hints(&mut self, peer: PeerId) {
+        if let Some(hints) = self.direct_hints.get(&peer) {
+            for address in hints {
+                transport::add_address(&mut self.swarm, peer, address.clone());
+            }
+        }
+        self.direct_network.add_peer_routes(&mut self.swarm,peer);
+    }
     pub fn listen(&mut self,address:Multiaddr)->R<()> {self.swarm.listen_on(address).map(|_|()).map_err(|_|"listen failed".into())}
     pub async fn send(&mut self,peer:PeerId,action:Action,now:u64)->R<Event>{let (a,b)=self.endpoints(&peer,now)?;self.messenger.send(&self.session,&a,&b,now,action).await}
+    pub(crate) async fn send_independent_text(&mut self, peer: PeerId, action: Action, client_id: &str, now: u64) -> R<Event> {
+        let (a, b) = self.endpoints(&peer, now)?;
+        self.messenger.send_independent_text(&self.session, &a, &b, now, action, client_id).await
+    }
     pub async fn send_with_client_id(&mut self,peer:PeerId,action:Action,client_id:&str,now:u64)->R<Event>{let (a,b)=self.endpoints(&peer,now)?;self.messenger.send_with_client_id(&self.session,&a,&b,now,action,client_id).await}
     pub async fn send_attachment(&mut self,peer:PeerId,client_id:&str,kind:crate::media::MediaKind,filename:String,mime:String,data:&[u8],caption:Option<String>,now:u64)->R<Event>{
         let(a,b)=self.endpoints(&peer,now)?;
@@ -139,7 +206,14 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
     }
     pub fn history(&self,peer:PeerId,now:u64,before:Option<u64>,limit:usize)->R<(Vec<Message>,Option<u64>)>{let(a,b)=self.endpoints(&peer,now)?;self.messenger.history(&a,&b,now,before,limit)}
     pub fn conversation_handle(&self,peer:PeerId,now:u64)->R<String>{let(a,b)=self.endpoints(&peer,now)?;Messenger::conversation_handle(&a,&b,now)}
+    pub(crate) fn history_version(&self, handle:&str)->u64 {self.messenger.history_version(handle)}
     pub fn history_local(&self,handle:&str,before:Option<u64>,limit:usize)->R<(Vec<Message>,Option<u64>)>{self.messenger.history_local(handle,before,limit)}
+    pub fn composer_draft(&mut self, peer: PeerId, now: u64, handle: &str, action: Action,
+        client_id: &str, check_only: bool,
+    ) -> R<(crate::messaging::LocalChatState, Option<String>)> {
+        let (a, b) = self.endpoints(&peer, now)?;
+        self.messenger.composer_draft(&a, &b, now, handle, action, client_id, check_only)
+    }
     pub fn local_chat_state(&self,handle:&str)->R<crate::messaging::LocalChatState>{self.messenger.local_chat_state(handle)}
     pub fn local_preferences(&self,handle:&str)->R<crate::messaging::Preferences>{self.messenger.local_preferences(handle)}
     pub fn change_local_chat(&mut self,handle:&str,change:crate::messaging::LocalChatChange)->R<crate::messaging::LocalChatState>{self.messenger.change_local_chat(handle,change)}
@@ -156,7 +230,7 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
         let(a,b)=self.endpoints(&peer,now)?;
         let scope=Messenger::conversation_handle(&a,&b,now)?;
         self.validate_mailboxes(peer,&read,&write,&scope)?;
-        self.mailboxes.insert(peer,MailboxRoutes{read,write});self.restored_mailboxes.insert(peer);Ok(())
+        self.mailboxes.insert(peer,MailboxRoutes{read,write,addresses:Vec::new()});self.restored_mailboxes.insert(peer);Ok(())
     }
     fn validate_mailboxes(&self,peer:PeerId,read:&[ReadRoute],write:&[WriteRoute],scope:&str)->R<()> {
         if read.len()>3||write.len()>3{return Err("too many mailbox routes".into())}
@@ -177,8 +251,9 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
         self.validate_mailboxes(peer,&read,&write,&scope)?;
         let bytes=zeroize::Zeroizing::new(serde_json::to_vec(&record).map_err(|_|"mailbox plan serialization")?);
         self.messenger.save_mailbox_routes(&a,&b,now,&bytes)?;
-        self.mailboxes.insert(peer,MailboxRoutes{read,write});
-        for (relay,address) in addresses{transport::add_address(&mut self.swarm,relay,address);}
+        let routes = MailboxRoutes{read,write,addresses};
+        routes.refresh(&mut self.swarm);
+        self.mailboxes.insert(peer,routes);
         self.restored_mailboxes.insert(peer);Ok(())
     }
     fn restore_mailbox_plan(&mut self,peer:PeerId,now:u64)->R<()> {
@@ -189,25 +264,41 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
             let(read,write,addresses)=record.decode_routes(*self.swarm.local_peer_id(),peer,&scope)?;
             if addresses.iter().any(|(id,_)|id==self.swarm.local_peer_id()){return Err("self mailbox relay".into())}
             self.validate_mailboxes(peer,&read,&write,&scope)?;
-            self.mailboxes.insert(peer,MailboxRoutes{read,write});
-            for(relay,address)in addresses{transport::add_address(&mut self.swarm,relay,address);}
+            let routes = MailboxRoutes{read,write,addresses};
+            routes.refresh(&mut self.swarm);
+            self.mailboxes.insert(peer,routes);
         }
         self.restored_mailboxes.insert(peer);Ok(())
     }
     /// Relays are authenticated by PeerId; their network addresses are hints.
     pub fn add_mailbox_address(&mut self,relay:PeerId,address:Multiaddr)->R<()> {
-        if !self.mailboxes.values().any(|routes|routes.read.iter().any(|r|r.relay==relay)||routes.write.iter().any(|r|r.relay==relay)){return Err("unknown mailbox relay".into())}
-        let address=crate::direct_network::checked_peer_address(address,relay)?;transport::add_address(&mut self.swarm,relay,address);Ok(())
+        let address=crate::direct_network::checked_peer_address(address,relay)?;
+        let mut known=false;
+        for routes in self.mailboxes.values_mut().filter(|routes| routes.uses(relay)) {
+            known=true;
+            routes.addresses.retain(|(id,_)| *id!=relay);
+            routes.addresses.push((relay,address.clone()));
+        }
+        if !known { return Err("unknown mailbox relay".into()); }
+        transport::add_address(&mut self.swarm,relay,address);Ok(())
     }
     /// Host drives on wakeup/reconnect/timer, at bounded cadence. No global API.
     pub fn fetch_mailboxes(&mut self,peer:PeerId,now:u64)->R<usize>{
         let(a,b)=self.endpoints(&peer,now)?;if self.messenger.preferences(&a,&b,now)?.blocked{return Ok(0)}self.restore_mailbox_plan(peer,now)?;let mut n=0;
-        if let Some(routes)=self.mailboxes.get(&peer){for route in &routes.read{if self.fetches.fetch(&mut self.swarm,route){n+=1}}}Ok(n)
+        if let Some(routes)=self.mailboxes.get(&peer){
+            for route in &routes.read {if self.fetches.fetch(&mut self.swarm,route){n+=1}}
+            if n>0 {routes.refresh(&mut self.swarm);}
+        }
+        Ok(n)
     }
     pub fn dispatch(&mut self,peer:PeerId,now:u64)->R<usize>{let(a,b)=self.endpoints(&peer,now)?;self.restore_mailbox_plan(peer,now)?;
-        if let Some(routes)=self.mailboxes.get(&peer).filter(|r|!r.write.is_empty()){
-            self.requests.dispatch_with_relays(&mut self.swarm,&mut self.messenger,&a,&b,now,true,Some((&mut self.uploads,&routes.write)))
-        }else{self.requests.dispatch(&mut self.swarm,&mut self.messenger,&a,&b,now)}
+        let sent = if let Some(routes)=self.mailboxes.get(&peer).filter(|r|!r.write.is_empty()){
+            let count = self.requests.dispatch_with_relays(&mut self.swarm,&mut self.messenger,&a,&b,now,true,Some((&mut self.uploads,&routes.write)))?;
+            if count>0 { routes.refresh(&mut self.swarm); }
+            count
+        }else{self.requests.dispatch(&mut self.swarm,&mut self.messenger,&a,&b,now)?};
+        if sent>0 { self.refresh_direct_hints(peer); }
+        Ok(sent)
     }
     /// Caller polls alongside timers and commands (select!). Obtain the trusted
     /// clock AFTER the event wakes, never reuse a pre-await freshness timestamp.
@@ -310,7 +401,7 @@ impl<P:CheckpointStore> Runtime<crate::signal_durable::DurableSignal,P>{
         self.messenger.replenish_signal(local,now)
     }
     pub(crate) fn signal_ready(&self,peer:PeerId,now:u64)->R<bool>{let(a,b)=self.endpoints(&peer,now)?;self.messenger.signal_ready(&a,&b,now)}
-    pub(crate) fn allocate_prekey(&mut self,peer:PeerId,now:u64,encode:impl FnOnce(libsignal_protocol::PreKeyBundle)->R<Vec<u8>>)->R<Vec<u8>>{let(a,b)=self.endpoints(&peer,now)?;self.messenger.allocate_prekey(&a,&b,now,encode)}
+    pub(crate) fn allocate_prekey(&mut self,peer:PeerId,request:&crate::prekey::Request,now:u64,encode:impl FnOnce(libsignal_protocol::PreKeyBundle)->R<Vec<u8>>)->R<Vec<u8>>{let(a,b)=self.endpoints(&peer,now)?;self.messenger.allocate_named_prekey(&a,&b,request,now,encode)}
     pub async fn establish_signal(&mut self,peer:PeerId,now:u64,bundle:&libsignal_protocol::PreKeyBundle)->R<()>{
         let(a,b)=self.endpoints(&peer,now)?;self.messenger.establish_signal(&a,&b,now,bundle).await
     }

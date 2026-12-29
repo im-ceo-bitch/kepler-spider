@@ -13,6 +13,9 @@ struct SpyderMessengerHistoryView: View {
     @State private var query = ""
     @State private var owner: String?
     @State private var server: String?
+    @State private var epoch: Int?
+    @State private var attempt = 0
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var mode: Mode = .messages
     @State private var pendingURL: URL?
 
@@ -23,7 +26,8 @@ struct SpyderMessengerHistoryView: View {
         let url: URL
     }
     private var currentScope: Bool {
-        scenePhase == .active && owner != nil && owner == chat.activePersonaID && server == chat.serverAddress
+        scenePhase == .active && owner != nil && owner == chat.activePersonaID && server == chat.serverAddress &&
+            (!chat.usesCandidateEvents || (epoch != nil && epoch == chat.candidateMessageEpoch))
     }
     private var history: [SpyderServerMessage] {
         guard currentScope else { return [] }
@@ -31,6 +35,7 @@ struct SpyderMessengerHistoryView: View {
     }
     private struct SearchInput: Equatable {
         let active: Bool
+        let attempt: Int
         let query: String
         let mode: Mode
         let rows: [SpyderServerMessage]
@@ -39,7 +44,7 @@ struct SpyderMessengerHistoryView: View {
     @State private var links: [SharedLink] = []
     @State private var finished: SearchInput?
     private var input: SearchInput {
-        SearchInput(active: currentScope, query: query.trimmingCharacters(in: .whitespacesAndNewlines), mode: mode, rows: history)
+        SearchInput(active: currentScope, attempt: attempt, query: query.trimmingCharacters(in: .whitespacesAndNewlines), mode: mode, rows: history)
     }
 
     // One detector per pass. Avoid doing a complete detector pass in both
@@ -85,7 +90,9 @@ struct SpyderMessengerHistoryView: View {
                 if finished != request {
                     ProgressView(sidText("Поиск…", "Searching…", "Qidirilmoqda…"))
                 } else if failed {
-                    Text(sidText("Не удалось найти ссылки. Попробуй ещё раз.", "Link search failed. Try again.", "Havolalar topilmadi. Qayta urining."))
+                    Button(sidText("Не удалось выполнить поиск. Повторить", "Search failed. Retry", "Qidiruv amalga oshmadi. Qayta urinish")) {
+                        attempt &+= 1
+                    }.frame(minHeight: 44)
                 } else if mode == .links {
                     Section {
                         if links.isEmpty {
@@ -93,14 +100,15 @@ struct SpyderMessengerHistoryView: View {
                         }
                         ForEach(links) { link in
                             Button {
-                                guard currentScope else { return }; pendingURL = link.url
+                                guard currentScope, finished == input, links.contains(where: { $0.id == link.id && $0.url == link.url }) else { return }
+                                pendingURL = link.url
                             } label: {
                                 Label(link.url.absoluteString, systemImage: "link")
                                     .font(.subheadline).lineLimit(3).frame(minHeight: 44)
                             }.contextMenu {
                                 Button("Показать сообщение") { select(link.messageID) }
                                 Button("Скопировать ссылку") {
-                                    guard currentScope else { return }
+                                    guard currentScope, finished == input, links.contains(where: { $0.id == link.id && $0.url == link.url }) else { return }
                                     UIPasteboard.general.setItems([["public.utf8-plain-text": link.url.absoluteString]],
                                         options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(120)])
                                 }
@@ -112,19 +120,20 @@ struct SpyderMessengerHistoryView: View {
                         description: Text("Введите текст. Поиск выполняется только в загруженных проверенных сообщениях."))
                 } else if results.isEmpty {
                     ContentUnavailableView("Ничего не найдено", systemImage: "magnifyingglass",
-                        description: Text("Попробуйте другой запрос. Более ранние сообщения могут отсутствовать на сервере."))
+                        description: Text("Попробуй другой запрос или загрузи более ранние сообщения в чате."))
                 } else {
                     ForEach(results) { message in
                         Button { select(message.id) } label: {
                             VStack(alignment: .leading, spacing: 5) {
                                 HStack {
-                                    Text(chat.isOutgoing(message) ? "Вы" : "Собеседник").font(.caption.weight(.medium))
+                                    Text(chat.isOutgoing(message) ? sidText("Вы", "You", "Siz") : sidText("Собеседник", "Contact", "Suhbatdosh")).font(.caption.weight(.medium))
                                     Spacer()
                                     if let date = SpyderMessengerTimeline.date(message.created_at) {
                                         Text(date.formatted(date: .abbreviated, time: .shortened)).font(.caption)
                                     }
                                 }.foregroundStyle(WalletTheme.secondary)
-                                Text(chat.usesCandidateEvents ? message.text : Self.safePreview(message)).font(.body).lineLimit(3)
+                                Text(verbatim: SpyderInboxPolicy.snippet(Self.safePreview(message), term: request.query))
+                                    .font(.body).lineLimit(typeSize.isAccessibilitySize ? nil : 3)
                                     .foregroundStyle(WalletTheme.ink)
                             }.frame(minHeight: 44).contentShape(Rectangle())
                         }.buttonStyle(.plain)
@@ -152,26 +161,28 @@ struct SpyderMessengerHistoryView: View {
                     failed = true; finished = request
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Поиск в чате")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Сообщения и ссылки")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрыть") { dismiss() } } }
             .alert("Открыть внешний сайт?", isPresented: Binding(get: { pendingURL != nil }, set: { if !$0 { pendingURL = nil } }), presenting: pendingURL) { url in
-                Button("Открыть") { if currentScope && SpyderMessengerTimeline.isWebLink(url) { openURL(url) }; pendingURL = nil }
+                Button("Открыть") { if currentScope && finished == input && links.contains(where: { $0.url == url }) && SpyderMessengerTimeline.isWebLink(url) { openURL(url) }; pendingURL = nil }
                 Button("Отмена", role: .cancel) { pendingURL = nil }
             } message: { url in Text(url.absoluteString) }
-            .onAppear { owner = chat.activePersonaID; server = chat.serverAddress }
+            .onAppear { owner = chat.activePersonaID; server = chat.serverAddress; epoch = chat.candidateMessageEpoch }
+            .onChange(of: chat.candidateMessageEpoch) { _, _ in close() }
             .onChange(of: chat.activePersonaID) { _, _ in close() }
             .onChange(of: chat.serverAddress) { _, _ in close() }
             .onChange(of: scenePhase) { _, phase in if phase != .active { close() } }
         }.spyderNativeSheetChrome()
     }
     private func select(_ id: String) {
-        guard currentScope, history.contains(where: { $0.id == id }) else { return }
+        guard currentScope, finished == input, history.contains(where: { $0.id == id }) else { return }
         onSelect(id); close()
     }
     private func close() {
-        owner = nil; server = nil; query = ""; pendingURL = nil
+        owner = nil; server = nil; epoch = nil; query = ""; pendingURL = nil
         links = []; results = []; finished = nil; dismiss()
     }
 }

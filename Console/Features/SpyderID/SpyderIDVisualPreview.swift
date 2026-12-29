@@ -80,129 +80,93 @@ struct SpyderIDVisualPreview: View {
         self.store = store
         self.openChat = openChat; self.tabRoot = tabRoot; self.quickRequest = quickRequest; self.onRootAvailability = onRootAvailability
     }
+    private enum Entry {
+        case library, search, chooseKind, create(SpyderIDKind), assistant
+    }
+
     @State private var handledQuickID: UUID?
-    @State private var chatOpened = false
-    @State private var quickSheet = false
+    @State private var pending = SpyderPassEntry<Entry>()
     @State private var unlockJob: Task<Void, Never>?
-    @State private var connectShown = false
-    @State private var connectionEpoch: UUID?
-    @State private var openAfterConnection = false
-    @State private var openLibraryAfterUnlock = false
+    @State private var choosingKind = false
     @State private var query = ""
     @State private var path: [SIDVaultRoute] = []
     @State private var editor: SpyderIDRecord?
-    private var matches: [SpyderIDRecord] { SIDVaultCatalog.match(store.records, category: nil, query: query) }
+    @Environment(\.dynamicTypeSize) private var typeSize
     private var searching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    private var menuRootAvailable: Bool { tabRoot && path.isEmpty && editor == nil && !quickSheet && !store.busy && !connectShown }
+    private var unlocking: Bool { store.busy || unlockJob != nil }
+    private var menuRootAvailable: Bool { tabRoot && path.isEmpty && editor == nil && !choosingKind && !unlocking }
+    private var addTitle: String { sidText("Добавить запись", "Add item", "Yozuv qo‘shish") }
+    private var vaultTitle: String { "Spider Pass" }
+
     var body: some View {
-        // A concrete container owns lifecycle. Group would distribute onDisappear
-        // to the locked/unlocked branches and can relock during their replacement.
+        // A concrete container owns lifecycle. Never mount a navigation stack
+        // containing sensitive destinations before the vault lease is verified.
         ZStack {
             if store.authorizedVault {
                 NavigationStack(path: $path) {
-                    SpyderVaultChatView(root: tabRoot, onLock: reset)
+                    SIDPage { vault }
                         .environmentObject(store)
+                        .scrollDismissesKeyboard(.interactively)
                         .onAppear { SpyderPassUnlockTrace.mark("home-mounted") }
-                        .navigationTitle(tabRoot ? "" : "Spider Pass").navigationBarTitleDisplayMode(.inline)
-                        .toolbar(tabRoot ? .hidden : .visible, for: .navigationBar)
+                        .navigationTitle(tabRoot ? "" : "Spider Pass")
+                        .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
                             ToolbarItem(placement: .topBarLeading) {
-                                if !tabRoot { Button(sidText("Закрыть", "Close")) { reset(); dismiss() } }
+                                if tabRoot { SpyderRootHeader(title: vaultTitle) }
+                                else { closeButton }
                             }
-                            ToolbarItem(placement: .topBarTrailing) { if !tabRoot { passActions } }
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button(action: reset) { Image(systemName: "lock").frame(minWidth: 44, minHeight: 44) }
+                                    .accessibilityLabel(sidText("Заблокировать сейф", "Lock vault", "Seyfni qulflash"))
+                                    .accessibilityIdentifier("pass.lock")
+                            }
+                            if tabRoot {
+                                ToolbarItem(placement: .topBarTrailing) { SpyderRootMark() }
+                            }
                         }
                         .navigationDestination(for: SIDVaultRoute.self) { route in
-                            Group {
-                                switch route {
-                                case .library: SIDPage { vault }.navigationTitle(sidText("Библиотека", "Library")).environmentObject(store)
-                                case .catalog(let kind): SIDCatalogPage(category: kind).environmentObject(store)
-                                case .passkeys: SIDCatalogPage(category: nil, passkeysOnly: true).environmentObject(store)
-                                case .record(let id): SIDRecordView(id: id).environmentObject(store)
-                                case .chat: SpyderVaultChatView().environmentObject(store)
-                                case .capture: SpyderVaultChatView(initialMode: .capture).environmentObject(store)
-                                case .smart(let smart): SIDCatalogPage(category: nil, smart: smart).environmentObject(store)
-                                case .collections: SIDPassCollectionsView().environmentObject(store)
-                                case .collection(let label): SIDCatalogPage(category: nil, collection: label).environmentObject(store)
-                                case .data: SpyderPassDataView().environmentObject(store)
-                                case .backup: PassTransferView().environmentObject(store)
-                                case .cloud: PassCloudView().environmentObject(store)
-                                case .drive: PassDriveView().environmentObject(store)
-                                case .security: SIDSettingsView().environmentObject(store).environmentObject(wallet)
-#if SPY_EXPERIMENTAL
-                                case .spyFiles: SpyFileView().environmentObject(wallet)
-#endif
-                                }
-                            }.toolbar(.hidden, for: .tabBar).toolbar(.visible, for: .navigationBar)
+                            destination(route)
+                                .environmentObject(store)
+                                .toolbar(.hidden, for: .tabBar)
+                                .toolbar(.visible, for: .navigationBar)
                         }
                 }
             } else {
-                // Locked shell is never a destination host. Face ID cannot mutate a live
-                // navigation tree containing secret-bearing destinations or editors.
                 SIDPage {
-                    if tabRoot {
-                        SpyderRootInlineHeader(title: sidText("Сейф", "Vault", "Seyf"))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    if !tabRoot { Button(sidText("Закрыть", "Close")) { reset(); dismiss() }.frame(minHeight: 44) }
-                    if store.passVerifiedModel == nil && !store.busy {
-                        PassProviderCards(checking: store.passConnectionChecking, connect: { connectionEpoch = wallet.identitySessionEpoch; connectShown = true }, library: { openVault(library: true) })
-                        if let error = store.error { Text(error).foregroundStyle(.red).font(.footnote) }
-                    } else {
-                        locked
-                    }
+                    if tabRoot { SpyderRootInlineHeader(title: vaultTitle) }
+                    else { closeButton }
+                    locked
                 }
             }
         }
         .tint(WalletTheme.ink)
         .onChange(of: menuRootAvailable, initial: true) { _, available in onRootAvailability?(available) }
-        .onDisappear { onRootAvailability?(false) }
-        .privacySensitive().modifier(SIDPrivacyShield())
-        .sheet(isPresented: $connectShown, onDismiss: {
-            let expected = connectionEpoch; connectionEpoch = nil
-            guard expected == wallet.identitySessionEpoch else { return }
-            if store.passVerifiedModel != nil && !store.unlocked {
-                if scenePhase == .active { openVault() } else { openAfterConnection = true }
+        .privacySensitive().modifier(SIDPrivacyShield()).spyderConcealWhenInactive()
+        .sheet(item: $editor) { value in
+            if store.authorizedVault {
+                SIDEditView(initial: value).environmentObject(store).environmentObject(wallet).spyderNativeSheetChrome()
             }
-        }) { NavigationStack { PassChatGPTSettingsView(connectionOnly: true).environmentObject(store) }.spyderNativeSheetChrome() }
-        .task(id: scenePhase) {
-            guard scenePhase == .active, !connectShown else { return }
-            await store.refreshPassConnection()
         }
-        .sheet(isPresented: $quickSheet) { PassQuickCaptureSheet().environmentObject(store).spyderNativeSheetChrome() }
-        .sheet(item: $editor) { value in SIDEditView(initial: value).environmentObject(store).environmentObject(wallet).spyderNativeSheetChrome() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { reset() }
-            if phase == .active && openAfterConnection && !connectShown {
-                openAfterConnection = false
-                if store.passVerifiedModel != nil && !store.unlocked { openVault() }
-            }
-            // Do not synchronously reread/decrypt the vault as Face ID returns to active.
-            // Extension writes are reconciled by the next authenticated open.
+            if phase == .active { resumeEntry() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in
+            if UIScreen.main.isCaptured { cancelOpeningForCapture() }
         }
         .onChange(of: store.unlocked) { _, unlocked in
-            if !unlocked { path = []; editor = nil; query = ""; chatOpened = false; quickSheet = false }
-            else if openLibraryAfterUnlock {
-                openLibraryAfterUnlock = false
-                if let request = quickRequest, request.mode == .library { handledQuickID = request.id }
-                path = [.library]
-            }
-            else if let request = quickRequest, request.id != handledQuickID, Date().timeIntervalSince(request.date) < 120 {
-                Task { @MainActor in await Task.yield(); routeQuick(request) }
-            }
-            else if openChat && !chatOpened && !tabRoot {
-                chatOpened = true
-                Task { @MainActor in
-                    await Task.yield()
-                    if store.unlocked && chatOpened { path = [] }
-                }
-            }
+            if !unlocked { clearRoutes() }
+            else { finishEntry() }
         }
-        .onChange(of: quickRequest) { _, request in if let request { routeQuick(request) } }
+        .onChange(of: quickRequest) { _, _ in resumeEntry() }
         .onDisappear {
-            unlockJob?.cancel(); unlockJob = nil
+            onRootAvailability?(false)
+            unlockJob?.cancel()
+            unlockJob = nil
+            pending.cancel()
             if !tabRoot || !store.unlocked { store.lock() }
         }
-        .onAppear { if let request = quickRequest { routeQuick(request) } }
+        .onAppear { resumeEntry() }
         .onChange(of: wallet.unlocked) { _, open in if !open { reset() } }
         .onChange(of: wallet.identityBinding) { _, binding in
             if store.unlocked && store.binding != binding { reset() }
@@ -211,138 +175,253 @@ struct SpyderIDVisualPreview: View {
             if !store.matchesWalletEpoch(epoch) { reset() }
         }
     }
-    private func openVault(library: Bool = false) {
-        guard !store.busy, !store.unlocked, scenePhase == .active else { return }
-        openLibraryAfterUnlock = library
+
+    @ViewBuilder private func destination(_ route: SIDVaultRoute) -> some View {
+        switch route {
+        case .library: SIDCatalogPage(category: nil)
+        case .catalog(let kind): SIDCatalogPage(category: kind)
+        case .passkeys: SIDCatalogPage(category: nil, passkeysOnly: true)
+        case .record(let id): SIDRecordView(id: id)
+        case .chat: SpyderVaultChatView()
+        case .capture: SpyderVaultChatView(initialMode: .capture)
+        case .smart(let smart): SIDCatalogPage(category: nil, smart: smart)
+        case .collections: SIDPassCollectionsView()
+        case .collection(let label): SIDCatalogPage(category: nil, collection: label)
+        case .data: SpyderPassDataView()
+        case .backup: PassTransferView()
+        case .cloud: PassCloudView()
+        case .drive: PassDriveView()
+        case .security: SIDSettingsView().environmentObject(wallet)
+#if SPY_EXPERIMENTAL
+        case .spyFiles: SpyFileView().environmentObject(wallet)
+#endif
+        }
+    }
+
+    private var closeButton: some View {
+        Button(sidText("Закрыть", "Close", "Yopish")) { reset(); dismiss() }.frame(minHeight: 44)
+    }
+
+    private func openVault(_ action: Entry, requestedAt: Date = Date()) {
+        guard !unlocking, scenePhase == .active, editor == nil, path.isEmpty,
+              wallet.sessionReady, wallet.unlocked, !UIScreen.main.isCaptured else { return }
+        let session = store.passSession
+        guard pending.begin(action, session: session, requestedAt: requestedAt) else { return }
+        if store.authorizedVault { finishEntry(); return }
+
         let ticket: SpyderPassOpenTicket
         do { ticket = try wallet.passOpenTicket() }
-        catch { store.error = error.localizedDescription; return }
-        unlockJob?.cancel(); unlockJob = Task {
+        catch { pending.cancel(); store.error = error.localizedDescription; return }
+        unlockJob = Task { @MainActor in
+            guard !Task.isCancelled, store.passSession == session else { return }
+            guard !UIScreen.main.isCaptured else { cancelOpeningForCapture(); return }
             let access = wallet
             await store.unlock(accounts: ticket.accounts, epoch: ticket.epoch, currentEpoch: { [weak access] in
                 guard let access, access.sessionReady, access.unlocked else { return nil }
                 return access.identitySessionEpoch
             }) { binding in
+                guard !Task.isCancelled, !UIScreen.main.isCaptured, store.passSession == session else { return false }
                 guard wallet.canPublishPass(ticket, binding: binding, foreground: scenePhase != .background) else { return false }
-                // Accept first, then refresh synchronously; no late continuation
-                // may adopt an unrelated wallet epoch.
+                // The first verified binding may advance the wallet epoch.
                 wallet.refreshIdentityBinding()
                 return wallet.identityBinding == binding
             }
+            guard !Task.isCancelled, store.passSession == session else { return }
+            unlockJob = nil
+            if store.authorizedVault { finishEntry() }
+            else { pending.cancel() }
         }
     }
-    private func routeQuick(_ request: PassQuickRouter.Request) {
-        guard handledQuickID != request.id, Date().timeIntervalSince(request.date) < 120 else { return }
-        if !store.unlocked {
-            if request.mode == .library { openVault(library: true) }
-            return
+
+    private func finishEntry() {
+        guard let action = pending.take(session: store.passSession, authorized: store.authorizedVault,
+                                       active: scenePhase == .active, captured: UIScreen.main.isCaptured) else { return }
+        switch action {
+        case .library: break
+        case .search: path = [.catalog(nil)]
+        case .chooseKind: choosingKind = true
+        case .create(let kind): editor = SpyderIDRecord(kind: kind)
+        case .assistant: path = [.chat]
         }
-        guard store.authorizedVault, handledQuickID != request.id else { return }
-        handledQuickID = request.id; editor = nil; query = ""; path = request.mode == .library ? [.library] : []; quickSheet = request.mode == .capture
+    }
+
+    private func resumeEntry() {
+        guard scenePhase == .active else { return }
+        finishEntry()
+        guard let request = quickRequest, request.id != handledQuickID else { return }
+        // Do not replace an open editor, confirmation or an in-flight unlock.
+        handledQuickID = request.id
+        guard !choosingKind, SpyderPassEntry<Entry>.isRecent(request.date) else { return }
+        switch request.mode {
+        case .library: openVault(.library, requestedAt: request.date)
+        case .search: openVault(.search, requestedAt: request.date)
+        case .capture: openVault(.chooseKind, requestedAt: request.date)
+        }
+    }
+
+    private func cancelOpeningForCapture() {
+        pending.cancel()
+        choosingKind = false
+        // The shield preserves an open draft. Invalidate only a pending authentication.
+        guard unlockJob != nil else { return }
+        unlockJob?.cancel()
+        unlockJob = nil
+        if !store.unlocked { store.lock() }
+    }
+
+    private func clearRoutes() {
+        unlockJob?.cancel()
+        unlockJob = nil
+        pending.cancel()
+        editor = nil
+        choosingKind = false
+        path = []
+        query = ""
     }
     private func reset() {
-        unlockJob?.cancel(); unlockJob = nil
-        editor = nil; path = []; query = ""; chatOpened = false; quickSheet = false
-        openLibraryAfterUnlock = false; openAfterConnection = false; connectionEpoch = nil; connectShown = false
+        clearRoutes()
         store.lock()
     }
-    private var passActions: some View {
-        HStack(spacing: 12) {
-            Button { path.append(.capture) } label: {
-                Label(sidText("Добавить", "Add"), systemImage: "plus").frame(maxWidth: .infinity, minHeight: 44)
-            }.buttonStyle(SpyderActionButtonStyle(.primary)).accessibilityLabel(sidText("Добавить запись", "Add item"))
-            Button { reset() } label: { Image(systemName: "lock").frame(width: 48, height: 48).spyderControlGlass() }
-                .buttonStyle(.plain).accessibilityLabel(sidText("Заблокировать сейф", "Lock vault"))
-        }
-    }
+
     private var locked: some View {
-        Group {
-            VStack(spacing: 20) {
-                Image(systemName: "lock.shield").font(.system(size: 56)).accessibilityHidden(true)
-                if store.passVerifiedModel != nil { Text("ChatGPT").font(.title2.bold()) }
-                if !tabRoot { Text("Spider Pass").font(.largeTitle.bold()) }
-                Text(sidText("Подтвердите доступ к зашифрованным данным. Это не блокировка приложения.", "Confirm access to encrypted data. This is not an app lock."))
-                    .foregroundStyle(WalletTheme.secondary)
+        VStack(spacing: 20) {
+            Image(systemName: "lock.shield").font(.largeTitle).foregroundStyle(WalletTheme.secondary)
+                .accessibilityHidden(true)
+            Text(sidText("Пароли, документы и заметки", "Passwords, documents and notes", "Parollar, hujjatlar va qaydlar"))
+                .font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            Text(sidText("Для доступа к записям подтверди личность на этом устройстве.",
+                         "Verify your identity on this device to access your items.",
+                         "Yozuvlarni ochish uchun shu qurilmada shaxsingizni tasdiqlang."))
+                .foregroundStyle(WalletTheme.secondary)
+            VStack(spacing: 12) {
                 Button {
-                    openVault(library: openLibraryAfterUnlock)
+                    openVault(openChat && !tabRoot ? .assistant : .library)
                 } label: {
-                    if store.busy { ProgressView().tint(WalletTheme.contrast) }
-                    else { Text(sidText("Открыть локальные данные", "Open local data")) }
-                }.buttonStyle(SpyderActionButtonStyle()).disabled(store.busy)
-                if let error = store.error { Text(error).foregroundStyle(.red).font(.footnote) }
-            }.multilineTextAlignment(.center).padding(.vertical, 24)
-            Label(sidText("Сейф принадлежит вашему Spyder ID. Для восстановления на другом устройстве сохраните зашифрованную копию.", "Your vault belongs to your Spyder ID. Save an encrypted backup to recover on another device."), systemImage: "iphone")
-                .font(.footnote).foregroundStyle(WalletTheme.secondary)
+                    if unlocking {
+                        ProgressView().tint(WalletTheme.contrast)
+                            .accessibilityLabel(sidText("Открываем сейф", "Opening vault", "Seyf ochilmoqda"))
+                    } else {
+                        Label(sidText("Открыть сейф", "Open vault", "Seyfni ochish"), systemImage: "lock.open")
+                    }
+                }.buttonStyle(SpyderActionButtonStyle()).disabled(unlocking)
+                    .accessibilityIdentifier("pass.open")
+                if unlocking {
+                    Button(sidText("Отмена", "Cancel", "Bekor qilish"), action: reset)
+                        .buttonStyle(SpyderActionButtonStyle(.tertiary))
+                } else { addButton(.secondary) }
+            }
+            if let error = store.error {
+                Text(error).font(.footnote).foregroundStyle(WalletTheme.accentText)
+                    .accessibilityIdentifier("pass.open.error")
+            }
+        }.multilineTextAlignment(.center).frame(maxWidth: 420).frame(maxWidth: .infinity).padding(.vertical, 24)
+    }
+
+    private func addButton(_ style: SpyderActionKind) -> some View {
+        Button { choosingKind = true } label: {
+            Label(addTitle, systemImage: "plus")
+        }
+        .buttonStyle(SpyderActionButtonStyle(style))
+        .accessibilityIdentifier("pass.add")
+        .confirmationDialog(addTitle, isPresented: $choosingKind, titleVisibility: .visible) {
+            Button(sidText("Пароль", "Password", "Parol")) { openVault(.create(.passwords)) }
+            Button(sidText("Документ", "Document", "Hujjat")) { openVault(.create(.documents)) }
+            Button(sidText("Заметка", "Note", "Qayd")) { openVault(.create(.notes)) }
+            Button(sidText("Отмена", "Cancel", "Bekor qilish"), role: .cancel) {}
         }
     }
-    private var vault: some View {
-        Group {
-            VStack(alignment: .leading, spacing: 16) {
-                Image(systemName: "lock.shield.fill").font(.largeTitle).foregroundStyle(WalletTheme.accentText)
-                Text(sidText("Твоё личное пространство.", "Your private space.")).font(.largeTitle.weight(.semibold))
-                Label(store.binding == nil ? sidText("Локальный сейф · без Spyder ID", "Local vault · no Spyder ID") : sidText("Защищено вашим Spyder ID", "Protected by your Spyder ID"), systemImage: "checkmark.shield")
-                    .font(.subheadline)
-            }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
-                .foregroundStyle(WalletTheme.onInk)
-                .background(WalletTheme.ink, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
-            SpyderVaultSearchField(query: $query, prompt: sidText("Поиск в хранилище", "Search vault"),
-                    clearAccessibilityLabel: sidText("Очистить поиск", "Clear search"))
-            if !searching {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 12)], spacing: 12) {
-                    ForEach(SpyderIDKind.allCases) { kind in
-                        NavigationLink(value: SIDVaultRoute.catalog(kind)) {
-                            categoryTile(kind.title, symbol: kind.symbol, count: store.records.filter { $0.kind == kind && $0.passkey == nil }.count)
-                        }.buttonStyle(.plain)
-                    }
-                    ForEach(PassSmartCategory.allCases) { kind in
-                        NavigationLink(value: SIDVaultRoute.smart(kind)) { categoryTile(kind.title, symbol: kind.symbol, count: store.records.filter { kind.contains($0) }.count) }.buttonStyle(.plain)
-                    }
-                    NavigationLink(value: SIDVaultRoute.passkeys) {
-                        categoryTile("Passkeys", symbol: "person.badge.key.fill", count: store.records.filter { $0.passkey != nil }.count)
-                    }.buttonStyle(.plain)
-                    NavigationLink(value: SIDVaultRoute.catalog(nil)) {
-                        categoryTile(sidText("Все записи", "All items"), symbol: "square.grid.2x2", count: store.records.count)
-                    }.buttonStyle(.plain)
-                }
+
+    @ViewBuilder private var vault: some View {
+        SpyderVaultSearchField(query: $query,
+                               prompt: sidText("Поиск в сейфе", "Search vault", "Seyfdan qidirish"),
+                               clearAccessibilityLabel: sidText("Очистить поиск", "Clear search", "Qidiruvni tozalash"))
+            .accessibilityIdentifier("pass.search")
+        if searching {
+            SIDRecordList(items: SIDVaultCatalog.match(store.records, category: nil, query: query),
+                          emptyDescription: sidText("Попробуй другое название или сайт.", "Try a different name or website.", "Boshqa nom yoki saytni kiriting."))
+        } else {
+            addButton(.primary)
+            if store.records.isEmpty {
+                Text(sidText("Здесь появятся сохранённые записи. Для переноса из другого сейфа открой «Данные и резервные копии».",
+                             "Your saved items will appear here. Open Data and backups to import an existing vault.",
+                             "Saqlangan yozuvlar shu yerda ko‘rinadi. Boshqa seyfdan ko‘chirish uchun ma’lumotlar va zaxira nusxalar bo‘limini oching."))
+                    .font(.subheadline).foregroundStyle(WalletTheme.secondary)
+            } else {
+                recentItems
+                categories
             }
-            NavigationLink(value: SIDVaultRoute.chat) {
-                HStack(spacing: 14) {
-                    Image(systemName: "lock.bubble.fill").font(.title2)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Pass Intelligence").font(.headline)
-                        Text(sidText("Поиск и сохранение данных", "Search and save data")).font(.caption)
-                    }
-                    Spacer(); Image(systemName: "chevron.right").font(.caption)
-                }.foregroundStyle(WalletTheme.onInk).padding(18)
-                    .background(WalletTheme.ink, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
-            }.buttonStyle(.plain)
-            NavigationLink(value: SIDVaultRoute.collections) {
-                HStack { Label(sidText("Коллекции и проекты", "Collections and projects"), systemImage: "folder"); Spacer(); Image(systemName: "chevron.right") }.padding(16).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
-            }.buttonStyle(.plain)
-            NavigationLink(value: SIDVaultRoute.capture) {
-                HStack { Label(sidText("Быстро сохранить", "Quick capture"), systemImage: "plus.circle.fill"); Spacer(); Image(systemName: "chevron.right") }.padding(16).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
-            }.buttonStyle(.plain)
+            tools
+        }
+        if let error = store.error { Text(error).font(.footnote).foregroundStyle(WalletTheme.accentText) }
+    }
+
+    private var recentItems: some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(!searching ? sidText("Недавние", "Recent") : sidText("Результаты", "Results")).font(.title3.weight(.semibold))
+                Text(sidText("Недавние", "Recent", "Oxirgilar")).font(.title3.bold()).accessibilityAddTraits(.isHeader)
                 Spacer()
-                NavigationLink(value: SIDVaultRoute.catalog(nil)) { Text(sidText("Все", "All")).font(.subheadline).foregroundStyle(WalletTheme.accentText) }
+                NavigationLink(value: SIDVaultRoute.catalog(nil)) {
+                    Text(sidText("Все записи", "All items", "Barcha yozuvlar"))
+                        .font(.subheadline.weight(.medium)).foregroundStyle(WalletTheme.accentText)
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }.accessibilityIdentifier("pass.all")
             }
-            SIDRecordList(items: searching ? matches : Array(matches.prefix(5)))
-            if let error = store.error { Text(error).font(.footnote).foregroundStyle(.red) }
-            Divider()
-#if SPY_EXPERIMENTAL
-            NavigationLink(value: SIDVaultRoute.spyFiles) {
-                HStack { Label(sidText("SPY-файлы", "SPY files"), systemImage: "doc.badge.lock"); Spacer(); Image(systemName: "chevron.right").font(.caption) }.frame(minHeight: 52)
-            }.buttonStyle(.plain)
-#endif
-            NavigationLink(value: SIDVaultRoute.data) {
-                HStack { Label(sidText("Данные и резервные копии", "Data and backups"), systemImage: "externaldrive"); Spacer(); Image(systemName: "chevron.right").font(.caption) }.frame(minHeight: 52)
-            }.buttonStyle(.plain)
-            NavigationLink(value: SIDVaultRoute.security) {
-                HStack { Label(sidText("Безопасность", "Security"), systemImage: "shield"); Spacer(); Image(systemName: "chevron.right").font(.caption) }.frame(minHeight: 44)
-            }.buttonStyle(.plain)
+            SIDRecordList(items: Array(SIDVaultCatalog.match(store.records, category: nil, query: "").prefix(5)))
         }
     }
+
+    private var categories: some View {
+        let counts = SIDCategoryCounts(store.records)
+        return LazyVGrid(columns: typeSize.isAccessibilitySize ? [GridItem(.flexible())] :
+                            [GridItem(.adaptive(minimum: 140), spacing: 12)], spacing: 12) {
+            ForEach(SpyderIDKind.allCases) { kind in
+                NavigationLink(value: SIDVaultRoute.catalog(kind)) {
+                    categoryTile(kind.passTitle, symbol: kind.symbol, count: counts.kinds[kind, default: 0])
+                }.buttonStyle(.plain)
+            }
+            ForEach(PassSmartCategory.allCases.filter { counts.smart[$0] != nil }) { kind in
+                NavigationLink(value: SIDVaultRoute.smart(kind)) {
+                    categoryTile(kind.passTitle, symbol: kind.symbol, count: counts.smart[kind, default: 0])
+                }.buttonStyle(.plain)
+            }
+            if counts.passkeys > 0 {
+                NavigationLink(value: SIDVaultRoute.passkeys) {
+                    categoryTile(sidText("Ключи входа", "Passkeys", "Kirish kalitlari"),
+                                 symbol: "person.badge.key.fill", count: counts.passkeys)
+                }.buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var tools: some View {
+        WalletCard {
+            VStack(spacing: 0) {
+                tool(.data, sidText("Данные и резервные копии", "Data and backups", "Ma’lumotlar va zaxira nusxalar"), "externaldrive")
+                Divider()
+                tool(.security, sidText("Безопасность", "Security", "Xavfsizlik"), "shield")
+                Divider()
+                tool(.collections, sidText("Коллекции и проекты", "Collections and projects", "To‘plamlar va loyihalar"), "folder")
+                Divider()
+                tool(.chat, "Pass Intelligence", "bubble.left.and.bubble.right")
+                    .accessibilityIdentifier("pass.intelligence")
+#if SPY_EXPERIMENTAL
+                Divider()
+                tool(.spyFiles, sidText("SPY-файлы", "SPY files", "SPY fayllari"), "doc.badge.lock")
+#endif
+            }
+        }
+    }
+
+    private func tool(_ route: SIDVaultRoute, _ title: String, _ symbol: String) -> some View {
+        NavigationLink(value: route) {
+            HStack(spacing: 12) {
+                Label(title, systemImage: symbol)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.forward").font(.footnote).foregroundStyle(WalletTheme.secondary).accessibilityHidden(true)
+            }.padding(.vertical, 4).frame(minHeight: 52).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
     private func categoryTile(_ title: String, symbol: String, count: Int) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
@@ -353,6 +432,43 @@ struct SpyderIDVisualPreview: View {
         }.padding(16).frame(maxWidth: .infinity, minHeight: 96, alignment: .leading)
             .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
             .accessibilityElement(children: .combine)
+    }
+}
+
+private extension SpyderIDKind {
+    var passTitle: String {
+        switch self {
+        case .passwords: return sidText("Пароли", "Passwords", "Parollar")
+        case .documents: return sidText("Документы", "Documents", "Hujjatlar")
+        case .notes: return sidText("Заметки", "Notes", "Qaydlar")
+        }
+    }
+}
+
+private extension PassSmartCategory {
+    var passTitle: String {
+        switch self {
+        case .api: return sidText("API-ключи", "API keys", "API kalitlari")
+        case .crypto: return sidText("Криптоключи", "Crypto keys", "Kripto kalitlar")
+        case .identity: return sidText("Личные документы", "Identity documents", "Shaxsiy hujjatlar")
+        case .media: return sidText("Медиа", "Media", "Media")
+        }
+    }
+}
+
+private struct SIDCategoryCounts {
+    var kinds: [SpyderIDKind: Int] = [:]
+    var smart: [PassSmartCategory: Int] = [:]
+    var passkeys = 0
+
+    init(_ items: [SpyderIDRecord]) {
+        for item in items {
+            if item.passkey != nil { passkeys += 1; continue }
+            kinds[item.kind, default: 0] += 1
+            for category in PassSmartCategory.allCases where category.contains(item) {
+                smart[category, default: 0] += 1
+            }
+        }
     }
 }
 
@@ -384,28 +500,57 @@ struct SIDCatalogPage: View {
     }
     @State private var query = ""
     @State private var editor: SpyderIDRecord?
+    private var title: String {
+        if passkeysOnly { return sidText("Ключи входа", "Passkeys", "Kirish kalitlari") }
+        return smart?.passTitle ?? collection ?? category?.passTitle ?? sidText("Все записи", "All items", "Barcha yozuvlar")
+    }
+    private func create(_ kind: SpyderIDKind) {
+        guard store.authorizedVault, !passkeysOnly, editor == nil else { return }
+        var record = SpyderIDRecord(kind: kind)
+        if let collection { record.categoryLabel = collection }
+        editor = record
+    }
+    private var addIcon: some View {
+        Image(systemName: "plus").foregroundStyle(WalletTheme.ink).frame(minWidth: 44, minHeight: 44)
+            .accessibilityLabel(sidText("Добавить запись", "Add item", "Yozuv qo‘shish"))
+    }
     var body: some View {
         SIDPage {
-            if store.unlocked {
-                SpyderVaultSearchField(query: $query, prompt: sidText("Поиск в хранилище", "Search vault"),
-                    clearAccessibilityLabel: sidText("Очистить поиск", "Clear search"))
+            if store.authorizedVault {
+                SpyderVaultSearchField(query: $query, prompt: sidText("Поиск в хранилище", "Search vault", "Seyfdan qidirish"),
+                    clearAccessibilityLabel: sidText("Очистить поиск", "Clear search", "Qidiruvni tozalash"))
                 if passkeysOnly {
                     Label(PassSystemExtensions.autoFillInstalled ? sidText("Создавайте ключи через системное автозаполнение.", "Create passkeys through system AutoFill.") : sidText("Существующие ключи. Создание через системное расширение пока недоступно.", "Existing keys. Creation through the system extension is currently unavailable."), systemImage: "info.circle")
                         .font(.footnote).foregroundStyle(WalletTheme.secondary)
                 }
                 SIDRecordList(items: SIDVaultCatalog.match(scopedRecords, category: category, query: query, passkeysOnly: passkeysOnly),
-                              emptyDescription: passkeysOnly ? sidText("Нет сохранённых ключей, соответствующих поиску.", "No saved keys match this search.") : sidText("Добавьте запись или измените поиск.", "Add an item or change your search."))
+                              emptyDescription: passkeysOnly ? sidText("Нет сохранённых ключей, соответствующих поиску.", "No saved keys match this search.") : sidText("Добавьте запись или измените поиск.", "Add an item or change your search.", "Yozuv qo‘shing yoki boshqa so‘rov kiriting."))
             }
-        }.navigationTitle(passkeysOnly ? "Passkeys" : smart?.title ?? collection ?? category?.title ?? sidText("Все записи", "All items"))
-            .navigationBarTitleDisplayMode(.large)
+        }.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            .scrollDismissesKeyboard(.interactively)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    if store.unlocked && !passkeysOnly {
-                        Button { editor = SpyderIDRecord(kind: category ?? .notes) } label: { Image(systemName: "plus").foregroundStyle(WalletTheme.ink).frame(minWidth: 44, minHeight: 44) }.accessibilityLabel(sidText("Добавить запись", "Add item"))
+                    if store.authorizedVault && !passkeysOnly {
+                        if let category {
+                            Button { create(category) } label: { addIcon }
+                        } else if let smart {
+                            Button {
+                                guard store.authorizedVault, editor == nil else { return }
+                                editor = smart.newRecord()
+                            } label: { addIcon }
+                        } else {
+                            Menu {
+                                Button(sidText("Пароль", "Password", "Parol")) { create(.passwords) }
+                                Button(sidText("Документ", "Document", "Hujjat")) { create(.documents) }
+                                Button(sidText("Заметка", "Note", "Qayd")) { create(.notes) }
+                            } label: { addIcon }
+                        }
                     }
                 }
             }
-            .sheet(item: $editor) { SIDEditView(initial: $0).environmentObject(store).spyderNativeSheetChrome() }
+            .sheet(item: $editor) { value in
+                if store.authorizedVault { SIDEditView(initial: value).environmentObject(store).spyderNativeSheetChrome() }
+            }
             .onChange(of: store.unlocked) { _, open in if !open { query = ""; editor = nil } }
             .privacySensitive().modifier(SIDPrivacyShield())
     }
@@ -418,38 +563,38 @@ private struct SIDPassCollectionsView: View {
     }
     var body: some View {
         SIDPage {
-            Text(sidText("Коллекции и проекты", "Collections and projects")).font(.largeTitle.bold())
-            Text(sidText("Назначьте записи категорию или название проекта в редакторе. Коллекции объединяют записи без копирования файлов.", "Assign a category or project name in the editor. Collections group items without copying files.")).foregroundStyle(WalletTheme.secondary)
-            if labels.isEmpty { ContentUnavailableView(sidText("Нет коллекций", "No collections"), systemImage: "folder") }
+            Text(sidText("Коллекции и проекты", "Collections and projects", "To‘plamlar va loyihalar")).font(.largeTitle.bold())
+            Text(sidText("Назначьте записи категорию или название проекта в редакторе. Коллекции объединяют записи без копирования файлов.", "Assign a category or project name in the editor. Collections group items without copying files.", "Yozuvga toifa yoki loyiha nomini bering. Yozuvlar fayllarni nusxalamasdan guruhlanadi.")).foregroundStyle(WalletTheme.secondary)
+            if labels.isEmpty { ContentUnavailableView(sidText("Нет коллекций", "No collections", "To‘plamlar yo‘q"), systemImage: "folder") }
             ForEach(labels, id: \.self) { label in
                 NavigationLink(value: SIDVaultRoute.collection(label)) {
                     HStack { Image(systemName: "folder.fill").foregroundStyle(WalletTheme.accentText); Text(label).font(.headline); Spacer(); Text(String(store.records.filter { $0.categoryLabel?.trimmingCharacters(in: .whitespacesAndNewlines) == label }.count)).foregroundStyle(WalletTheme.secondary); Image(systemName: "chevron.right") }
                         .padding(16).frame(minHeight: 64).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
                 }.buttonStyle(.plain)
             }
-        }.navigationTitle(sidText("Коллекции", "Collections")).navigationBarTitleDisplayMode(.inline).privacySensitive().modifier(SIDPrivacyShield())
+        }.navigationTitle(sidText("Коллекции", "Collections", "To‘plamlar")).navigationBarTitleDisplayMode(.inline).privacySensitive().modifier(SIDPrivacyShield())
     }
 }
 
 private struct SIDRecordList: View {
     let items: [SpyderIDRecord]
-    var emptyDescription = sidText("Добавьте запись или измените поиск.", "Add an item or change your search.")
+    var emptyDescription = sidText("Добавьте запись или измените поиск.", "Add an item or change your search.", "Yozuv qo‘shing yoki boshqa so‘rov kiriting.")
     var body: some View {
         if items.isEmpty {
-            ContentUnavailableView(sidText("Нет записей", "No items"), systemImage: "lock", description: Text(emptyDescription))
+            ContentUnavailableView(sidText("Нет записей", "No items", "Yozuvlar yo‘q"), systemImage: "lock", description: Text(emptyDescription))
         } else {
-            VStack(spacing: 0) {
+            LazyVStack(spacing: 0) {
                 ForEach(items) { item in
                     NavigationLink(value: SIDVaultRoute.record(item.id)) {
                         HStack(spacing: 12) {
                             PassBrandIcon(brand: PassBrand.resolve(website: item.website, category: item.categoryLabel, title: item.title), symbol: item.passkey == nil ? item.kind.symbol : "person.badge.key.fill", size: 44)
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(item.title + (item.isDraft == true ? " · Draft" : "")).font(.headline)
-                                Text(item.kind == .passwords ? item.username : (item.fileName ?? item.kind.title)).font(.caption).foregroundStyle(WalletTheme.secondary)
+                                Text(verbatim: item.title + (item.isDraft == true ? " · " + sidText("Черновик", "Draft", "Qoralama") : "")).font(.headline)
+                                Text(item.kind == .passwords ? item.username : (item.fileName ?? item.kind.passTitle)).font(.subheadline).foregroundStyle(WalletTheme.secondary)
                             }
-                            Spacer(minLength: 4); Image(systemName: "chevron.right").font(.caption).foregroundStyle(WalletTheme.secondary)
+                            Spacer(minLength: 4); Image(systemName: "chevron.forward").font(.caption).foregroundStyle(WalletTheme.secondary).accessibilityHidden(true)
                         }.padding(.vertical, 8).frame(minHeight: 56).contentShape(Rectangle())
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(.plain).accessibilityElement(children: .combine)
                     Divider()
                 }
             }
@@ -461,6 +606,9 @@ struct SIDEditView: View {
     @EnvironmentObject private var store: SpyderIDStore
     @Environment(\.dismiss) private var dismiss
     @State private var value: SpyderIDRecord
+    @Environment(\.scenePhase) private var phase
+    @State private var editorSession: UUID?
+    @State private var saving = false
     @State private var importer = false
     @State private var error: String?
     @State private var processing = false
@@ -469,126 +617,239 @@ struct SIDEditView: View {
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var scanning = false
     @State private var scanSession: UUID?
-    @State private var importingPhoto = false
+    @State private var importID: UUID?
+    private var importing: Bool { importID != nil }
     private let replacingExisting: Bool
     init(initial: SpyderIDRecord, replacingExisting: Bool = false) { _value = State(initialValue: initial); self.replacingExisting = replacingExisting }
+    private var currentEditor: Bool {
+        store.authorizedVault && editorSession == store.passSession
+    }
+    private func commit() {
+        guard currentEditor, phase == .active, !saving, !processing, !importing, !UIScreen.main.isCaptured else { return }
+        guard !value.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            error = sidText("Укажи название записи.", "Enter an item title.", "Yozuv nomini kiriting.")
+            return
+        }
+        if value.kind == .passwords, value.passkey == nil, value.username.isEmpty || value.password.isEmpty {
+            error = sidText("Заполни логин и пароль.", "Enter a username and password.", "Login va parolni kiriting.")
+            return
+        }
+        if value.kind == .documents, value.fileData == nil {
+            error = sidText("Выбери файл или отсканируй документ.", "Choose a file or scan a document.", "Faylni tanlang yoki hujjatni skanerlang.")
+            return
+        }
+        if value.kind == .notes, value.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            error = sidText("Введи текст заметки.", "Enter the note text.", "Qayd matnini kiriting.")
+            return
+        }
+        saving = true
+        do {
+            try store.save(value, replacingExisting: replacingExisting)
+            dismiss()
+        } catch {
+            self.error = error.localizedDescription
+            saving = false
+        }
+    }
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    NativePrivateField(sidText("Название", "Title"), text: $value.title)
-                    NativePrivateField(sidText("Описание для поиска (без секретов)", "Search description (no secrets)"), text: Binding(get: { value.searchDescription ?? "" }, set: { value.searchDescription = $0 }), singleLine: false)
-                    if value.kind != .documents { NativePrivateField(sidText("Категория или проект", "Category or project"), text: Binding(get: { value.categoryLabel ?? "" }, set: { value.categoryLabel = $0 })) }
+                    NativePrivateField(sidText("Название", "Title", "Nomi"), text: $value.title)
+                    NativePrivateField(sidText("Описание для поиска (без секретов)", "Search description (no secrets)", "Qidirish uchun tavsif (maxfiy ma’lumotsiz)"), text: Binding(get: { value.searchDescription ?? "" }, set: { value.searchDescription = $0 }), singleLine: false)
+                    if value.kind != .documents { NativePrivateField(sidText("Категория или проект", "Category or project", "Toifa yoki loyiha"), text: Binding(get: { value.categoryLabel ?? "" }, set: { value.categoryLabel = $0 })) }
                     if let passkey = value.passkey {
                         Label("Passkey", systemImage: "person.badge.key.fill")
                         Text(passkey.relyingParty)
                         Text(value.username)
                         Text(sidText("Ключ и привязку к сайту нельзя изменять вручную.", "The key and website binding cannot be edited manually.")).font(.footnote)
                     } else if value.kind == .passwords {
-                        NativePrivateField(sidText("Сайт", "Website"), text: $value.website, keyboardType: .URL)
-                        NativePrivateField(sidText("Логин", "Username"), text: $value.username)
-                        SecureField(sidText("Пароль", "Password"), text: $value.password).textContentType(.newPassword)
-                        Button(sidText("Создать надёжный пароль", "Generate a strong password")) {
+                        NativePrivateField(sidText("Сайт", "Website", "Sayt"), text: $value.website, keyboardType: .URL)
+                        NativePrivateField(sidText("Логин", "Username", "Login"), text: $value.username)
+                        SecureField(sidText("Пароль", "Password", "Parol"), text: $value.password).textContentType(.newPassword)
+                        Button(sidText("Создать надёжный пароль", "Generate a strong password", "Ishonchli parol yaratish")) {
                             do { value.password = try SpyderIDCodec.password() } catch { self.error = error.localizedDescription }
                         }
                     } else if value.kind == .documents {
                         if let name = value.fileName { Label(name, systemImage: "doc") }
-                        NativePrivateField(sidText("Категория", "Category"), text: Binding(get: { value.categoryLabel ?? "" }, set: { value.categoryLabel = $0 }))
-                        Button(sidText("Выбрать PDF или изображение", "Choose PDF or image")) { importer = true }.disabled(processing || importingPhoto)
-                        PhotosPicker(selection: $selectedPhoto, matching: .images, preferredItemEncoding: .current) { Label(sidText("Выбрать фото", "Choose photo"), systemImage: "photo") }.disabled(processing || importingPhoto)
-                        if VNDocumentCameraViewController.isSupported {
-                            Button { scanSession = store.passSession; scanning = true } label: { Label(sidText("Сканировать документ", "Scan document"), systemImage: "doc.viewfinder") }.disabled(processing || importingPhoto)
-                        }
-                        if importingPhoto { ProgressView() }
-                        Text(sidText("Не больше 10 МБ. Файл будет зашифрован внутри сейфа.", "Up to 10 MB. The file will be encrypted inside the vault."))
+                        NativePrivateField(sidText("Категория", "Category", "Toifa"), text: Binding(get: { value.categoryLabel ?? "" }, set: { value.categoryLabel = $0 }))
+                        attachmentControls
+                        Text(sidText("Не больше 10 МБ. Файл будет зашифрован внутри сейфа.", "Up to 10 MB. The file will be encrypted inside the vault.", "10 MB gacha. Fayl seyfda shifrlanadi."))
                             .font(.footnote).foregroundStyle(WalletTheme.secondary)
                     }
                 }
-                Section(sidText("Заметка", "Note")) {
+                Section(sidText("Заметка", "Note", "Qayd")) {
                     if value.kind == .notes {
-                        Toggle(sidText("Секретная запись", "Secret record"), isOn: Binding(get: { value.sensitiveNote }, set: { value.privateNote = $0 }))
-                        Text(sidText("Обычные заметки доступны локальному поиску. Секретные — только по названию и описанию.", "Regular notes are included in local search. Secret notes are searchable only by title and description.")).font(.footnote).foregroundStyle(WalletTheme.secondary)
+                        Toggle(sidText("Секретная запись", "Secret record", "Maxfiy yozuv"), isOn: Binding(get: { value.sensitiveNote }, set: { value.privateNote = $0 }))
+                        Text(sidText("Обычные заметки доступны локальному поиску. Секретные — только по названию и описанию.", "Regular notes are included in local search. Secret notes are searchable only by title and description.", "Oddiy qaydlar matn bo‘yicha, maxfiylari faqat nomi va tavsifi bo‘yicha qidiriladi.")).font(.footnote).foregroundStyle(WalletTheme.secondary)
                     }
                     if value.sensitiveNote {
-                        SecureField(sidText("Секретный текст", "Secret text"), text: $value.note).autocorrectionDisabled().textInputAutocapitalization(.never)
+                        SecureField(sidText("Секретный текст", "Secret text", "Maxfiy matn"), text: $value.note).autocorrectionDisabled().textInputAutocapitalization(.never)
                     } else {
-                        NativePrivateField(sidText("Текст заметки", "Note text"), text: $value.note, minimumHeight: 120, maximumHeight: 220, singleLine: false)
+                        NativePrivateField(sidText("Текст заметки", "Note text", "Qayd matni"), text: $value.note, minimumHeight: 120, maximumHeight: 220, singleLine: false)
                     }
                 }
                 if value.kind == .documents {
-                    Section(sidText("Помощник", "Assistant")) {
-                        Button(sidText("Распознать текст на устройстве", "Recognize text on device")) {
-                            guard let data = value.fileData else { return }; processing = true
+                    Section(sidText("Помощник", "Assistant", "Yordamchi")) {
+                        Button(sidText("Распознать текст на устройстве", "Recognize text on device", "Matnni qurilmada aniqlash")) {
+                            guard currentEditor, let data = value.fileData else { return }; processing = true
                             let session = store.passSession
                             ocrTask?.cancel()
                             ocrTask = Task { @MainActor in
                                 defer { processing = false }
                                 do {
                                     let text = try await SIDAssistant.extract(data)
-                                    guard store.unlocked, store.passSession == session, !Task.isCancelled, value.fileData == data else { return }
+                                    guard currentEditor, store.passSession == session, !Task.isCancelled, value.fileData == data else { return }
                                     if text.isEmpty { error = sidText("Текст не найден. Документ можно сохранить без распознавания.", "No text found. You can save the document without recognition.") }
                                     else { value.recognizedText = text }
                                 } catch { if !Task.isCancelled, store.unlocked, store.passSession == session { self.error = error.localizedDescription } }
                             }
-                        }.disabled(processing || importingPhoto || value.fileData == nil)
+                        }.disabled(processing || importing || value.fileData == nil)
                         if processing { ProgressView() }
                         if let text = value.recognizedText { Text(sidText("Распознано символов", "Recognized characters") + ": " + String(text.count)); Button(sidText("Удалить распознанный текст", "Remove recognized text")) { value.recognizedText = nil } }
                     }
                 }
-                if let error { Section { Text(error).foregroundStyle(.red) } }
-                Section {
-                    Button(sidText("Сохранить", "Save")) {
-                        do { try store.save(value, replacingExisting: replacingExisting); dismiss() } catch { self.error = error.localizedDescription }
-                    }.disabled(!store.unlocked || processing || importingPhoto)
+            }
+            .navigationTitle(value.kind.passTitle).navigationBarTitleDisplayMode(.inline)
+            .scrollDismissesKeyboard(.interactively)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(sidText("Отмена", "Cancel", "Bekor qilish"), action: clearEditor)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(sidText("Сохранить", "Save", "Saqlash"), action: commit)
+                        .disabled(!currentEditor || saving || processing || importing)
+                        .accessibilityIdentifier("pass.editor.save")
                 }
             }
-            .navigationTitle(value.kind.title).navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(sidText("Отмена", "Cancel")) { dismiss() } } }
-        }.tint(WalletTheme.ink).privacySensitive().modifier(SIDPrivacyShield())
+            .safeAreaInset(edge: .top) {
+                if let error {
+                    Text(error).foregroundStyle(WalletTheme.accentText).font(.footnote)
+                        .padding(.horizontal, WalletTheme.pageInset).padding(.vertical, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading).background(WalletTheme.canvas)
+                }
+            }
+        }.tint(WalletTheme.ink).privacySensitive().modifier(SIDPrivacyShield()).spyderConcealWhenInactive()
+        .onAppear {
+            guard store.authorizedVault else { dismiss(); return }
+            if editorSession == nil { editorSession = store.passSession }
+        }
         .fileImporter(isPresented: $importer, allowedContentTypes: [.pdf, .image]) { result in
-            guard store.unlocked else { return }
-            do {
-                let url = try result.get()
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-                guard size <= 10 * 1024 * 1024 else { throw SpyderIDFailure.tooLarge }
-                let handle = try FileHandle(forReadingFrom: url)
-                defer { try? handle.close() }
-                let data = try handle.read(upToCount: 10 * 1024 * 1024 + 1) ?? Data()
-                guard data.count <= 10 * 1024 * 1024 else { throw SpyderIDFailure.tooLarge }
-                guard PDFDocument(data: data) != nil || UIImage(data: data) != nil else { throw SpyderIDFailure.invalidRecord }
-                value.fileData = data; value.fileName = url.lastPathComponent; value.recognizedText = nil
-                if value.title.isEmpty { value.title = url.deletingPathExtension().lastPathComponent }
-                error = nil
-            } catch { self.error = error.localizedDescription }
+            attach { try await PassAttachment.file(result.get()) }
         }
         .onChange(of: selectedPhoto) { _, item in
-            guard let item, store.unlocked else { return }
-            let session = store.passSession; mediaTask?.cancel(); importingPhoto = true
-            mediaTask = Task { @MainActor in
-                defer { importingPhoto = false; selectedPhoto = nil }
-                do {
-                    guard let photo = try await item.loadTransferable(type: PassPhotoImport.self) else { throw SpyderIDFailure.invalidRecord }
-                    guard store.unlocked, store.passSession == session, !Task.isCancelled else { return }
-                    try attach(photo.data, name: photo.name)
-                } catch { if !Task.isCancelled, store.unlocked, store.passSession == session { self.error = error.localizedDescription } }
+            guard let item else { return }
+            attach {
+                guard let photo = try await item.loadTransferable(type: PassAttachment.self) else {
+                    throw SpyderIDFailure.invalidRecord
+                }
+                return photo
             }
         }
         .fullScreenCover(isPresented: $scanning) {
             PassDocumentScanner { result in
                 scanning = false
-                guard store.unlocked, scanSession == store.passSession, let result else { scanSession = nil; return }; scanSession = nil
-                do { try attach(result.get(), name: "Scan.pdf") } catch { self.error = error.localizedDescription }
+                defer { scanSession = nil }
+                guard scanSession == store.passSession, let result else { return }
+                attach { try await PassAttachment.scanned(result.get()) }
             }.ignoresSafeArea()
         }
-        .onChange(of: store.unlocked) { _, unlocked in if !unlocked { ocrTask?.cancel(); mediaTask?.cancel(); scanning = false; value = SpyderIDRecord(kind: value.kind); dismiss() } }
-        .onDisappear { ocrTask?.cancel(); mediaTask?.cancel() }
+        .onChange(of: store.unlocked) { _, unlocked in if !unlocked { clearEditor() } }
+        .onChange(of: store.passSession) { _, session in if editorSession != session { clearEditor() } }
+        .onReceive(NotificationCenter.default.publisher(for: UIScreen.capturedDidChangeNotification)) { _ in
+            if UIScreen.main.isCaptured {
+                cancelImport()
+                importer = false
+                scanning = false
+                scanSession = nil
+            }
+        }
+        .onDisappear { ocrTask?.cancel(); cancelImport() }
     }
-    private func attach(_ data: Data, name: String) throws {
-        guard store.unlocked, data.count <= 10 * 1024 * 1024, (PDFDocument(data: data) != nil || UIImage(data: data) != nil) else { throw SpyderIDFailure.invalidRecord }
-        value.fileData = data; value.fileName = name; value.recognizedText = nil
-        if value.title.isEmpty { value.title = String(name.prefix(500)) }; error = nil
+
+    @ViewBuilder private var attachmentControls: some View {
+        if importing {
+            ProgressView(sidText("Готовим вложение", "Preparing attachment", "Ilova tayyorlanmoqda"))
+                .accessibilityIdentifier("pass.attachment.progress")
+            Button(sidText("Отменить импорт", "Cancel import", "Importni bekor qilish"), action: cancelImport)
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("pass.attachment.cancel")
+        } else {
+            Group {
+                Button(sidText("Выбрать PDF или изображение", "Choose PDF or image", "PDF yoki rasm tanlash")) {
+                    importer = true
+                }
+                PhotosPicker(selection: $selectedPhoto, matching: .images, preferredItemEncoding: .current) {
+                    Label(sidText("Выбрать фото", "Choose photo", "Surat tanlash"), systemImage: "photo")
+                }
+                if VNDocumentCameraViewController.isSupported {
+                    Button {
+                        scanSession = store.passSession
+                        scanning = true
+                    } label: {
+                        Label(sidText("Сканировать документ", "Scan document", "Hujjatni skanerlash"), systemImage: "doc.viewfinder")
+                    }
+                }
+            }.disabled(processing || saving || !currentEditor)
+        }
+    }
+
+    private func clearEditor() {
+        editorSession = nil
+        ocrTask?.cancel()
+        cancelImport()
+        importer = false
+        scanning = false
+        scanSession = nil
+        value = SpyderIDRecord(kind: value.kind)
+        dismiss()
+    }
+
+    private func cancelImport() {
+        mediaTask?.cancel()
+        mediaTask = nil
+        importID = nil
+        selectedPhoto = nil
+    }
+
+    private func attach(_ load: @escaping @MainActor () async throws -> PassAttachment) {
+        guard currentEditor, !importing, !processing, !saving, phase != .background, !UIScreen.main.isCaptured else { return }
+        let session = store.passSession
+        let id = UUID()
+        importID = id
+        error = nil
+        mediaTask = Task { @MainActor in
+            // Cancellation permits an immediate retry, even while a provider finishes its last read.
+            defer {
+                if importID == id {
+                    mediaTask = nil
+                    importID = nil
+                    selectedPhoto = nil
+                }
+            }
+            guard !Task.isCancelled, importID == id, currentEditor, store.passSession == session else { return }
+            do {
+                let attachment = try await load()
+                guard !Task.isCancelled, importID == id, currentEditor, store.passSession == session,
+                      phase != .background, !UIScreen.main.isCaptured else { return }
+                value.fileData = attachment.data
+                value.fileName = attachment.name
+                value.recognizedText = nil
+                if value.title.isEmpty { value.title = attachment.suggestedTitle }
+            } catch {
+                guard !Task.isCancelled, importID == id, currentEditor, store.passSession == session,
+                      !(error is CancellationError) else { return }
+                if case SpyderIDFailure.tooLarge = error {
+                    self.error = sidText("Выбери файл до 10 МБ или отсканируй меньше страниц (до 10).",
+                                         "Choose a file up to 10 MB or scan fewer pages (up to 10).",
+                                         "10 MB gacha fayl tanlang yoki kamroq sahifa skanerlang (10 tagacha).")
+                } else {
+                    self.error = sidText("Не удалось открыть вложение. Попробуй ещё раз или выбери другой PDF или изображение.",
+                                         "Couldn’t open the attachment. Try again or choose another PDF or image.",
+                                         "Ilovani ochib bo‘lmadi. Qayta urinib ko‘ring yoki boshqa PDF yoki rasm tanlang.")
+                }
+            }
+        }
     }
 }
 
@@ -612,13 +873,13 @@ struct SIDRecordView: View {
                 VStack(spacing: 10) {
                     PassBrandIcon(brand: PassBrand.resolve(website: record.website, category: record.categoryLabel, title: record.title), symbol: record.passkey == nil ? record.kind.symbol : "person.badge.key.fill", size: 64)
                     Text(record.title).font(.title.weight(.semibold))
-                    Text(record.kind.title).font(.subheadline).foregroundStyle(WalletTheme.secondary)
+                    Text(record.kind.passTitle).font(.subheadline).foregroundStyle(WalletTheme.secondary)
                 }.frame(maxWidth: .infinity)
                 if let passkey = record.passkey {
                     WalletCard {
                         VStack(alignment: .leading, spacing: 18) {
                             Label("Passkey", systemImage: "person.badge.key.fill")
-                            detail(sidText("Сайт", "Website"), passkey.relyingParty)
+                            detail(sidText("Сайт", "Website", "Sayt"), passkey.relyingParty)
                             detail(sidText("Аккаунт", "Account"), record.username)
                             Text(PassSystemExtensions.autoFillInstalled ? sidText("Ключ сохранён. Включите AutoFill в настройках iOS.", "Key stored. Enable AutoFill in iOS Settings.") : sidText("Ключ сохранён. Системное расширение входа пока недоступно.", "Key is stored. The system sign-in extension is not currently available."))
                             Text(passkey.backedUp ? sidText("Ключ включён в экспортированную или восстановленную копию.", "This key was exported or restored in an encrypted backup.") : sidText("Создайте зашифрованную резервную копию, чтобы не потерять доступ при смене телефона.", "Create an encrypted backup to preserve access when changing phones."))
@@ -628,10 +889,10 @@ struct SIDRecordView: View {
                 } else if record.kind == .passwords {
                     WalletCard {
                         VStack(alignment: .leading, spacing: 18) {
-                            if !record.website.isEmpty { detail(sidText("Сайт", "Website"), record.website); Divider() }
-                            if !record.username.isEmpty { detail(sidText("Логин", "Username"), record.username); Divider() }
+                            if !record.website.isEmpty { detail(sidText("Сайт", "Website", "Sayt"), record.website); Divider() }
+                            if !record.username.isEmpty { detail(sidText("Логин", "Username", "Login"), record.username); Divider() }
                             HStack {
-                                detail(sidText("Пароль", "Password"), reveal ? record.password : "••••••••••••")
+                                detail(sidText("Пароль", "Password", "Parol"), reveal ? record.password : "••••••••••••")
                                 Spacer()
                                 Button { if reveal { reveal = false } else { authorize(.reveal) } } label: {
                                     Image(systemName: reveal ? "eye.slash" : "eye").frame(minWidth: 44, minHeight: 44)

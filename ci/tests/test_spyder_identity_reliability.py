@@ -28,8 +28,18 @@ class IdentityReliability(unittest.TestCase):
         self.assertIn("recovery.candidate(hasInputIssue: importIssue != nil, requiredCount: 24)", entry)
         restore = entry.split("private var importFlow:", 1)[1].split("private func pastePhrase", 1)[0]
         guard = restore.index("let phrase = importPhrase, isValidImport")
+        submit_guard = restore[:guard].rsplit("guard ", 1)[1]
+        for condition in ("step == .importWallet", "termsAccepted", "scenePhase == .active",
+                          "!UIScreen.main.isCaptured", "!checkingRecovery"):
+            self.assertIn(condition, submit_guard)
         preflight = restore.index("canImportRoot(phrase)", guard)
         self.assertLess(preflight, restore.index("access.savePhrase(phrase)"))
+        check = restore.split("private func checkRecovery(", 1)[1]
+        verified = check.index("try await SpyderRecoveryPreflight.verify(")
+        self.assertLess(verified, check.index("try SpyderPersonalBinding.read() == binding"))
+        self.assertLess(verified, check.index("access.restoreStoredAccount(id)"))
+        self.assertLess(check.index("!UIScreen.main.isCaptured, !capturing", verified), check.index("access.savePhrase(phrase)"))
+        self.assertLess(check.index("try PersonalIdentity.identityID(phrase) == importedID", verified), check.index("access.savePhrase(phrase)"))
         self.assertIn("binding.accountID != id", entry)
         self.assertIn("try PersonalIdentity.identityID(phrase) == binding.identityID", restore)
         reveal = (ONBOARD / "SpiderRecoveryPhraseView.swift").read_text()
@@ -54,9 +64,23 @@ class IdentityReliability(unittest.TestCase):
         store = (ID / "SpyderIdentityAvatarStore.swift").read_text()
         self.assertIn("private actor PhotoProcessor", store)
         self.assertIn("try await processor.encode(original)", store)
-        for path in (ONBOARD / "SpyderFirstProfileView.swift", ONBOARD / "SpiderGenesisView.swift", ID / "SpyderUnifiedIdentityView.swift"):
-            after_await = path.read_text().split("try await SpyderIdentityAvatarStore.preparePhoto(", 1)[1]
-            self.assertIn("!Task.isCancelled", after_await[:200], path.name)
+        for path in (ONBOARD / "SpyderFirstProfileView.swift", ONBOARD / "SpiderGenesisView.swift"):
+            source = path.read_text()
+            for forbidden in ("PhotosPicker", "loadTransferable(", "SpyderIdentityAvatarStore.preparePhoto(",
+                              "SpyderIdentityAvatarStore.save("):
+                self.assertNotIn(forbidden, source, path.name)
+        # The optional profile editor now owns all avatar writes. Revalidate at
+        # both suspension points, then check the baseline before the save.
+        editor = (ID / "SpyderUnifiedIdentityView.swift").read_text()
+        select = editor.index("try await item.loadTransferable(")
+        process = editor.index("try await SpyderIdentityAvatarStore.preparePhoto(", select)
+        stage = editor.index("stagedPhoto = prepared", process)
+        for boundary in (editor[select:process], editor[process:stage]):
+            for check in ("generation == token", "current", "!Task.isCancelled"):
+                self.assertIn(check, boundary)
+        save = editor.split("private func savePhoto(", 1)[1]
+        self.assertLess(save.index("guard current"), save.index("SpyderIdentityAvatarStore.save("))
+        self.assertIn("expected: storedPhoto, replacement: replacement", save)
 
     @unittest.skipUnless(shutil.which("swiftc"), "Swift compiler unavailable")
     def test_runtime_policies(self):

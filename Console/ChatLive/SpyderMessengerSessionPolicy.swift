@@ -8,15 +8,17 @@ struct SpyderMessengerStartupRequest: Hashable {
 }
 
 /// A retry of the same uncommitted draft must reuse its durable journal ID.
-/// Only kept in the live composer, never persisted as plaintext.
+/// This in-memory fallback is for controls without an active draft. The
+/// composer also persists its ID in the encrypted native journal.
+/// Swift String equality is canonical. The journal compares exact UTF-8.
 struct SpyderMessengerDraftRetry {
     private var text: String?
     private var id: String?
     mutating func changed(to value: String) {
-        if text != value { text = nil; id = nil }
+        if text?.utf8.elementsEqual(value.utf8) != true { text = nil; id = nil }
     }
     mutating func identifier(for value: String) -> String {
-        if text == value, let id { return id }
+        if text?.utf8.elementsEqual(value.utf8) == true, let id { return id }
         let next = UUID().uuidString.lowercased()
         text = value; id = next
         return next

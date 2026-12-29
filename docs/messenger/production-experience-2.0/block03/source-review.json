@@ -1,0 +1,257 @@
+{
+  "base_commit_zip_comment": "12fe6e66e1789b667a8faa56a119e2f786ae63f3",
+  "base_zip_sha256": "6df1be0cd1d0769a80e032eb0e4062f2717e221c232318a7d40db66ffb4366b9",
+  "block": 3,
+  "changes_before_after": {
+    "Config/Console-Info.plist": [
+      "3d5c95dc194069d75eec228172e2fd889ce802407e03054fede87848f156617a",
+      "fd2a1cf37db6f20bb781f075eef5e985f20dc487c601659184ed3c3de194c0fc"
+    ],
+    "Console/ChatLive/SpyderChatService.swift": [
+      "fdccfec8fa5bded674bfbd6f3c31c543e085e3043ba165c6725053633476ce30",
+      "af7971200cb0cf6229f271be180f54de1ded0d401a5be8bfd30bda636f5b82af"
+    ],
+    "Console/ChatLive/SpyderNativeWalletBackend.swift": [
+      "5af3b3a8a4cd6aa8db460dffe1ecd4378723a115310c7af1bacb565db497920f",
+      "0257f7633cc6a0c866b3a317a9c1f26bc6fd3f4aca33f2162dbd25a156810200"
+    ],
+    "Console/ConsoleApp.swift": [
+      "97e3b069594ccb58bf369ded4d65b8756f25e80f455c5639120c6639f1c782a4",
+      "673595c0c2d5620c4988b836bbfee3506aaa875fe19af5525129e8496d7a7f8e"
+    ],
+    "Console/Design/MotionKit/SpyderMotionSettingsView.swift": [
+      "a4c0a7cf18a6acb149e4e27c17ba9ab71fd9b156671b7a9d1879a2f49a202233",
+      "154037da55bc78dbfc2641e05888f2d2d635ef22c310e32b621af1c3b63d57c3"
+    ],
+    "Console/Design/SpyderMotion.swift": [
+      "617578d33c4a3117339162c447970cf77637c1368f95c61f96651e0507741348",
+      "1557214e85a0f73e0bb3f34f8cd4c665da082ca8a2a432ed6de76a338fc1e88b"
+    ],
+    "Console/Design/SpyderRootBrand.swift": [
+      "f1d2ae9cadb3a027c9779d026f9f68fb2b4ce85dfa184e7a244257f46cca71fc",
+      "4e1c274a9d50f95757cab46c65ddac7787ccabc3c93fb7b58ceaf2e863c61c9d"
+    ],
+    "Console/Features/Chats/ChatDetailView.swift": [
+      "802ffda777593d365b34f628dbf6bc32b1bd220bbaabf2dc40703f4dfd6b730b",
+      "969c2dd9e07f72e1adcf562964d16ee66423387bc39f0df6bb058f3a73af734e"
+    ],
+    "Console/Features/Chats/SpyderCandidateChatsRoot.swift": [
+      "cfd238e93d01a4e0a08d148bbd22ac4cad780a2e0b21820c2989f9ae1816d561",
+      "45a40b00ba296ccc25ec37af1646f8b95cb99869dd426dedd0a40d1dc0ceaaa7"
+    ],
+    "Console/Features/Chats/SpyderConversationModels.swift": [
+      "fd809be62b0d8b61f6a9aba59686098bb12e8ca16e60b75120e8443dfc20ba7d",
+      "af72540c30a4a85a132796347dc9620c3d38968863713eac8f8cc003b6aaabfe"
+    ],
+    "Console/Features/Chats/SpyderInboxPolicy.swift": [
+      null,
+      "3bb7395792727032f6e6ada901e6e35e802da82f711edff0611a98c65620ea42"
+    ],
+    "Console/Features/Chats/SpyderMessengerHistoryView.swift": [
+      "8bc044c9c3882be77809edc961dba179b4b06ba70435b75b1715cafbdfa3208c",
+      "314a02175e64aec5cfafa41d895cb490ae8bea7fc08424e64086f4baf6df55e9"
+    ],
+    "Console/Features/Chats/SpyderTimelinePolicy.swift": [
+      null,
+      "33bdcd2b95f324563c017a9dd85957882f59d30cebd54d960f8b8370ade47f07"
+    ],
+    "Console/Features/Chats/SpyderTimelineReplyGesture.swift": [
+      null,
+      "19916143495e16fc1213e2cab2656431516695e202d61f8f2f33c578516bcebb"
+    ],
+    "Console/Features/Onboarding/SpyderIdentityOnlyRootView.swift": [
+      "9a73236124f21d2feb99c24eeb2e7d316649d547390bd0c6a119a598c7dde515",
+      "a4f4720ca34937cd313d1390553a373bbdb37f808de34611efd1f0b721d81b2b"
+    ],
+    "Console/Features/Onboarding/SpyderNativeLaunchPolicy.swift": [
+      null,
+      "87e5bb9c40fb6f3a72c9edabd30a81f34f226f52afc83ac9b9394a985e3453b1"
+    ],
+    "Console/Features/Onboarding/WalletOnboardingView.swift": [
+      "5074813768edf2ad644fe155a8246c6f9d186c89792c81322ce6e2cb134a10b0",
+      "43cb055c12accb67d060478154c8a44f7aaeab7dea75495d473ec07e2e80f39f"
+    ],
+    "Console/Features/SpyderID/SpyderIDVisualPreview.swift": [
+      "63013eb99abd20074c85b482455eac5426c064215a618297d25e853b48c55121",
+      "2c2de050b4c919036ed87c1d414f38867d3b56ffd954d02860f24ffd0fd72d54"
+    ],
+    "Console/Features/SpyderID/SpyderIdentityPlatformHome.swift": [
+      "8a382f3d61d5f0571a9cce486e7f45fd4b443671fb428749ba00708c4d7d5844",
+      "b647dbe9c5a671e1a9d131cb68fe1f3c804a31eeee5bcc8e50ab16da45398352"
+    ],
+    "Console/Features/SpyderID/SpyderPassAttachmentReader.swift": [
+      null,
+      "e8bf2f1e55e847975e7bf050b30732e2a3407f30949b8c587df14758bd753390"
+    ],
+    "Console/Features/SpyderID/SpyderPassCaptureMedia.swift": [
+      "84eff011c8188064d16eb194c6d943af78d9452c2657cf75a63a9bff77c28cd2",
+      "c1987bfc52a89fa77634d9062589e263360d87a5ed3ee08bcc6ed1bdec719692"
+    ],
+    "Console/Features/SpyderID/SpyderPassChatGPTSettings.swift": [
+      "12129acea93aede4a799e1a766354b0d7a4e4d94155844da8e982d26f9454ed8",
+      "858f6de8d8f92b85f910109dcafcbbaa4069e9b01dd0f9708e973379633a84be"
+    ],
+    "Console/Features/SpyderID/SpyderPassDataView.swift": [
+      "f46711e3fb72c8574e4cc790d2b89b66ee65f10553a7d507e292cd6b26a58c60",
+      "4230698470d4aa4cd90d04e914815e8b017ad0cb1c5ad715328f3625696c235c"
+    ],
+    "Console/Features/SpyderID/SpyderPassEntry.swift": [
+      null,
+      "43df2111d40b8d778c69d41ad68d5f484be774e2fa01ffe6b3c11a341f5b74af"
+    ],
+    "Console/Features/SpyderID/SpyderUnifiedIdentityView.swift": [
+      "f19443c459934bef29a3f3e4845a6bee82e1e8c27aa072495337700c11ea7708",
+      "c784d1469154dd47be8381f97c3cc2e3d259ed330949afa5e9dbbbd715fe7eb1"
+    ],
+    "Console/Features/SpyderID/SpyderVaultChatView.swift": [
+      "09f050a3ba8acdc4430e0ae13997d9bff3ca32ec52a5755f5c0c4a5971e2885c",
+      "78f22448f6921a097ef3be753be834aeca1948f3f3da7cc465230200be80e1dd"
+    ],
+    "Console/Resources/en.lproj/InfoPlist.strings": [
+      null,
+      "e4bb5870d027f3d38e64d75d5caeea6ad257a25e682fc6e037925e3af8bf7e49"
+    ],
+    "Console/Resources/en.lproj/Localizable.strings": [
+      "2e707e8c9c893a6497331c75e619f3fe829cd6c31f9875b5ea6615f28742ba36",
+      "01cc2e9565ccb0ae584c091a4413a97b029ade9a1da137f9b912862fbc879253"
+    ],
+    "Console/Resources/ru.lproj/InfoPlist.strings": [
+      null,
+      "7c48157cbbf10394078fa66e5150670a04eca88d220f6763f3846524a62af7ab"
+    ],
+    "Console/Resources/ru.lproj/Localizable.strings": [
+      "5bd841ca9436d30dd1273704df99ecbf8e0fca3faf3faa15481a2ed9415f6863",
+      "0b44fceb721219ac3629a9253e47a472dd57fdb2766ece9dcfe4778ba4d11ea7"
+    ],
+    "Console/Resources/uz.lproj/InfoPlist.strings": [
+      null,
+      "5475fcb2444bdcda4b50f547b7489efebcbffd3ff9605e4551f34dd03ab95b16"
+    ],
+    "Console/Resources/uz.lproj/Localizable.strings": [
+      "f3b6a1b375b8803bb6045cb8218eec7689b33eb5cd5d48b230957cbc98f2cd5d",
+      "77cd201d19ff4dd5988b5abcdbfb68ba0b1305d8226309127fa74116e13074c8"
+    ],
+    "DESIGN_RULES.md": [
+      "c0eb8b213a0bb07002a05712a739d839f5de37daa7fb03f17d9dfb7c7f0f31b0",
+      "b9e886a786c771e499a6a70fb508ce86ca3b5d2e187616a05a2f25da1937feca"
+    ],
+    "Tests/SpyderNativeReliabilityTests.swift": [
+      "35cc9eb6bc82652705b71bfab3ae0494e8b62112f3076c00b6171b2f0a61ea24",
+      "4a2af6f4747b67de023d1f8195685320139ee81d7f571faa730b6f94a7204211"
+    ],
+    "ci/tests/spyder_inbox_driver.swift": [
+      null,
+      "29c2e58d87aaafa3d17b490f2afe4b20daac135ef3b7ba929a0cc37f0dd487ee"
+    ],
+    "ci/tests/spyder_native_launch03_driver.swift": [
+      null,
+      "db15d4cc7605da5b571705d29c517f1bdc0ffaea13e260a2479eb8aa3b2c02ef"
+    ],
+    "ci/tests/spyder_pass_native03_attachment_driver.swift": [
+      null,
+      "22331fbce73ad310cdb89cc07711070d26c5a44037a49c2ae112d9a8156c2c8d"
+    ],
+    "ci/tests/spyder_pass_native03_driver.swift": [
+      null,
+      "5aa7911ced3c766fee1fcdbe8c3235ff1621f5c632a3793e0913bf4993cbb406"
+    ],
+    "ci/tests/spyder_timeline_driver.swift": [
+      null,
+      "c432e57349b9c48bcc63c8543a910d8810c4d847c6b82ce7d8c141396d30f1cb"
+    ],
+    "ci/tests/test_spyder_inbox_native03.py": [
+      null,
+      "c8da45f3121211963fe7682707a9a0c4d5ec23ee34364353b34ce6d39a1f0bcb"
+    ],
+    "ci/tests/test_spyder_native_launch03.py": [
+      null,
+      "a0aa0c8e54afa30b0487a9a87a15549560789c989e14478adaa55fb8a659c59d"
+    ],
+    "ci/tests/test_spyder_pass_block09.py": [
+      "ba6c17c9f8d1d45302c3a92274eb8e266116504ce874ac5a539cbad9d63e2abb",
+      "ee352fb70f8a3c4bbad642e2bfa096f3cc4d60dacea04f36c8ee5cfaa82efc10"
+    ],
+    "ci/tests/test_spyder_pass_native03.py": [
+      null,
+      "af0b8dd1ff16d9eacf3d089ff1bb09a833a9084dcf4e751ef098fc45c981db95"
+    ],
+    "ci/tests/test_spyder_timeline.py": [
+      null,
+      "15d2cbeb7fd0e4f8c77f4b8245d552c4f882aa66bd5a7e4c48edcbe267759c62"
+    ],
+    "docs/messenger/production-experience-2.0/block03/README_RU.md": [
+      null,
+      "bac43832798cde85505a938b16ad10a5d7ab30e20c3ac082d1a64f5e71a39426"
+    ],
+    "docs/universal-identity/block07-preserved-sha256.json": [
+      "6727cf2b9541cd3dfd86d0639ae608950e63f52dbd68a1176c60cff2673f618f",
+      "b4c961e97bdeb69575d776fd714b3d117d27ddc8023913f6724cbc1407ecc27e"
+    ],
+    "modules/spyder-communication/src/messaging.rs": [
+      "9678f0678ea61a0aca4b652a8dbe6971e55d926b67d7f6263e8b795b64c62c68",
+      "8166dbc90b61d4e6174da6c2d1feafa213aa7a2b802e8f78311d100d37dea351"
+    ],
+    "modules/spyder-communication/src/native_host.rs": [
+      "3bf1d9caf027f044af9fe9a8639d79e1c0f435bdb4a25882039958f4f15692a1",
+      "e8006343f810274fe96792290d18b8259824cfda6aadf00e3b1e02b0fcfefc70"
+    ],
+    "modules/spyder-communication/src/runtime.rs": [
+      "04ee76ff2a68f19116cb69bf1f60bcd2d33d3cafd8c4b65a54c9bda9e05557f6",
+      "b501adbf36a23e9b0b79d0a2b02575bd2c9c2d172dd99341ef3018d86463eeb0"
+    ],
+    "modules/spyder-communication/tests/apple/NativeWalletBackendTests.swift": [
+      "99877641a6d2e2bb810d5a79c9dfd2806976f094b9949396d319bfd408e2ceca",
+      "3ad134a88113b9576bafcebdd9e37b729397512e9dd92fd0fcf0da746e084aa7"
+    ],
+    "modules/spyder-communication/tests/fixtures/native_requests.rs": [
+      "0eef87f25504c021a78c35efa2a67f9b356d77871f84f463d94699ec15731288",
+      "3b5e9a39f1eba503f7f57f4b17dd1fd7d636bb02b9e38c3f65432dc079918032"
+    ],
+    "qa/NativeExperience/README.md": [
+      "8b3fbe14bb79dd261c60fa458f963e58a9943ae7aa456c98a0df3e400ca2f003",
+      "d9cc639d13f56b6925fb5b118aa2525e9b3b0659d7e5716fec1e66be4b939bf8"
+    ],
+    "tests/test_spyder_motion_kit.py": [
+      "92e5c37a3619d0e8f0611c6c7a3e11c2ecc3a0d5adc8692ca8cda20e8087d901",
+      "1dbb0a6aefaca46d5db096145bf42f561e162b4ae51fd32d864616a467449e07"
+    ]
+  },
+  "previous_review": "docs/messenger/production-experience-2.0/block02/source-review.json",
+  "previous_snapshot_sha256": "eae1a806613357ab91d085a432afc29bc4a7caed31c6ad15aa8896844a2107d0",
+  "production_ready": false,
+  "required_apple_validation": [
+    "Xcode build with rebuilt provider",
+    "XCUITest and accessibility",
+    "two signed physical devices",
+    "Face ID and screen capture",
+    "picker and scanner behavior",
+    "Instruments launch and scrolling",
+    "moderation destination and live delivery"
+  ],
+  "review_instructions": "qa/NativeExperience/README.md",
+  "reviewed_engine_pins_before_after": {
+    "Console/ChatLive/SpyderNativeWalletBackend.swift": [
+      "5af3b3a8a4cd6aa8db460dffe1ecd4378723a115310c7af1bacb565db497920f",
+      "0257f7633cc6a0c866b3a317a9c1f26bc6fd3f4aca33f2162dbd25a156810200"
+    ],
+    "modules/spyder-communication/src/messaging.rs": [
+      "9678f0678ea61a0aca4b652a8dbe6971e55d926b67d7f6263e8b795b64c62c68",
+      "8166dbc90b61d4e6174da6c2d1feafa213aa7a2b802e8f78311d100d37dea351"
+    ],
+    "modules/spyder-communication/src/native_host.rs": [
+      "3bf1d9caf027f044af9fe9a8639d79e1c0f435bdb4a25882039958f4f15692a1",
+      "e8006343f810274fe96792290d18b8259824cfda6aadf00e3b1e02b0fcfefc70"
+    ],
+    "modules/spyder-communication/src/runtime.rs": [
+      "04ee76ff2a68f19116cb69bf1f60bcd2d33d3cafd8c4b65a54c9bda9e05557f6",
+      "b501adbf36a23e9b0b79d0a2b02575bd2c9c2d172dd99341ef3018d86463eeb0"
+    ],
+    "modules/spyder-communication/tests/apple/NativeWalletBackendTests.swift": [
+      "99877641a6d2e2bb810d5a79c9dfd2806976f094b9949396d319bfd408e2ceca",
+      "3ad134a88113b9576bafcebdd9e37b729397512e9dd92fd0fcf0da746e084aa7"
+    ]
+  },
+  "schema": 1,
+  "scope": "Nonblocking launch and invitation routing, inbox refresh and privacy, reader navigation and reply, independent vault access and imports, ID and localized permissions",
+  "series": "Spyder Messenger Production Experience 2.0"
+}

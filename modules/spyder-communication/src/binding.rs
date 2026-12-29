@@ -70,13 +70,52 @@ impl VerifiedBinding {
     pub fn usable_at(&self, now_ms: u64) -> bool { now_ms >= self.binding.issued_ms && now_ms < self.usable_until_ms }
 }
 pub fn verify(node: &LightNode, snapshot: &[u8], signed: &SignedBinding, expected_identity: &str, role: DeviceRole, policy: FreshnessPolicy) -> Result<VerifiedBinding, String> {
+    verify_enrolled(node, Enrollment::Snapshot(snapshot), signed, expected_identity, role, policy)
+}
+
+// Private so a caller cannot supply a self-selected registry or independently
+// pair an earlier authenticated registry with a newer node/checkpoint.
+enum Enrollment<'a> {
+    Snapshot(&'a [u8]),
+    #[cfg(all(feature = "signal-lab", feature = "transport"))]
+    Current(&'a spider_chain::identity::registry::IdentityRegistry),
+}
+
+/// One immutable, root-verified registry for a synchronous batch of returning
+/// wallet peers. The verifier cannot outlive the borrow of this Light Node.
+#[cfg(all(feature = "signal-lab", feature = "transport"))]
+pub(crate) fn wallet_batch<'a>(
+    node: &'a LightNode,
+    snapshot: &[u8],
+    policy: FreshnessPolicy,
+) -> Result<impl Fn(&str, &SignedBinding) -> Result<VerifiedBinding, String> + 'a, String> {
+    node.require_recent(policy)?;
+    let registry = node.verify_identity_snapshot(snapshot)?;
+    Ok(move |name: &str, signed: &SignedBinding| {
+        let owner = registry.resolve_name(name).map_err(|e| e.to_string())?
+            .filter(|r| r.is_active()).ok_or("name unavailable")?;
+        verify_enrolled(node, Enrollment::Current(&registry), signed, &owner.identity_id, DeviceRole::Wallet, policy)
+    })
+}
+
+fn verify_enrolled(node: &LightNode, enrollment: Enrollment<'_>, signed: &SignedBinding, expected_identity: &str, role: DeviceRole, policy: FreshnessPolicy) -> Result<VerifiedBinding, String> {
     let b = &signed.binding;
     let bytes = b.signing_bytes()?;
     let c = node.checkpoint().ok_or("missing verified checkpoint")?;
     if b.chain_id != c.anchor.chain_id || b.genesis_hash != c.anchor.genesis_hash || b.identity_id != expected_identity || b.issued_ms > policy.now_ms || b.expires_ms <= policy.now_ms { return Err("binding context or time mismatch".into()); }
     let sig = Signature::from_bytes(&fixed::<64>(&signed.signature)?);
     ed_key(&b.device_key)?.verify_strict(&bytes, &sig).map_err(|_| "invalid device binding signature")?;
-    node.verify_device(snapshot, expected_identity, &b.device_key, role, policy)?;
+    match enrollment {
+        Enrollment::Snapshot(snapshot) => { node.verify_device(snapshot, expected_identity, &b.device_key, role, policy)?; }
+        #[cfg(all(feature = "signal-lab", feature = "transport"))]
+        Enrollment::Current(registry) => {
+            // Same enrollment checks as LightNode::verify_device. The snapshot
+            // and freshness check above cover the entire immutable batch.
+            registry.identity(expected_identity).ok_or("identity not registered")?;
+            let device = registry.active_device(expected_identity, &b.device_key).ok_or("device absent or revoked")?;
+            if device.role != role { return Err("wrong device role".into()); }
+        }
+    }
     // Expire at the earlier of signed binding expiry and proof freshness expiry.
     // No claim that the proof is the live tip. Refresh after reconnect/revocation.
     let usable_until_ms = b.expires_ms.min(c.timestamp_ms.saturating_add(policy.max_age_ms));

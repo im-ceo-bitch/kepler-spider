@@ -1,6 +1,8 @@
 //! Block 05: durable one-device messaging state machine. Single writer per local
 //! device database. A transactional, audited Signal adapter is REQUIRED; the
 //! in-memory Block 04 LabSession intentionally does not implement this trait.
+#[cfg(all(feature="transport",feature="signal-lab"))]
+pub(crate) mod requests;
 use crate::{binding::VerifiedBinding, storage::Store, wire::CipherFrame};
 use rand_core::{OsRng,RngCore};
 use serde::{Deserialize,Serialize,de::DeserializeOwned};
@@ -17,6 +19,12 @@ type R<T>=Result<T,String>;
 fn hash(parts:&[&[u8]])->String { let mut h=Sha256::new(); for p in parts {h.update((p.len() as u64).to_be_bytes());h.update(p);} hex::encode(h.finalize()) }
 fn id()->R<String>{let mut b=[0;16];OsRng.try_fill_bytes(&mut b).map_err(|_|"randomness unavailable")?;Ok(hex::encode(b))}
 fn valid_id(s:&str)->bool{s.len()==32&&s.bytes().all(|b| b.is_ascii_digit()||(b'a'..=b'f').contains(&b))}
+fn valid_client_id(s: &str) -> bool {
+    valid_id(s) || (s.len() == 36 && s.bytes().enumerate().all(|(i, b)| {
+        if matches!(i, 8 | 13 | 18 | 23) { b == b'-' }
+        else { b.is_ascii_digit() || (b'a'..=b'f').contains(&b) }
+    }))
+}
 fn check_id(s:&str)->R<()> {if valid_id(s){Ok(())}else{Err("invalid event id".into())}}
 fn encode<T:Serialize>(v:&T)->R<Vec<u8>>{serde_json::to_vec(v).map_err(|_|"serialization failed".into())}
 fn load<T:DeserializeOwned>(store:&Store,ns:&str,key:&str)->R<Option<T>>{store.get(ns,key)?.map(|v|serde_json::from_slice(&v).map_err(|_|"invalid stored record".into())).transpose()}
@@ -74,7 +82,12 @@ pub struct Preferences {pub blocked:bool,pub muted:bool,pub share_read:bool,pub 
 impl Default for Preferences {fn default()->Self{Self::normal()}}
 impl Preferences { pub fn normal()->Self{Self{blocked:false,muted:false,share_read:true,share_activity:true}} }
 #[derive(Clone,Debug,Default,Serialize,Deserialize)]
-pub struct LocalChatState {#[serde(default)] pub favorite_contact:bool, #[serde(default)] pub hidden_contact:bool, pub pinned:bool,pub archived:bool,pub pinned_message:Option<String>,pub draft:String,pub draft_reply:Option<String>}
+pub struct LocalChatState {#[serde(default)] pub favorite_contact:bool, #[serde(default)] pub hidden_contact:bool, pub pinned:bool,pub archived:bool,pub pinned_message:Option<String>,pub draft:String,pub draft_reply:Option<String>,
+    // The protected local journal owns this identifier. It never enters
+    // the peer protocol. Older drafts have no outstanding attempt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_client_id: Option<String>,
+}
 #[derive(Clone,Debug,Deserialize)]
 #[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
 pub enum LocalChatChange {BlockContact{value:bool},ShareRead{value:bool},ShareActivity{value:bool},FavoriteContact{value:bool},HideContact{value:bool},Pin{value:bool},Archive{value:bool},PinMessage{id:Option<String>},Draft{text:String,reply:Option<String>}}
@@ -140,11 +153,15 @@ fn append(s:&Store,b:&mut Batch,c:&Scope,e:&Event,outgoing:bool)->R<()> {
             let seq:u64=b.get(s,&c.key("seq",""))?.unwrap_or(0);let seq=seq.checked_add(1).ok_or("history limit")?;
             let m=Message{id:e.id.clone(),outgoing,text:text.clone(),attachment:None,reply_to:reply_to.clone(),created_ms:e.created_ms,edit_revision:0,local_reaction:None,remote_reaction:None,local_reaction_revision:0,remote_reaction_revision:0,status:if outgoing{Status::Queued}else{Status::Delivered},local_read:false,read_receipt_due:false,hidden:false};
             b.put(c.key("message",&e.id),&m)?;b.put(c.key("seq",""),&seq)?;b.put(c.key("history",&seq.to_string()),&e.id)?;
+            #[cfg(all(feature="transport",feature="signal-lab"))]
+            requests::record_message(s,b,c,seq,&e.id,outgoing)?;
         },
         Action::Attachment{manifest,caption,reply_to}=>{
             let seq:u64=b.get(s,&c.key("seq",""))?.unwrap_or(0);let seq=seq.checked_add(1).ok_or("history limit")?;
             let m=Message{id:e.id.clone(),outgoing,text:caption.clone().unwrap_or_default(),attachment:Some(manifest.clone()),reply_to:reply_to.clone(),created_ms:e.created_ms,edit_revision:0,local_reaction:None,remote_reaction:None,local_reaction_revision:0,remote_reaction_revision:0,status:if outgoing{Status::Queued}else{Status::Delivered},local_read:false,read_receipt_due:false,hidden:false};
             b.put(c.key("message",&e.id),&m)?;b.put(c.key("seq",""),&seq)?;b.put(c.key("history",&seq.to_string()),&e.id)?;
+            #[cfg(all(feature="transport",feature="signal-lab"))]
+            requests::record_message(s,b,c,seq,&e.id,outgoing)?;
             if outgoing {b.put(c.key("media-object",&hex::encode(manifest.id)),&e.id)?;}
         },
         Action::Edit{target,text,revision}=>{let mut m=message(s,b,c,target)?;if m.outgoing!=outgoing{return Err("edit author mismatch".into())}if *revision>m.edit_revision {m.edit_revision=*revision;m.text=text.clone();b.put(c.key("message",target),&m)?;}},
@@ -166,9 +183,35 @@ fn wire_key(c:&Scope,f:&CipherFrame)->String{c.key("wire",&hash(&[c.crypto_conte
 
 /// One instance per local device DB; drive from one actor/task. All public
 /// mutating operations serialize through &mut self. Never open a second writer.
-pub struct Messenger {store:Store}
+/// Per-host hints for skipping unchanged history reads. No plaintext,
+/// persistent metadata or wall-clock ordering. Only durable row mutations
+/// advance this counter. Eviction invalidates the entire older generation.
+#[derive(Default)]
+struct HistoryRevisions {
+    sequence: u64,
+    floor: u64,
+    handles: BTreeMap<String, u64>,
+}
+impl HistoryRevisions {
+    fn committed(&mut self, handle: &str) {
+        self.sequence = self.sequence.saturating_add(1);
+        if self.handles.len() >= 256 && !self.handles.contains_key(handle) {
+            self.handles.clear();
+            self.floor = self.sequence;
+        }
+        self.handles.insert(handle.to_owned(), self.sequence);
+    }
+    fn version(&self, handle: &str) -> u64 {
+        self.handles.get(handle).copied().unwrap_or(self.floor)
+    }
+}
+
+pub struct Messenger {store:Store, history_revisions:HistoryRevisions}
 impl Messenger {
-    pub fn new(store:Store)->Self{Self{store}}
+    pub fn new(store:Store)->Self{Self{store,history_revisions:HistoryRevisions::default()}}
+    pub(crate) fn history_version(&self, handle:&str)->u64 {
+        self.history_revisions.version(handle)
+    }
     #[cfg(feature="transport")]
     pub(crate) fn mailbox_routes(&self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64)->R<Option<Zeroizing<Vec<u8>>>>{
         let c=Scope::verified(local,peer,now)?;
@@ -279,26 +322,82 @@ impl Messenger {
     }
     /// A durable send is successful only after encrypted queue + history + ratchet commit.
     pub async fn send<S:TransactionalSession>(&mut self,engine:&S,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,action:Action)->R<Event>{
-        self.send_internal(engine,local,peer,now,action,None).await
+        self.send_internal(engine,local,peer,now,action,None,true).await
     }
     /// UI retries MUST reuse a stable client ID. A retry after a lost response
     /// or process restart returns the already committed event, without advancing
     /// the ratchet or creating another message. IDs are scoped to a conversation.
     pub async fn send_with_client_id<S:TransactionalSession>(&mut self,engine:&S,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,action:Action,client_id:&str)->R<Event>{
-        let canonical=valid_id(client_id) || (client_id.len()==36 && client_id.bytes().enumerate().all(|(i,b)|if matches!(i,8|13|18|23){b==b'-'}else{b.is_ascii_digit()||(b'a'..=b'f').contains(&b)}));
-        if !canonical{return Err("invalid client id".into())}
-        self.send_internal(engine,local,peer,now,action,Some(client_id)).await
+        if !valid_client_id(client_id){return Err("invalid client id".into())}
+        self.send_internal(engine,local,peer,now,action,Some(client_id),true).await
     }
-    async fn send_internal<S:TransactionalSession>(&mut self,engine:&S,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,action:Action,client_id:Option<&str>)->R<Event>{
+    fn prior_event(&self, c: &Scope, action: &Action, client_id: &str) -> R<Option<Event>> {
+        let key = c.key("client-id", client_id);
+        let Some((id, context)) = load::<(String, String)>(&self.store, NS, &key)? else {
+            return Ok(None);
+        };
+        if context != c.crypto_context { return Err("client id session changed".into()); }
+        let (old, local): (Event, bool) = load(&self.store, NS, &c.key("event", &id))?
+            .ok_or("client id journal missing")?;
+        if !local || old.id != id || &old.action != action {
+            return Err("client id conflicts with committed action".into());
+        }
+        Ok(Some(old))
+    }
+
+    /// An explicit press first reserves a retry ID in the existing encrypted
+    /// draft. A check after an interrupted command is strictly read-only, even
+    /// if the ID is unknown. Neither mode enqueues network traffic.
+    pub fn composer_draft(&mut self, local: &VerifiedBinding, peer: &VerifiedBinding,
+        now: u64, handle: &str, action: Action, client_id: &str, check_only: bool,
+    ) -> R<(LocalChatState, Option<String>)> {
+        let c = Scope::verified(local, peer, now)?;
+        if c.conversation != handle || !valid_client_id(client_id) || self.prefs(&c)?.blocked {
+            return Err("composer unavailable".into());
+        }
+        action.validate()?;
+        let Action::Text { text, reply_to } = &action else { return Err("composer expects text".into()); };
+        let mut state = self.local_chat_state(handle)?;
+        let committed = self.prior_event(&c, &action, client_id)?.map(|e| e.id);
+        if check_only || committed.is_some() { return Ok((state, committed)); }
+        let mut batch = Batch::new();
+        if let Some(reply) = reply_to {
+            if message(&self.store, &batch, &c, reply)?.hidden { return Err("hidden reply".into()); }
+        }
+        if let Some(previous) = state.draft_client_id.as_deref() {
+            if &state.draft == text && &state.draft_reply == reply_to {
+                // A newly constructed composer may have suggested a fresh ID.
+                // Keep the one already reserved for this exact attempt.
+                return Ok((state, None));
+            }
+            if previous == client_id { return Err("draft attempt changed".into()); }
+        }
+        state.draft_client_id = Some(client_id.to_owned());
+        state.draft = text.clone();
+        state.draft_reply = reply_to.clone();
+        batch.put(c.key("local-chat-state", ""), &state)?;
+        batch.commit(&mut self.store, BTreeMap::new())?;
+        Ok((state, None))
+    }
+
+    /// A forward or report does not own the conversation's composer, even
+    /// when the user has typed the very same text in that conversation.
+    #[cfg(feature = "transport")]
+    pub(crate) async fn send_independent_text<S: TransactionalSession>(&mut self, engine: &S,
+        local: &VerifiedBinding, peer: &VerifiedBinding, now: u64, action: Action, client_id: &str,
+    ) -> R<Event> {
+        if !valid_client_id(client_id) || !matches!(action, Action::Text { .. }) {
+            return Err("invalid text request".into());
+        }
+        self.send_internal(engine, local, peer, now, action, Some(client_id), false).await
+    }
+
+    async fn send_internal<S:TransactionalSession>(&mut self,engine:&S,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,action:Action,client_id:Option<&str>,clear_draft:bool)->R<Event>{
         let c=Scope::verified(local,peer,now)?;if !action.content(){return Err("send disallowed".into())}action.validate()?;
         let mut b=Batch::new();
         let client_key=client_id.map(|id|c.key("client-id",id));
-        if let Some(k)=&client_key {
-            if let Some((id,context))=b.get::<(String,String)>(&self.store,k)? {
-                if context!=c.crypto_context{return Err("client id session changed".into())}
-                let (old,local_author):(Event,bool)=b.get(&self.store,&c.key("event",&id))?.ok_or("client id journal missing")?;
-                if !local_author||old.action!=action{return Err("client id conflicts with committed action".into())}return Ok(old)
-            }
+        if let Some(client_id) = client_id {
+            if let Some(old) = self.prior_event(&c, &action, client_id)? { return Ok(old); }
         }
         if self.prefs(&c)?.blocked{return Err("send disallowed".into())}
         // A committed retry has already returned above. Never acknowledge a
@@ -324,16 +423,27 @@ impl Messenger {
         }
         let e=Event::new(action,now)?;
         append(&self.store,&mut b,&c,&e,true)?;
-        if let Action::Text{text,reply_to}=&e.action {
+        if let (true, Action::Text { text, reply_to }) = (clear_draft, &e.action) {
             let mut draft=self.local_chat_state(&c.conversation)?;
-            if !draft.draft.is_empty() && draft.draft.trim()==text.as_str() && &draft.draft_reply==reply_to {
-                draft.draft.clear();draft.draft_reply=None;b.put(c.key("local-chat-state",""),&draft)?;
+            let matching = if let Some(id) = draft.draft_client_id.as_deref() {
+                // Forwarding the same text is a different action.
+                Some(id) == client_id && &draft.draft == text
+            } else {
+                !draft.draft.is_empty() && draft.draft.trim() == text.as_str()
+            };
+            if matching && &draft.draft_reply == reply_to {
+                draft.draft.clear();
+                draft.draft_reply = None;
+                draft.draft_client_id = None;
+                b.put(c.key("local-chat-state", ""), &draft)?;
             }
         }
         let mut tx=RatchetTxn::new(&self.store,c.local.clone());let bytes=e.wire_bytes()?;let frame=engine.seal(&mut tx,local,peer,&bytes).await?;
         enqueue(&self.store,&mut b,&c,e.clone(),frame,now)?;
         if let Some(k)=client_key{b.put(k,&(e.id.clone(),c.crypto_context.clone()))?;}
-        let writes=tx.writes;if writes.is_empty(){return Err("missing ratchet update".into())}b.commit(&mut self.store,writes)?;Ok(e)
+        let writes=tx.writes;if writes.is_empty(){return Err("missing ratchet update".into())}b.commit(&mut self.store,writes)?;
+        self.history_revisions.committed(&c.conversation);
+        Ok(e)
     }
     /// Call only after transport peer binding authorization (or authenticated
     /// relay envelope routing). ACK the transport only after this returns Ok.
@@ -359,11 +469,17 @@ impl Messenger {
             let ttl=if matches!(e.action,Action::Typing{..}){5_000}else{30_000};let expires=e.created_ms.saturating_add(ttl);
             if !prefs.share_activity||e.created_ms>now.saturating_add(2_000)||expires<=now {Incoming::Ignored}else{Incoming::Activity{event:e,expires_ms:expires}}
         };
-        if !e_is_ephemeral_result(&result){b.put(wk,&true)?;}let writes=tx.writes;if writes.is_empty(){return Err("missing ratchet update".into())}b.commit(&mut self.store,writes)?;Ok(result)
+        if !e_is_ephemeral_result(&result){b.put(wk,&true)?;}let writes=tx.writes;if writes.is_empty(){return Err("missing ratchet update".into())}b.commit(&mut self.store,writes)?;
+        if matches!(result, Incoming::Content{..} | Incoming::Receipt{..}) {
+            self.history_revisions.committed(&c.conversation);
+        }
+        Ok(result)
     }
     /// Read receipt is an authenticated control event, queued durably. User can
     /// disable it; a local read flag still persists. Never read-mark on receive.
-    pub fn mark_read_local(&mut self,handle:&str,target:&str)->R<()> {check_id(target)?;let c=Scope::from_local_handle(handle)?;let p=self.prefs(&c)?;let mut b=Batch::new();let mut m=message(&self.store,&b,&c,target)?;if m.outgoing||m.local_read{return Ok(())}m.local_read=true;m.read_receipt_due=p.share_read&&!p.blocked;b.put(c.key("message",target),&m)?;b.commit(&mut self.store,BTreeMap::new())}
+    pub fn mark_read_local(&mut self,handle:&str,target:&str)->R<()> {check_id(target)?;let c=Scope::from_local_handle(handle)?;let p=self.prefs(&c)?;let mut b=Batch::new();let mut m=message(&self.store,&b,&c,target)?;if m.outgoing||m.local_read{return Ok(())}m.local_read=true;m.read_receipt_due=p.share_read&&!p.blocked;b.put(c.key("message",target),&m)?;b.commit(&mut self.store,BTreeMap::new())?;
+        self.history_revisions.committed(&c.conversation);
+        Ok(())}
     pub async fn mark_read<S:TransactionalSession>(&mut self,engine:&S,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,target:&str)->R<()> {
         check_id(target)?;let c=Scope::verified(local,peer,now)?;self.mark_read_local(&c.conversation,target)?;let p=self.prefs(&c)?;let mut b=Batch::new();let mut m=message(&self.store,&b,&c,target)?;if m.outgoing||!m.read_receipt_due{return Ok(())}
         m.read_receipt_due=false;b.put(c.key("message",target),&m)?;
@@ -384,7 +500,19 @@ impl Messenger {
     /// this on connection/timer/wakeup events, not via central HTTP polling.
     /// Persist a network wakeup epoch. Each pending item may bypass its old
     /// backoff once; the host should call only on a real offline->online transition.
-    pub fn network_reconnected(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64)->R<()>{let c=Scope::verified(local,peer,now)?;let prev:u64=load(&self.store,NS,&c.key("wake",""))?.unwrap_or(0);if now<=prev{return Ok(())}let mut b=Batch::new();b.put(c.key("wake",""),&now)?;b.commit(&mut self.store,BTreeMap::new())}
+    pub fn network_reconnected(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64)->R<()> {
+        let c=Scope::verified(local,peer,now)?;
+        let mut b=Batch::new();
+        // An idle inbox must not create a durable write per contact per wake.
+        // New rows and entries already due need no backoff override.
+        let pending=queue(&self.store,&b,&c)?;
+        if !pending.iter().any(|e| e.next_ms>now && e.last_attempt_ms.is_some_and(|last|last<now))
+            || self.prefs(&c)?.blocked {return Ok(())}
+        let prev:u64=load(&self.store,NS,&c.key("wake",""))?.unwrap_or(0);
+        if now<=prev{return Ok(())}
+        b.put(c.key("wake",""),&now)?;
+        b.commit(&mut self.store,BTreeMap::new())
+    }
     pub fn due(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,limit:usize)->R<Vec<Dispatch>>{
         self.due_excluding(local,peer,now,limit,&HashSet::new())
     }
@@ -408,8 +536,35 @@ impl Messenger {
     /// Called after an authenticated direct peer transport ACK for the matching
     /// request. Relay acceptance must NOT call this API. ACK != delivered.
     /// Only authenticated E2EE Receipt events advance Delivered/Read.
-    pub fn direct_ack(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,event_id:&str)->R<()> {check_id(event_id)?;let c=Scope::verified(local,peer,now)?;let mut b=Batch::new();let Some(entry)=queue(&self.store,&b,&c)?.into_iter().find(|i|i.id==event_id)else{return Ok(())};let p:Pending=b.get(&self.store,&c.key("packet",event_id))?.ok_or("missing queued packet")?;
-        if entry.attempts==0||p.crypto_context!=c.crypto_context{return Err("invalid ack context".into())}if matches!(p.event.action,Action::Receipt{..}){remove_pending(&self.store,&mut b,&c,event_id)?;}else if matches!(p.event.action,Action::Text{..}|Action::Attachment{..}){let mut m=message(&self.store,&b,&c,event_id)?;m.status=m.status.max(Status::Sent);b.put(c.key("message",event_id),&m)?;let mut entries=queue(&self.store,&b,&c)?;if let Some(e)=entries.iter_mut().find(|e|e.id==event_id){e.direct_accepted=true;}b.put(c.key("pending",""),&entries)?;}else{return Ok(())}b.commit(&mut self.store,BTreeMap::new())
+    pub fn direct_ack(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,event_id:&str)->R<()> {
+        check_id(event_id)?;
+        let c=Scope::verified(local,peer,now)?;
+        let mut b=Batch::new();
+        let mut entries=queue(&self.store,&b,&c)?;
+        let Some(entry)=entries.iter_mut().find(|i|i.id==event_id)else{return Ok(())};
+        let p:Pending=b.get(&self.store,&c.key("packet",event_id))?.ok_or("missing queued packet")?;
+        if entry.attempts==0||p.crypto_context!=c.crypto_context{return Err("invalid ack context".into())}
+        let mut changed=false;
+        match p.event.action {
+            Action::Receipt{..} => remove_pending(&self.store,&mut b,&c,event_id)?,
+            Action::Text{..}|Action::Attachment{..} => {
+                if entry.direct_accepted {return Ok(())}
+                let mut m=message(&self.store,&b,&c,event_id)?;
+                if m.status<Status::Sent {
+                    m.status=Status::Sent;
+                    b.put(c.key("message",event_id),&m)?;
+                    changed=true;
+                }
+                entry.direct_accepted=true;
+                b.put(c.key("pending",""),&entries)?;
+            }
+            _ => return Ok(()),
+        }
+        b.commit(&mut self.store,BTreeMap::new())?;
+        // ACKs of our own receipts retire a control frame only. They must
+        // not invalidate the visible inbox, even when the ACK races a read.
+        if changed {self.history_revisions.committed(&c.conversation);}
+        Ok(())
     }
     pub fn local_chat_state(&self,handle:&str)->R<LocalChatState>{let c=Scope::from_local_handle(handle)?;Ok(load(&self.store,NS,&c.key("local-chat-state",""))?.unwrap_or_default())}
     pub fn change_local_chat(&mut self,handle:&str,change:LocalChatChange)->R<LocalChatState>{
@@ -426,7 +581,13 @@ impl Messenger {
             LocalChatChange::Pin{value}=>state.pinned=value,
             LocalChatChange::Archive{value}=>state.archived=value,
             LocalChatChange::PinMessage{id}=>{if let Some(ref id)=id{check_id(id)?;if message(&self.store,&b,&c,id)?.hidden{return Err("hidden message".into())}}state.pinned_message=id;},
-            LocalChatChange::Draft{text,reply}=>{if text.len()>MAX_TEXT{return Err("draft too long".into())}if let Some(ref id)=reply{check_id(id)?;if message(&self.store,&b,&c,id)?.hidden{return Err("hidden reply".into())}}state.draft=text;state.draft_reply=reply;}
+            LocalChatChange::Draft{text,reply}=>{if text.len()>MAX_TEXT{return Err("draft too long".into())}if let Some(ref id)=reply{check_id(id)?;if message(&self.store,&b,&c,id)?.hidden{return Err("hidden reply".into())}}
+                if state.draft != text || state.draft_reply != reply {
+                    state.draft_client_id = None;
+                }
+                state.draft = text;
+                state.draft_reply = reply;
+            }
         }
         b.put(c.key("local-chat-state",""),&state)?;
         if privacy { b.commit_preferences(&mut self.store)?; }
@@ -435,7 +596,9 @@ impl Messenger {
     }
     /// Local-only hide. Does not pretend to delete a remote copy or erase backups.
     pub fn hide(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,target:&str)->R<()> {let c=Scope::verified(local,peer,now)?;self.hide_local(&c.conversation,target)}
-    pub fn hide_local(&mut self,handle:&str,target:&str)->R<()> {check_id(target)?;let c=Scope::from_local_handle(handle)?;let mut b=Batch::new();let mut m=message(&self.store,&b,&c,target)?;m.hidden=true;b.put(c.key("message",target),&m)?;let mut state=self.local_chat_state(handle)?;if state.pinned_message.as_deref()==Some(target){state.pinned_message=None;}if state.draft_reply.as_deref()==Some(target){state.draft_reply=None;}b.put(c.key("local-chat-state",""),&state)?;b.commit(&mut self.store,BTreeMap::new())}
+    pub fn hide_local(&mut self,handle:&str,target:&str)->R<()> {check_id(target)?;let c=Scope::from_local_handle(handle)?;let mut b=Batch::new();let mut m=message(&self.store,&b,&c,target)?;m.hidden=true;b.put(c.key("message",target),&m)?;let mut state=self.local_chat_state(handle)?;if state.pinned_message.as_deref()==Some(target){state.pinned_message=None;}if state.draft_reply.as_deref()==Some(target){state.draft_reply=None;state.draft_client_id=None;}b.put(c.key("local-chat-state",""),&state)?;b.commit(&mut self.store,BTreeMap::new())?;
+        self.history_revisions.committed(&c.conversation);
+        Ok(())}
     /// Newest-first history, bounded scanning even when all records are hidden.
     /// Cursor is the last inspected local sequence; pass it as `before` next time.
     pub fn history(&self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,before:Option<u64>,limit:usize)->R<(Vec<Message>,Option<u64>)>{let c=Scope::verified(local,peer,now)?;self.history_local(&c.conversation,before,limit)}
@@ -500,5 +663,24 @@ mod privacy_batch_tests {
         let before = app.store.get(NS, &key).unwrap().unwrap();
         assert!(app.store.put_privacy_batch(&[(NS, &key, b"null"), (NS, "", b"{}")]).is_err());
         assert_eq!(app.store.get(NS, &key).unwrap().unwrap().as_slice(), before.as_slice());
+    }
+}
+
+#[cfg(test)]
+mod history_revision_tests {
+    #[test]
+    fn revisions_isolate_conversations_and_never_reuse_evicted_versions() {
+        let mut state = super::HistoryRevisions::default();
+        assert_eq!(state.version("a"), 0);
+        state.committed("a");
+        let first = state.version("a");
+        state.committed("b");
+        assert_eq!(state.version("a"), first);
+        for i in 0..1024 {
+            state.committed(&i.to_string());
+            assert!(state.handles.len() <= 256);
+        }
+        assert!(state.version("a") > first);
+        assert!(state.version("new") > 0);
     }
 }

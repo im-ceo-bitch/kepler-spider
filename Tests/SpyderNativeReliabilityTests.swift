@@ -11,6 +11,7 @@ private actor SpyderLocalJournalFixture {
     private(set) var pages = 0
     private var draft = ""
     private var reply: String?
+    private var draftID: String?
     private var writesAllowed = true
     private(set) var sent: [[String: String]] = []
     let own = String(repeating: "a", count: 64)
@@ -34,8 +35,23 @@ private actor SpyderLocalJournalFixture {
             default: throw Failure.unexpected
             }
         case "install_peer": value = request["name"] as? String == "alex" ? "p1" : "p2"
+        case "inbox_stamps":
+            guard let targets = request["targets"] as? [[String:String]] else { throw Failure.unexpected }
+            value = targets.map { ["handle":$0["handle"] ?? "", "version":1, "muted":false,
+                                   "online":false, "typing":false] as [String:Any] }
+        case "message_requests": value = [String]()
         case "ensure_session": value = "ready"
         case "conversation": value = "thread-" + (request["peer"] as? String ?? "")
+        case "composer_draft":
+            guard writesAllowed, let handle = request["handle"] as? String, let client = request["client_id"] as? String,
+                  request["check_only"] as? Bool == false, let text = request["text"] as? String else { throw Failure.unavailable }
+            draft = text
+            reply = request["reply_to"] as? String
+            draftID = client
+            let state: [String: Any] = ["pinned":false,"archived":false,"draft":draft,"draft_client_id":client,
+                "draft_reply":reply.map { $0 as Any } ?? NSNull(),
+                "privacy":["blocked":false, "muted":false, "share_read":false, "share_activity":false]]
+            value = ["handle":handle, "state":state] as [String:Any]
         case "change_local_chat", "local_chat_state":
             if op == "change_local_chat" {
                 guard writesAllowed, let change = request["change"] as? [String: Any],
@@ -53,8 +69,9 @@ private actor SpyderLocalJournalFixture {
                 throw Failure.unexpected
             }
             sent.append(["text":text, "client":client, "reply":reply ?? ""])
-            // An idempotent retry returns a commit without clearing the draft.
-            value = ["committed":true, "id":"sent"] as [String: Any]
+            guard client == draftID, request["composer_handle"] as? String == "thread-p1" else { throw Failure.unexpected }
+            draft = ""; draftID = nil; reply = nil
+            value = ["committed":true, "id":String(repeating: "e", count: 32)] as [String: Any]
         case "history_local":
             pages += 1
             if request["before"] != nil {
@@ -182,12 +199,12 @@ final class SpyderNativeReliabilityTests: XCTestCase {
         defer { provider.lock() }
         var persisted = false
         let state = try await provider.sendComposerDraft(peer: journal.first, text: "  Привет!\n",
-            reply: "ref", clientID: "same-client-id", authorized: { true },
+            reply: "ref", clientID: "12345678-1234-1234-1234-123456789abc", authorized: { true },
             saved: { persisted = $0.draft == "Привет!" && $0.draft_reply == "ref" })
         let sent = await journal.sent
         let stored = await journal.savedDraft()
         XCTAssertTrue(persisted)
-        XCTAssertEqual(sent, [["text":"Привет!", "client":"same-client-id", "reply":"ref"]])
+        XCTAssertEqual(sent, [["text":"Привет!", "client":"12345678-1234-1234-1234-123456789abc", "reply":"ref"]])
         XCTAssertEqual(stored, "")
         XCTAssertEqual(state?.draft, "")
         XCTAssertNil(state?.draft_reply)
@@ -199,13 +216,13 @@ final class SpyderNativeReliabilityTests: XCTestCase {
         defer { provider.lock() }
         var checks = 0
         do {
-            _ = try await provider.sendComposerDraft(peer: journal.first, text: "first", reply: nil, clientID: "id",
+            _ = try await provider.sendComposerDraft(peer: journal.first, text: "first", reply: nil, clientID: UUID().uuidString.lowercased(),
                 authorized: { checks += 1; return checks == 1 }, saved: { _ in XCTFail("Published stale draft") })
             XCTFail("Stale session accepted")
         } catch SpyderMessengerCutoverPolicy.Failure.contextChanged {}
         await journal.refuseWrites()
         do {
-            _ = try await provider.sendComposerDraft(peer: journal.first, text: "second", reply: nil, clientID: "id",
+            _ = try await provider.sendComposerDraft(peer: journal.first, text: "second", reply: nil, clientID: UUID().uuidString.lowercased(),
                 authorized: { true }, saved: { _ in XCTFail("Published failed draft") })
             XCTFail("Failed write accepted")
         } catch SpyderLocalJournalFixture.Failure.unavailable {}

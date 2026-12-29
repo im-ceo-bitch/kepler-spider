@@ -18,11 +18,18 @@ import Foundation
         draft.changed(to: "hello"); precondition(draft.identifier(for: "hello") == original)
         draft.changed(to: "changed"); let changed = draft.identifier(for: "changed"); precondition(changed != original)
         draft.changed(to: "hello"); precondition(draft.identifier(for: "hello") != original)
+        let accented = draft.identifier(for: "É")
+        let decomposed = "E\u{0301}"
+        precondition("É" == decomposed)
+        let distinct = draft.identifier(for: decomposed)
+        precondition(distinct != accented)
+        draft.changed(to: "É")
+        precondition(draft.identifier(for: decomposed) != distinct)
         let epoch = UUID(); let ticket = SpyderIdentitySessionTicket(epoch: epoch, rootAccountID: "root", identityID: "owner")
         let request = SpyderMessengerStartupRequest(ticket: ticket, retry: UUID())
         precondition(request == SpyderMessengerStartupRequest(ticket: ticket, retry: request.retry))
         precondition(request != SpyderMessengerStartupRequest(ticket: ticket, retry: UUID()))
         precondition(request != SpyderMessengerStartupRequest(ticket: nil, retry: request.retry))
-        print("PASS \(count) candidate route combinations, 5 draft ID checks, 3 startup retry checks")
+        print("PASS \(count) candidate route combinations, 8 draft ID checks, 3 startup retry checks")
     }
 }

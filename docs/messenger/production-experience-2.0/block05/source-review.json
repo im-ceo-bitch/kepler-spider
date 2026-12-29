@@ -1,0 +1,157 @@
+{
+  "base_commit_zip_comment": "12fe6e66e1789b667a8faa56a119e2f786ae63f3",
+  "base_zip_sha256": "6df1be0cd1d0769a80e032eb0e4062f2717e221c232318a7d40db66ffb4366b9",
+  "block": 5,
+  "changes_before_after": {
+    "Console/Features/Chats/ChatDetailView.swift": [
+      "f899e902b381cc216143e16cb154f927ab6e989e64ffce202f7736be287e4b45",
+      "a11eaa036fe9a91d3a9b32cbc1e97d79941b7f002dbace4808f64ce43c746fde"
+    ],
+    "Console/Features/Chats/SpyderMessageRequestsView.swift": [
+      "dcbcda681317cdbc2df2eddb2c2e43c3db111f3131bdbce95e99af47ae715e41",
+      "43b840613ee0ae8155cd310b7047eb9e39a315dfcc575045ba64bd3b17af0221"
+    ],
+    "Console/Features/Chats/SpyderModerationPolicy.swift": [
+      null,
+      "fceed63457ecc67b24d912278e63dd88f7f3fbc17f4b6c2aee78117c5762ae8b"
+    ],
+    "Console/Features/Chats/SpyderReportView.swift": [
+      null,
+      "547d09d32d9d190104598f5cf459a9a7ec3be7b74f49773d5c3ef9b408516618"
+    ],
+    "Console/Features/Onboarding/SpiderGenesisPolicy.swift": [
+      "58f6922f7a6afe84011d902fe832a354d085def5edf170c462cf24bbce98df8b",
+      "882ceefc91019718bf5ede6bd7240e6bea7a6cc37aff437027da67b0ba6e75a3"
+    ],
+    "Console/Features/Onboarding/SpiderLegalView.swift": [
+      "881d9ae786eab7cfbb79c271bfeb5c4a4245668031e196af503c78c91f7f40cf",
+      "704a98713defa084b5ecb5c9f4f97f99c25c50b1fb8b8d87be4b6b22d8570d5d"
+    ],
+    "Console/Features/Onboarding/WalletOnboardingView.swift": [
+      "43cb055c12accb67d060478154c8a44f7aaeab7dea75495d473ec07e2e80f39f",
+      "472c7b45d8c44a51f2da725712aabab997e9c2d9c75cfedf266915b0107dbf3c"
+    ],
+    "Console/Features/Settings/SpyderAccountRequests.swift": [
+      null,
+      "8f74007bc0743f5877e9eb9094f7b36b3c62c44de8e6f68e2e35218f6fe579f3"
+    ],
+    "Console/Features/SpyderID/SpyderPassChatGPTSettings.swift": [
+      "858f6de8d8f92b85f910109dcafcbbaa4069e9b01dd0f9708e973379633a84be",
+      "60bf15f931821410a9bb2fe92bb3ce1fa81edf7bd696c3356df25e9f162bb69d"
+    ],
+    "Console/Features/SpyderID/SpyderUnifiedIdentityView.swift": [
+      "c784d1469154dd47be8381f97c3cc2e3d259ed330949afa5e9dbbbd715fe7eb1",
+      "ec3f92afc8ce92af1b60937307dc81fb3d2dc4a552a4728ab00d2cda7bae5edd"
+    ],
+    "Console/Features/SpyderID/SpyderVaultChatView.swift": [
+      "78f22448f6921a097ef3be753be834aeca1948f3f3da7cc465230200be80e1dd",
+      "d27fc98fd7369a45338fc5712ff376de750edcfd10f19fc285284f047df81fff"
+    ],
+    "Console/Security/SpyderCaseLedger.swift": [
+      null,
+      "0bf092786e82cb51e66e0b629c2f412c239535bfa1d5551a8b9a5eecfe4d0c10"
+    ],
+    "Console/Security/SpyderCaseService.swift": [
+      null,
+      "2639dacae4f713068dcfe464f8d11aab70f4cba5cd03a2927731abb680f192ec"
+    ],
+    "Console/Security/SpyderOperator.swift": [
+      null,
+      "fe1ec1e88e61c7ea529a9eac64a9b9b94f997e6568f26b18f4405d53a570bb1d"
+    ],
+    "DESIGN_RULES.md": [
+      "40dd1a42771723e0158dabc67df97db9b9603653c3c86560562d17c74135b506",
+      "55748931760456c11bdf1fab5393c5cde094e1d65d16bf302f420bdff9954282"
+    ],
+    "Packages/SpyderCore/Sources/SpyderCore/LocalIdentityStore.swift": [
+      "e5bf506debdf320b3ddf624a2be8a3e76a460ab4dbe5e89dac51e4ca9b6c864c",
+      "d9956521aeafb877cb660da1c3948af597b56d639364f9c5522c43bef65077ba"
+    ],
+    "Packages/SpyderCore/Sources/SpyderCore/ServiceCase.swift": [
+      null,
+      "7907354e8257c78eb51d0123f1066563b9b565d6ac36b088e074f38df6e19539"
+    ],
+    "Packages/SpyderCore/Tests/SpyderCoreTests/ServiceCaseTests.swift": [
+      null,
+      "385ef542e90c5ab2cceb89c2afe77f1501d94e6d5d13b47bb5cd39a94c6fd06f"
+    ],
+    "ci/app_store_distribution.py": [
+      null,
+      "130aa1cc768277aeeb2446e070d2fd946f82e89d471a119786e61ace5f81aef0"
+    ],
+    "ci/measure_first_message.py": [
+      null,
+      "7d1aaf49dec6b58303805ac64cd1ca5d93e711b1a4d285e3e34b5e358e478702"
+    ],
+    "ci/prepare_messenger_pilot.py": [
+      null,
+      "9c40f616fe3584391142efcbe3e3c4cd87f3d3363efd7ef417938c476e3eed36"
+    ],
+    "ci/tests/spyder_case_ledger05_driver.swift": [
+      null,
+      "d2a5ace09ec833600a7832c7dfee669bcd09bf2fc64d9a4344a3d06b8a03131b"
+    ],
+    "ci/tests/test_app_store_distribution.py": [
+      null,
+      "409b3ee0f71d3f85268adc50efa291c6c4259d54412ba3601adfe02b967f0c6b"
+    ],
+    "ci/tests/test_spyder_cases05.py": [
+      null,
+      "11de52d8b7fcbdf80e302245338ce1b6e0992534f99df3e925c819f954bba718"
+    ],
+    "ci/tests/test_spyder_moderation05.py": [
+      null,
+      "7934415f34d5b47e3e1ea42d2491c00c3a5940974c5fe0645f472819decc639d"
+    ],
+    "ci/tests/test_spyder_store05.py": [
+      null,
+      "77979f3a5869db445e826924b5886162e37d3ecdca800ffbd681192a7c51562c"
+    ],
+    "deploy/messenger/CASES_RU.md": [
+      null,
+      "80bc4932cc1d9d0a77a4a83e2dc528f1653427128206e2349fdb592fec1caa22"
+    ],
+    "deploy/messenger/cases.py": [
+      null,
+      "2e3347ee1ed80b4339456a8334293fcf37477fbb70825ef29cbc2e2037019fb9"
+    ],
+    "docs/messenger/production-experience-2.0/block05/DISTRIBUTION_RU.md": [
+      null,
+      "83d46a1aaa1b53f6c3787d649d7eaad2b8cb2ab8192ca4a089229bd706d04539"
+    ],
+    "docs/messenger/production-experience-2.0/block05/README_RU.md": [
+      null,
+      "a9dc7ea285649ed91fa9eb3afea175916056a0f1fb9848f4d483737fad55696a"
+    ],
+    "qa/NativeExperience/README.md": [
+      "b103a5f617b7553438b1fe680657b78827213d2465d807cbe25dab76a593cbb2",
+      "2d4c258e3e29efae1b93acbf6ffb209e1691b916e2183de81ca10c77df769c7f"
+    ],
+    "qa/NativeExperience/SpyderEntryUITests.swift": [
+      "b9eb5b29915d92a1209e069b09fe47d283cf00afa3bd9486d9bd16afdb2f7f04",
+      "74fcba9b5e17cb571ba6febaa680170f76c51dfa223ed9593566239447de1007"
+    ]
+  },
+  "previous_review": "docs/messenger/production-experience-2.0/block04/source-review.json",
+  "previous_snapshot_sha256": "fe4bb098a001bac1634d358b1bcb207debb7d11590bb80f19378b05175942f60",
+  "production_ready": false,
+  "required_apple_validation": [
+    "Xcode build with rebuilt provider",
+    "XCUITest and accessibility",
+    "two signed physical devices",
+    "Face ID and screen capture",
+    "picker and scanner behavior",
+    "Instruments launch and scrolling",
+    "APNs staging, registration and cancellation",
+    "offline delivery across two networks",
+    "moderation destination and live delivery",
+    "operator deletion and recovery drill",
+    "public policies, data disclosures and license review",
+    "ten observed first-use sessions"
+  ],
+  "review_instructions": "qa/NativeExperience/README.md",
+  "reviewed_engine_pins_before_after": {},
+  "schema": 1,
+  "scope": "Private request previews, moderation, signed cases, account deletion initiation and status, opt-in Pass prompts, pilot services, release preflight and measured first-use QA",
+  "series": "Spyder Messenger Production Experience 2.0"
+}

@@ -23,6 +23,9 @@ import UIKit
     @State private var historyIssue = false
     @State private var historyShown = false
     @State private var reviewShown = false
+    @State private var reviewSession: UUID?
+    @State private var reviewCandidate: SpyderIDRecord?
+    @State private var offerClassification = false
     @State private var reviewText = ""
     @State private var reviewOriginal = ""
     @State private var reviewBlocked = false
@@ -75,12 +78,15 @@ import UIKit
                 }
             }
         }
-        .navigationTitle(root ? "" : "Spider Pass").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(root ? "" : "Pass Intelligence").navigationBarTitleDisplayMode(.inline)
         .toolbar(root ? .hidden : .visible, for: .navigationBar)
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { if !root { chatMenu } } }
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { if !root && store.passVerifiedModel != nil { chatMenu } } }
         .sheet(isPresented: $historyShown) { NavigationStack { historyView }.privacySensitive().modifier(SIDPrivacyShield()).spyderNativeSheetChrome() }
         .sheet(isPresented: $reviewShown, onDismiss: { clearReview() }) {
-            NavigationStack { reviewView }
+            NavigationStack {
+                if let candidate = reviewCandidate { captureReview(candidate) }
+                else { reviewView }
+            }
                 .privacySensitive().modifier(SIDPrivacyShield())
                 .accessibilityHidden(phase != .active)
                 .overlay { if phase != .active { WalletTheme.canvas.ignoresSafeArea() } }
@@ -90,6 +96,11 @@ import UIKit
         .sheet(isPresented: $localLibraryShown) {
             NavigationStack {
                 SIDCatalogPage(category: nil).environmentObject(store)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(sidText("Закрыть", "Close", "Yopish")) { localLibraryShown = false }
+                        }
+                    }
                     .navigationDestination(for: SIDVaultRoute.self) { route in
                         switch route {
                         case .record(let id): SIDRecordView(id: id).environmentObject(store)
@@ -102,7 +113,11 @@ import UIKit
         .sheet(isPresented: $showQuickCapture) { PassQuickCaptureSheet().environmentObject(store).spyderNativeSheetChrome() }
         .sheet(isPresented: $protectedEntry) { NavigationStack { protectedEditor }.privacySensitive().modifier(SIDPrivacyShield()).spyderNativeSheetChrome() }
         .privacySensitive().modifier(SIDPrivacyShield())
-        .task { restoreHistory(); if !root && store.passVerifiedModel == nil { await store.refreshPassConnection() } }
+        .task {
+            guard store.authorizedVault else { return }
+            restoreHistory()
+            if !root { await store.refreshPassConnection() }
+        }
         .onChange(of: phase) { _, value in if value == .background { clear() } else if value == .active && store.unlocked { restoreHistory() } }
         .onChange(of: store.unlocked) { _, open in if !open { clear() } else { restoreHistory() } }
         .onDisappear { if !reviewShown && !settings && !historyShown { clearTransient() } }
@@ -112,7 +127,13 @@ import UIKit
     private var chatMenu: some View {
         Menu {
             Button("ChatGPT") { settings = true }
-            Button(sidText("Библиотека", "Library")) { localLibraryShown = true }
+            Toggle(sidText("Предлагать классификацию через ChatGPT до блокировки", "Offer ChatGPT classification until lock", "Qulflanguncha ChatGPT tasnifini taklif qilish"),
+                   isOn: $offerClassification)
+            Button(sidText("Библиотека", "Library", "Kutubxona")) { localLibraryShown = true }
+            if initialMode != .capture {
+                Button(sidText("Быстро сохранить", "Quick capture", "Tez saqlash")) { showQuickCapture = true }
+                    .disabled(processing || proposedRecord != nil || !mediaDrafts.isEmpty)
+            }
             if root { Button(sidText("Заблокировать сейф", "Lock vault"), action: onLock) }
             Button(sidText("Новый чат", "New chat")) { newChat() }.disabled(processing || proposedRecord != nil || !mediaDrafts.isEmpty)
             Button(sidText("История чатов", "Chat history")) { refreshThreads(); historyShown = true }.disabled(processing || proposedRecord != nil || !mediaDrafts.isEmpty)
@@ -328,10 +349,44 @@ import UIKit
         }.navigationTitle(sidText("История", "History")).navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button(sidText("Закрыть", "Close")) { historyShown = false } } }
     }
+    private var reviewCurrent: Bool {
+        reviewSession == store.passSession && store.authorizedVault && phase == .active &&
+            !UIScreen.main.isCaptured && !processing
+    }
+
+    private func captureReview(_ candidate: SpyderIDRecord) -> some View {
+        Form {
+            Section {
+                Text(sidText("Для классификации OpenAI получит только описание ниже и служебную инструкцию. Логин, пароль, содержимое записи и история не добавляются.",
+                             "OpenAI receives only the description below and classification instructions. No login, password, item contents or history are included.",
+                             "OpenAI faqat quyidagi tavsif va tasnif ko‘rsatmasini oladi. Login, parol, yozuv mazmuni va tarix yuborilmaydi."))
+                Text(verbatim: reviewText).font(.body.monospaced()).privacySensitive()
+            } header: { Text(sidText("Что увидит ChatGPT", "What ChatGPT will see", "ChatGPT nimani ko‘radi")) }
+            Section {
+                Button(sidText("Сохранить на устройстве", "Save on device", "Qurilmada saqlash")) {
+                    guard reviewCurrent else { return }
+                    reviewShown = false
+                    saveCandidate(candidate)
+                }.accessibilityIdentifier("pass.review.local")
+                Button(sidText("Отправить описание в ChatGPT", "Send description to ChatGPT", "Tavsifni ChatGPT ga yuborish")) {
+                    guard reviewCurrent else { return }
+                    let approved = reviewText
+                    reviewShown = false
+                    sendCloud(input: approved, original: "", candidate: candidate, reviewed: true)
+                }.accessibilityIdentifier("pass.review.capture")
+            }.disabled(!reviewCurrent)
+        }
+        .navigationTitle(sidText("Категория записи", "Item category", "Yozuv toifasi"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .cancellationAction) {
+            Button(sidText("Отмена", "Cancel", "Bekor qilish")) { reviewShown = false }
+        } }
+    }
+
     private var reviewView: some View {
         Form {
             Section {
-                Text(sidText("Проверь текст для ChatGPT. Удали пароли, ключи и личные данные. Вместе с запросом передаётся признак наличия предыдущих результатов поиска, без самих записей.", "Review the text for ChatGPT. Remove passwords, keys and personal data. The request indicates whether previous search results exist, without including those records.", "ChatGPT uchun matnni tekshiring. Parollar, kalitlar va shaxsiy ma’lumotlarni olib tashlang. Avvalgi qidiruv natijalari mavjudligi ko‘rsatiladi, yozuvlar yuborilmaydi."))
+                Text(sidText("Проверь текст для ChatGPT от OpenAI. Удали пароли, ключи и личные данные. Вместе с запросом передаётся признак наличия предыдущих результатов поиска, без самих записей.", "Review the text for ChatGPT by OpenAI. Remove passwords, keys and personal data. The request indicates whether previous search results exist, without including those records.", "OpenAI ChatGPT uchun matnni tekshiring. Parollar, kalitlar va shaxsiy ma’lumotlarni olib tashlang. Avvalgi qidiruv natijalari mavjudligi ko‘rsatiladi, yozuvlar yuborilmaydi."))
             }
             if !reviewContext.isEmpty {
                 Section {
@@ -347,22 +402,24 @@ import UIKit
             }
             Section(sidText("Текст для ChatGPT", "Text for ChatGPT")) {
                 NativePrivateField(sidText("Безопасное описание запроса", "Safe request description"), text: $reviewText, minimumHeight: 100, maximumHeight: 220, singleLine: false).privacySensitive()
-                Button(sidText("Отправить проверенный текст", "Send reviewed text")) {
+                Button(sidText("Отправить в ChatGPT", "Send to ChatGPT", "ChatGPT ga yuborish")) {
                     let input = reviewText; let original = reviewOriginal
                     let context = includeHistory ? reviewContext : []
                     let secrets = cloudSecrets()
-                    guard store.authorizedVault, phase == .active, !UIScreen.main.isCaptured,
+                    guard reviewCurrent,
                           PassCloudPrivacy.permits(input, secrets: secrets),
                           PassCloudPrivacy.priorInputs(context, secrets: secrets) == context else { reviewBlocked = true; return }
                     reviewShown = false; clearReview()
                     sendCloud(input: input, original: original, candidate: nil, reviewed: true, reviewedContext: context)
-                }.disabled(reviewText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || reviewText.utf8.count > 2500)
+                }.accessibilityIdentifier("pass.review.send").disabled(!reviewCurrent || reviewText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || reviewText.utf8.count > 2500)
                 if reviewBlocked { Text(sidText("Текст содержит возможный секрет или личные данные. Измени описание или сохрани локально.", "Possible secret or personal data detected. Edit the description or save locally.")).font(.footnote).foregroundStyle(WalletTheme.secondary) }
-                Button(sidText("Сохранить только локально", "Save locally only")) {
+                Button(sidText("Сохранить только локально", "Save locally only", "Faqat qurilmada saqlash")) {
+                    guard reviewCurrent else { return }
                     let original = reviewOriginal; reviewShown = false; reviewText = ""; reviewOriginal = ""
                     processNote(original)
                 }
-                Button(sidText("Искать только локально", "Search locally only")) {
+                Button(sidText("Искать только локально", "Search locally only", "Faqat qurilmada izlash")) {
+                    guard reviewCurrent else { return }
                     let original = reviewOriginal; reviewShown = false; reviewText = ""; reviewOriginal = ""
                     searchLocal(original); consumed()
                 }
@@ -420,7 +477,6 @@ import UIKit
         if let followUp = PassContextSearch.followUp(text) { resolveFollowUp(followUp); return }
         if PassIntelligencePolicy.isRetrieval(text) {
             if PassChatGPTRoute.current() == nil { searchLocal(text); consumed(); return }
-            if let safe = publicSearchDescription(text) { sendCloud(input: safe, original: text, candidate: nil); return }
             // Exact private queries do not require a cloud round trip or a privacy modal.
             let local = PassContextSearch.search(store.records, original: text)
             if !local.ids.isEmpty || PassIntelligencePolicy.restricted(text) {
@@ -450,10 +506,12 @@ import UIKit
         }
     }
     private func clearReview() {
+        reviewSession = nil; reviewCandidate = nil
         reviewText = ""; reviewOriginal = ""; reviewContext = []; includeHistory = false
     }
     private func openReview(_ text: String, previous: Bool = false) {
         clearReview()
+        reviewSession = store.passSession
         reviewOriginal = text; reviewBlocked = false
         reviewContext = PassCloudPrivacy.priorInputs(turns.suffix(4).compactMap(\.cloudInput), secrets: cloudSecrets())
         if previous {
@@ -482,7 +540,16 @@ import UIKit
     }
     private func classify(_ record: SpyderIDRecord, descriptor: String) {
         guard PassChatGPTRoute.current() != nil, UserDefaults.standard.string(forKey: "spyder.pass.chatgpt.selected.v1") != nil else { saveCandidate(record); return }
-        sendCloud(input: descriptor, original: "", candidate: record)
+        // Quick capture is local by default. Enabling suggestions only opens
+        // a review. No user-derived descriptor is sent by that preference.
+        guard offerClassification, store.authorizedVault, phase == .active,
+              !UIScreen.main.isCaptured else { saveCandidate(record); return }
+        clearReview()
+        reviewSession = store.passSession
+        reviewCandidate = record
+        reviewText = descriptor
+        focused = false
+        reviewShown = true
     }
     private func saveCandidate(_ record: SpyderIDRecord) {
         if record.kind == .passwords && record.username.isEmpty {
@@ -501,10 +568,11 @@ import UIKit
         let items = store.records + (candidate.map { [$0] } ?? [])
         return items.flatMap { item in [item.password, item.username, item.sensitiveNote ? item.note : ""] }.filter { !$0.isEmpty }
     }
-    private func sendCloud(input: String, original: String, candidate: SpyderIDRecord?, reviewed: Bool = false, reviewedContext: [String] = []) {
+    private func sendCloud(input: String, original: String, candidate: SpyderIDRecord?, reviewed: Bool, reviewedContext: [String] = []) {
         guard store.authorizedVault, store.passVerifiedModel != nil, phase == .active, !UIScreen.main.isCaptured, !processing else { return }
         let secrets = cloudSecrets(candidate: candidate)
-        // Automatic requests may only use fixed public descriptions, never arbitrary record fields.
+        guard reviewed else { return }
+        // Even with consent, captures can only share fixed descriptions.
         let fixedCapture = ["Capture an API credential. Category: API key.", "Capture a private note. Category: Note."] + (["Account"] + PassChatCapture.services.map(\.title)).map { "Capture an account for public service " + $0 + ". Category: Account." }
         let approved = candidate != nil ? fixedCapture.contains(input) : (reviewed || publicSearchDescription(original) == input)
         guard approved, PassCloudPrivacy.permits(input, secrets: secrets) else {
@@ -516,7 +584,7 @@ import UIKit
         guard let client = PassChatGPTRoute.current(), let model = UserDefaults.standard.string(forKey: "spyder.pass.chatgpt.selected.v1"), PassChatGPTStatus.validModel(model) else {
             if let candidate { saveCandidate(candidate) } else if PassIntelligencePolicy.isRetrieval(original) { searchLocal(original); consumed() } else { add(sidText("ChatGPT", "ChatGPT"), sidText("Подключи и проверь модель ChatGPT в настройках.", "Connect and verify your ChatGPT model in settings.")); settings = true }; return
         }
-        // Automatic descriptors never inherit personal requests from another turn.
+        // Capture descriptions never inherit personal requests from another turn.
         let context = PassCloudPrivacy.approvedContext(reviewedContext, reviewed: reviewed,
                                                       capture: candidate != nil, secrets: secrets)
         let prompt: String
@@ -715,7 +783,7 @@ import UIKit
     }
     private func clear() {
         store.cancelPassLogoDownloads()
-        clearTransient(); clearReview()
+        clearTransient(); clearReview(); offerClassification = false
         turns = []; threads = []; historyReady = false
         historyShown = false; reviewShown = false; settings = false
         localLibraryShown = false; showQuickCapture = false

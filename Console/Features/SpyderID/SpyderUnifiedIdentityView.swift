@@ -84,8 +84,10 @@ struct SpyderUnifiedIdentityView: View {
                 NavigationLink { SpyderIdentityDevicesPage() } label: {
                     Label(sidText("Доверенные устройства", "Trusted devices", "Ishonchli qurilmalar"), systemImage: "iphone.and.arrow.forward")
                 }
-                NavigationLink { SpyderNativeWebAccessView() } label: {
-                    Label(sidText("Вход на id.spyder.ac", "Sign in to id.spyder.ac", "id.spyder.ac saytiga kirish"), systemImage: "globe")
+                if SpyderUniversalAuthConfiguration.nativeDeviceEnabled, access.identityTicket != nil {
+                    NavigationLink { SpyderNativeWebAccessView() } label: {
+                        Label(sidText("Вход на id.spyder.ac", "Sign in to id.spyder.ac", "id.spyder.ac saytiga kirish"), systemImage: "globe")
+                    }
                 }
             } header: { Text(sidText("Идентификация", "Identity", "Identifikatsiya")) }
             Section {
@@ -114,7 +116,9 @@ struct SpyderUnifiedIdentityView: View {
                     Text(sidText("Светлый", "Light", "Yorug‘")).tag(WalletAppearance.light.rawValue)
                     Text(sidText("Тёмный", "Dark", "Qorong‘i")).tag(WalletAppearance.dark.rawValue)
                 }
-                HStack { Text(sidText("Язык приложения", "App language", "Ilova tili")); Spacer(); SpiderLanguageMenu(language: $language) }
+                LabeledContent(sidText("Язык приложения", "App language", "Ilova tili")) {
+                    SpiderLanguageMenu(language: $language).frame(minHeight: 44)
+                }
             } header: { Text(sidText("Приложение", "Application", "Ilova")) }
             Section {
                 NavigationLink { SpyderNotificationSettingsView() } label: {
@@ -123,7 +127,19 @@ struct SpyderUnifiedIdentityView: View {
                 NavigationLink { SpyderIdentitySecurityPage() } label: {
                     Label(sidText("Безопасность", "Security", "Xavfsizlik"), systemImage: "lock.shield")
                 }
-                NavigationLink { SpyderStorageStatusView() } label: { Label("Spyder Storage", systemImage: "externaldrive") }
+                NavigationLink { SpyderStorageStatusView() } label: {
+                    Label(sidText("Хранение и восстановление", "Storage and recovery", "Saqlash va tiklash"), systemImage: "externaldrive")
+                }
+            }
+            Section {
+                NavigationLink { SpyderSupportView() } label: {
+                    Label(sidText("Помощь и поддержка", "Help and support", "Yordam va qo‘llab-quvvatlash"), systemImage: "questionmark.circle")
+                }.accessibilityIdentifier("settings.help")
+                if SpyderCaseService.configured {
+                    NavigationLink { SpyderAccountRequests(deletion: false) } label: {
+                        Label(SpyderAccountRequests.title(false), systemImage: "tray")
+                    }.accessibilityIdentifier("settings.requests")
+                }
             }
             Section {
                 NavigationLink { SpiderLegalView(document: .terms) } label: {
@@ -134,6 +150,11 @@ struct SpyderUnifiedIdentityView: View {
                 }
                 LabeledContent(sidText("Версия приложения", "App version", "Ilova versiyasi"), value: version)
             } header: { Text(sidText("О приложении", "About", "Ilova haqida")) }
+            Section {
+                NavigationLink { SpyderAccountRequests(deletion: true) } label: {
+                    Label(SpyderAccountRequests.title(true), systemImage: "person.crop.circle.badge.minus")
+                }.accessibilityIdentifier("settings.deleteAccount")
+            }
         }.navigationTitle(sidText("Настройки", "Settings", "Sozlamalar")).navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -160,9 +181,7 @@ struct SpyderUnifiedIdentityView: View {
     @State private var status: String?
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-                Label(sidText("Криптографическая личность", "Cryptographic identity"), systemImage: "fingerprint")
-                    .font(.headline)
-                Text("Spyder ID").font(.subheadline).foregroundStyle(WalletTheme.secondary)
+                Label("Spider ID", systemImage: "fingerprint").font(.headline)
                 if let identity, wallet.unlocked, revealedEpoch == wallet.identitySessionEpoch {
                     VStack(alignment: .leading, spacing: 12) {
                             Text(sidText("Криптографический ID", "Cryptographic ID")).font(.headline)
@@ -182,7 +201,7 @@ struct SpyderUnifiedIdentityView: View {
                     if !pairingDeviceKey.isEmpty {
                         SpyderNetworkIdentityPanel(identity: identity, device: pairingDeviceKey).id(identity + pairingDeviceKey)
                     }
-                    #else
+                    #elseif DEBUG && SPY_EXPERIMENTAL
                     if !pairingDeviceKey.isEmpty {
                         DisclosureGroup("Identity Devnet") {
                             Text("Test identities only. Compare the network genesis and controller key directly with your trusted Root device. This creates a signed request, not a confirmed registration.").font(.footnote)
@@ -210,7 +229,7 @@ struct SpyderUnifiedIdentityView: View {
                         }.buttonStyle(SpyderActionButtonStyle()).disabled(!wallet.unlocked || phase != .active)
                     }
                 }
-                Text(SpyderMessengerCutoverPolicy.candidate ? sidText("Spider ID восстанавливается из 24 слов. Публичное имя подтверждается сетью; локальная метка не меняет это имя.", "Spider ID is recovered from 24 words. The public name is verified by the network; the local label does not change it.") : sidText("ID восстанавливается из основной seed-фразы из 24 слов. Локальная метка не является глобальным username.", "The ID derives from the primary 24-word recovery phrase. The local label is not a global username."))
+                Text(SpyderMessengerCutoverPolicy.candidate ? sidText("Для восстановления Spider ID нужны 24 слова. Локальная метка не меняет публичное имя.", "Use your 24 words to recover Spider ID. The local label does not change your public name.", "Spider ID ni tiklash uchun 24 ta so‘z kerak. Mahalliy yorliq ommaviy nomni o‘zgartirmaydi.") : sidText("ID восстанавливается из основной seed-фразы из 24 слов. Локальная метка не является глобальным username.", "The ID derives from the primary 24-word recovery phrase. The local label is not a global username."))
                     .font(.footnote).foregroundStyle(WalletTheme.secondary)
                 if let status { Text(status).font(.footnote).foregroundStyle(WalletTheme.secondary) }
         }.padding(18).modifier(SpyderCardSurface()).foregroundStyle(WalletTheme.ink)
@@ -322,18 +341,22 @@ struct SpyderStorageStatusView: View {
             VStack(spacing: 20) {
                 Image(systemName: "externaldrive.connected.to.line.below").font(.system(size: 52)).foregroundStyle(WalletTheme.accentText)
                     .padding(.top, 16).accessibilityHidden(true)
-                Text("Private Storage").font(.title2.weight(.semibold))
-                Text(sidText("Сеть хранения ещё не запущена", "Storage network is not live yet")).foregroundStyle(WalletTheme.secondary)
+                Text(sidText("Записи Spider Pass", "Spider Pass items", "Spider Pass yozuvlari")).font(.title2.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
                 WalletCard {
                     VStack(alignment: .leading, spacing: 14) {
-                        Label(sidText("Локальное зашифрованное хранилище", "Local encrypted vault"), systemImage: "iphone")
+                        Label(sidText("Зашифрованный сейф на устройстве", "Encrypted vault on this device", "Qurilmadagi shifrlangan seyf"), systemImage: "iphone")
                         Divider()
-                        Label(sidText("Сетевые копии недоступны", "Network backups unavailable"), systemImage: "wifi.slash")
-                        Divider()
-                        Label(sidText("Резервная копия через файл", "File-based backup"), systemImage: "doc.zipper")
+                        Label(sidText("Резервная копия в файле", "File backup", "Fayldagi zaxira nusxa"), systemImage: "doc.zipper")
                     }
                 }
-                Text(sidText("Для восстановления нужны экспортированный файл и соответствующий ключ или seed-фраза. Автоматическая синхронизация пока недоступна.", "Recovery requires the exported file and its matching key or recovery phrase. Automatic sync is not available.")).font(.footnote).foregroundStyle(WalletTheme.secondary)
+                Text(sidText("В Spider Pass открой «Данные и резервные копии». Для восстановления нужны файл и соответствующий ключ или фраза восстановления.",
+                             "Open Data and backups in Spider Pass. To restore your vault, use the file and its matching key or recovery phrase.",
+                             "Spider Pass ichida ma’lumotlar va zaxira nusxalar bo‘limini oching. Seyfni tiklash uchun fayl va unga mos kalit yoki tiklash iborasi kerak."))
+                    .foregroundStyle(WalletTheme.secondary)
+                Text(sidText("Сеть хранения ещё не запущена", "Storage network is not live yet", "Saqlash tarmog‘i hali ishga tushmagan"))
+                    .font(.footnote).foregroundStyle(WalletTheme.secondary)
+#if DEBUG && SPY_EXPERIMENTAL
                 NavigationLink { PersonalStorageView(role: .wallet, domain: .vault, vaultExporter: {
                     let context = LAContext(); defer { context.invalidate() }
                     let accounts = await MainActor.run { wallet.accounts.map(\.id) }
@@ -349,11 +372,17 @@ struct SpyderStorageStatusView: View {
                         }
                     }
                 }) } label: { Label("Shared Vault · test", systemImage: "lock.shield") }
+#endif
                 if let onOpenVault {
-                    Button(sidText("Открыть Vault", "Open Vault"), action: onOpenVault).buttonStyle(SpyderActionButtonStyle())
+                    Button(sidText("Открыть сейф", "Open vault", "Seyfni ochish"), action: onOpenVault)
+                        .buttonStyle(SpyderActionButtonStyle())
+                } else {
+                    Button(sidText("Открыть сейф", "Open vault", "Seyfni ochish")) {
+                        PassQuickRouter.shared.open(.library)
+                    }.buttonStyle(SpyderActionButtonStyle()).accessibilityIdentifier("identity.openVault")
                 }
             }.padding(WalletTheme.pageInset).frame(maxWidth: 620).frame(maxWidth: .infinity)
-        }.background(WalletTheme.canvas).navigationTitle("Spyder Storage").navigationBarTitleDisplayMode(.inline)
+        }.background(WalletTheme.canvas).navigationTitle(sidText("Хранение", "Storage", "Saqlash")).navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -362,41 +391,109 @@ struct SpyderStorageStatusView: View {
 /// Not a network-wide ban, and not a recall of previously sent ciphertext.
 @MainActor struct SpiderContactPrivacyControls: View {
     @EnvironmentObject private var chat: SpyderChatStore
+    @EnvironmentObject private var access: WalletAccess
     @Environment(\.scenePhase) private var phase
     let peer: String
+    var expectedEpoch: Int? = nil
+    @State private var ticket: SpyderIdentitySessionTicket?
+    @State private var epoch: Int?
+    @State private var inspected = false
     @State private var busy = false
     @State private var confirmBlock = false
     @State private var error = false
-    private var privacy: SpyderNativeWalletBackend.ContactPrivacy? { chat.nativeChatState[peer]?.privacy }
+
+    private var ownsRoute: Bool {
+        guard let ticket, let epoch else { return false }
+        return (expectedEpoch == nil || epoch == expectedEpoch) &&
+            access.isCurrentIdentity(ticket, active: true) && chat.isCandidateReady(for: ticket) &&
+            chat.candidateMessageEpoch == epoch && chat.contacts.contains { $0.id == peer }
+    }
+    private var privacy: SpyderNativeWalletBackend.ContactPrivacy? {
+        ownsRoute ? chat.nativeChatState[peer]?.privacy : nil
+    }
+
     var body: some View {
         Section {
+            if let ticket, let epoch, ownsRoute,
+               let contact = chat.contacts.first(where: { $0.id == peer }),
+               let subject = SpyderReportSubject(name: contact.username ?? contact.name, identity: contact.id,
+                                                  owner: ticket.identityID, epoch: epoch) {
+                NavigationLink {
+                    SpyderReportView(subject: subject, ticket: ticket, request: nil)
+                } label: {
+                    Label(sidText("Пожаловаться", "Report", "Shikoyat qilish"), systemImage: "flag")
+                        .frame(minHeight: 44)
+                }.accessibilityIdentifier("contact.report")
+            }
             if let privacy {
-                Toggle(sidText("Подтверждения прочтения", "Read receipts"), isOn: Binding(get: { privacy.share_read }, set: { change(.shareRead($0)) }))
-                    .disabled(busy || privacy.blocked || !chat.candidateReady)
-                Toggle(sidText("Статус активности и печати", "Activity and typing status"), isOn: Binding(get: { privacy.share_activity }, set: { change(.shareActivity($0)) }))
-                    .disabled(busy || privacy.blocked || !chat.candidateReady)
                 if privacy.blocked {
-                    Button(sidText("Разблокировать переписку", "Unblock conversation")) { change(.blockContact(false)) }.disabled(busy || !chat.candidateReady)
+                    Button { change(.blockContact(false)) } label: {
+                        Label(sidText("Разблокировать переписку", "Unblock conversation", "Suhbatni blokdan chiqarish"), systemImage: "lock.open")
+                            .frame(minHeight: 44)
+                    }.accessibilityIdentifier("contact.unblock")
                 } else {
-                    Button(role: .destructive) { confirmBlock = true } label: { Text(sidText("Заблокировать переписку", "Block conversation")) }.disabled(busy || !chat.candidateReady)
+                    Button(role: .destructive) { confirmBlock = true } label: {
+                        Label(sidText("Заблокировать переписку", "Block conversation", "Suhbatni bloklash"), systemImage: "nosign")
+                            .frame(minHeight: 44)
+                    }.accessibilityIdentifier("contact.block")
                 }
+            } else if ownsRoute {
+                Button(sidText("Загрузить настройки", "Load preferences", "Sozlamalarni yuklash")) {
+                    Task { await load() }
+                }.frame(minHeight: 44)
+            } else if inspected {
+                Text(sidText("Сеанс изменился. Открой профиль заново.", "Session changed. Reopen the profile.", "Seans o‘zgardi. Profilni qayta oching."))
             } else {
-                Button(sidText("Загрузить настройки", "Load preferences")) { Task { await chat.refreshNativeState(peer: peer) } }.disabled(!chat.candidateReady)
+                ProgressView(sidText("Загружаем настройки…", "Loading preferences…", "Sozlamalar yuklanmoqda…"))
             }
             if busy { ProgressView() }
-            if error { Text(sidText("Изменение не подтверждено. Повтори попытку.", "Change not confirmed. Try again.")).font(.footnote).foregroundStyle(WalletTheme.secondary) }
-        } header: { Text(sidText("Конфиденциальность", "Privacy")) }
-        footer: { Text(sidText("Настройки относятся к этой переписке и устройству. Блокировка приостанавливает отправку и получение; ранее переданные сообщения не отзываются. После разблокировки очередь может продолжить доставку. Это не блокировка всей личности во всей сети.", "These settings apply to this conversation and device. Blocking pauses sending and receiving; previously transmitted messages are not recalled. Queued delivery may resume after unblocking. This is not a network-wide identity ban.")) }
-        .task(id: peer) { await chat.refreshNativeState(peer: peer) }
-        .confirmationDialog(sidText("Заблокировать переписку?", "Block this conversation?"), isPresented: $confirmBlock, titleVisibility: .visible) {
-            Button(sidText("Заблокировать", "Block"), role: .destructive) { change(.blockContact(true)) }
-            Button(sidText("Отмена", "Cancel"), role: .cancel) {}
+            if error {
+                Text(sidText("Изменение не подтверждено. Повтори попытку.", "Change not confirmed. Try again.", "O‘zgarish tasdiqlanmadi. Qayta urining."))
+                    .font(.footnote).foregroundStyle(WalletTheme.secondary)
+            }
+        } header: {
+            Text(sidText("Безопасность", "Safety", "Xavfsizlik"))
+        } footer: {
+            Text(sidText("Блокировка на этом устройстве приостанавливает отправку и получение в чате. Отправленные сообщения останутся. После разблокировки доставка может продолжиться.",
+                         "Blocking pauses sending and receiving in this chat on this device. Sent messages remain. Delivery may resume after unblocking. This is not a network-wide identity ban.",
+                         "Bloklash ushbu qurilmadagi chatda xabar yuborish va olishni to‘xtatadi. Yuborilgan xabarlar saqlanadi. Blokdan chiqarilgach, yetkazish davom etishi mumkin."))
+        }
+        .disabled(busy || !ownsRoute || phase != .active)
+        .task(id: peer) {
+            if !inspected {
+                ticket = access.identityTicket
+                epoch = chat.candidateMessageEpoch
+                inspected = true
+            }
+            await load()
+        }
+        .confirmationDialog(sidText("Заблокировать переписку?", "Block this conversation?", "Suhbat bloklansinmi?"), isPresented: $confirmBlock, titleVisibility: .visible) {
+            Button(sidText("Заблокировать", "Block", "Bloklash"), role: .destructive) { change(.blockContact(true)) }
+            Button(sidText("Отмена", "Cancel", "Bekor qilish"), role: .cancel) {}
+        }
+        if let privacy {
+            Section(sidText("Конфиденциальность", "Privacy", "Maxfiylik")) {
+                Toggle(sidText("Подтверждения прочтения", "Read receipts", "O‘qilganlik belgisi"), isOn: Binding(get: { privacy.share_read }, set: { change(.shareRead($0)) }))
+                Toggle(sidText("Статус активности и печати", "Activity and typing status", "Faollik va yozish holati"), isOn: Binding(get: { privacy.share_activity }, set: { change(.shareActivity($0)) }))
+            }.disabled(busy || privacy.blocked || phase != .active)
         }
     }
+
+    private func load() async {
+        guard ownsRoute, phase == .active, !busy else { return }
+        await chat.refreshNativeState(peer: peer)
+    }
+
     private func change(_ change: SpyderNativeWalletBackend.LocalChange) {
-        guard !busy, phase == .active, let epoch = chat.candidateMessageEpoch else { return }
-        busy = true; error = false
-        Task { let ok = await chat.changeNativeState(peer: peer, change: change, requiredEpoch: epoch); busy = false; if chat.candidateMessageEpoch == epoch { error = !ok } }
+        guard !busy, phase == .active, ownsRoute, let epoch else { return }
+        busy = true
+        error = false
+        Task {
+            defer { busy = false }
+            guard ownsRoute, phase == .active else { return }
+            let ok = await chat.changeNativeState(peer: peer, change: change, requiredEpoch: epoch)
+            if ownsRoute { error = !ok }
+        }
     }
 }
 

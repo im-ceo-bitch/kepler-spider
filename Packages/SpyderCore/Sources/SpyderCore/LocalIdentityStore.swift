@@ -228,3 +228,43 @@ extension PersonalIdentityStore {
         return try UniversalDeviceLoginProof(challenge: challenge, signature: signature)
     }
 }
+
+extension PersonalIdentityStore {
+    /// Only the owner can initiate account deletion. Recovery material stays on
+    /// this device. Device-level requests cannot be promoted to this operation.
+    public static func signAccountDeletion(_ request: SpyderCaseRequest, phrase: String) throws -> [String:String] {
+        guard request.action == "delete" else { throw SpyderCaseRequest.Failure.invalid }
+        let key = try PersonalIdentity.root(PersonalIdentity.canonicalPhrase(phrase))
+        guard IdentityConsensusPairing.hex(key.publicKey.rawRepresentation) == request.owner else {
+            throw PersonalIdentityError.invalidCredential
+        }
+        return try signedCase(request, device: "-", certificate: "-", key: key)
+    }
+
+    public static func signDeviceCase(_ request: SpyderCaseRequest, context: LAContext) throws -> [String:String] {
+        guard request.action == "report" || request.action == "status" else { throw SpyderCaseRequest.Failure.invalid }
+        var q = query(.wallet)
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        q[kSecUseAuthenticationContext as String] = context
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(q as CFDictionary, &result)
+        guard status == errSecSuccess, let data = result as? Data else { throw PersonalIdentityError.keychain(status) }
+        let credential = try JSONDecoder().decode(PersonalLocalCredential.self, from: data)
+        try credential.validate(role: .wallet)
+        let certificate = credential.certificate
+        guard certificate.identityID == request.owner else { throw PersonalIdentityError.invalidCredential }
+        let key = try Curve25519.Signing.PrivateKey(rawRepresentation: credential.devicePrivateKey)
+        return try signedCase(request, device: IdentityConsensusPairing.deviceKey(certificate),
+                              certificate: IdentityConsensusPairing.hex(certificate.signature), key: key)
+    }
+
+    private static func signedCase(_ request: SpyderCaseRequest, device: String, certificate: String,
+                                   key: Curve25519.Signing.PrivateKey) throws -> [String:String] {
+        let (message, fields) = try request.fields(device: device, certificate: certificate,
+                                                   seconds: Int64(Date().timeIntervalSince1970))
+        var packet = fields
+        packet["signature"] = IdentityConsensusPairing.hex(try key.signature(for: message))
+        return packet
+    }
+}

@@ -1,0 +1,6 @@
+"NSMicrophoneUsageDescription" = "Mikrofon ovozli xabar yozish va so‘rovingiz bo‘yicha Spider Pass’da ovozli qidiruv uchun kerak.";
+"NSSpeechRecognitionUsageDescription" = "Spider Pass yozuvlarni ovoz bilan qidirish uchun nutqni shu qurilmada aniqlaydi.";
+"NSCameraUsageDescription" = "Kamera suhbatdoshning QR kodini skanerlash, ilova qo‘shish va Spider Pass’da hujjatlarni skanerlash uchun kerak.";
+"NSFaceIDUsageDescription" = "Spider Messenger, Spider ID yoki Spider Pass seyfini ochganda shaxsingizni Face ID bilan tasdiqlang.";
+"NSLocalNetworkUsageDescription" = "Spyder Touch tasdiqlashingiz bilan chat taklifnomalarini almashish uchun yaqin atrofdagi qurilmalarni topadi.";
+"NSNearbyInteractionUsageDescription" = "Spyder Touch qurilmalar yaqinlashganda chat taklifini ko‘rsatish uchun boshqa iPhone’gacha masofani o‘lchaydi.";

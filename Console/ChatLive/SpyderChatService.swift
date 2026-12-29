@@ -217,6 +217,24 @@ final class SpyderChatStore: ObservableObject {
     private var encryptedCache: [String: [String: SpyderEncryptedMessage]] = [:]
     private var cacheEpoch = 0
     private var candidateRefreshToken: UUID?
+    private var refreshRequested = false
+    @Published private(set) var pathUnavailable = false
+    @Published private(set) var recoveryFailed = false
+    private var recoveryID: UUID?
+    private var recoveryRequested = false
+    @Published private(set) var subscriptionState: SpyderPushState = .unconfigured
+    private lazy var delivery: SpyderPushDelivery = {
+        let client = SpyderPushDelivery(build: .bundled(), storage: SpyderPushKeychain())
+        client.changed = { [weak self] state in self?.subscriptionState = state }
+        return client
+    }()
+    @Published private(set) var contactRecovery: SpyderNativeWalletBackend.Restoration = .complete
+    @Published private(set) var messageRequests: [SpyderMessageRequest] = []
+    @Published private(set) var requestRefreshFailed = false
+    @Published private(set) var inboxReadFailed = false
+    private var requestGeneration = UUID()
+    private var requestsInFlight: Set<String> = []
+    private var nativeWindows: [String: SpyderNativeWalletBackend.Window] = [:]
     private var nativeLoads = SpyderNativeLoadOrder()
     private var nativeReads = SpyderNativeReadLedger()
     @Published private(set) var nativeChatState: [String: SpyderNativeWalletBackend.LocalState] = [:]
@@ -238,6 +256,12 @@ final class SpyderChatStore: ObservableObject {
     func synchronizeCandidateSession(_ ticket: SpyderIdentitySessionTicket?) {
         guard usesCandidateEvents, candidateLease.synchronize(ticket) else { return }
         candidateAuthorization = nil
+        pushPermissionGeneration = UUID()
+        lastPushToken = nil
+        candidateAPNsTokenReady = false
+        pushStatus = nil
+        delivery.lock()
+        subscriptionState = delivery.state
         SpyderMessengerCandidateRegistry.lock()
         clearDecryptedCache()
     }
@@ -635,10 +659,12 @@ final class SpyderChatStore: ObservableObject {
     /// APNs token is never cached on disk. The app delegate gives us a fresh token.
     func registerPushToken(_ data: Data) async {
         if usesCandidateEvents {
-            guard pushEnabled, (16...128).contains(data.count) else { return }
+            guard pushEnabled, (16...128).contains(data.count), let owner = candidateLease.ticket?.identityID,
+                  (try? delivery.consented(owner: owner)) == true else { return }
             lastPushToken = data
             candidateAPNsTokenReady = true
-            pushStatus = sidText("Токен APNs получен. Регистрация на независимом шлюзе ещё не подтверждена.", "APNs token received. Independent gateway enrollment is not confirmed.")
+            pushStatus = nil
+            await syncDelivery()
             return
         }
         guard pushEnabled, hasIdentity, hasConfiguredServer, personaKind != "private" else { return }
@@ -666,7 +692,8 @@ final class SpyderChatStore: ObservableObject {
 
     func refreshPushDiagnostics() async {
         if usesCandidateEvents {
-            // APNs permission/token is not a gateway acknowledgment. Never use legacy routes.
+            // Token availability and a gateway subscription are independent.
+            await syncDelivery()
             pushProviderReady = nil; pushRegisteredOnServer = nil; pushSoundOnServer = nil
             lastAPNsResponse = nil; lastAPNsAttempt = nil
             return
@@ -747,44 +774,78 @@ final class SpyderChatStore: ObservableObject {
         if usesCandidateEvents {
             guard pushEnabled else { return }
             candidateAPNsTokenReady = false; lastPushToken = nil
-            pushStatus = sidText("Не удалось получить токен APNs. Повтори попытку при подключении.", "Could not obtain an APNs token. Retry when connected.")
+            delivery.lock()
+            pushStatus = sidText("Не удалось получить токен APNs. Повтори попытку при подключении.", "Could not obtain an APNs token. Retry when connected.", "APNs tokenini olib bo‘lmadi. Ulangach, qayta urining.")
             return
         }
         pushStatus = "APNs: " + detail
     }
 
-    /// Request a fresh token after each launch/foreground. No permission prompt here.
-    func resumeCandidatePushRegistration() async {
-        guard usesCandidateEvents, pushEnabled else { return }
+    var hasPushGateway: Bool { delivery.build != nil }
+    func canOpenNotification(_ ticket: SpyderIdentitySessionTicket) -> Bool {
+        guard pushEnabled, isCandidateReady(for: ticket) else { return false }
+        return (try? delivery.consented(owner: ticket.identityID)) == true
+    }
+    var notificationOwner: String? { candidateLease.ticket?.identityID }
+    func importPushGrant(_ bytes: Data, for ticket: SpyderIdentitySessionTicket) throws {
+        guard !pushEnabled, candidateLease.ticket == ticket else { throw SpyderPushFailure.invalid }
+        try delivery.install(bytes, owner: ticket.identityID)
+        pushStatus = nil
+    }
+    func removePushGrant(for ticket: SpyderIdentitySessionTicket) throws {
+        guard !pushEnabled, candidateLease.ticket == ticket else { throw SpyderPushFailure.invalid }
+        try delivery.remove(owner: ticket.identityID)
+        pushStatus = nil
+    }
+    func syncDelivery(force: Bool = false) async {
+        guard usesCandidateEvents, let owner = notificationOwner else { return }
+        await delivery.sync(owner: owner, enabled: pushEnabled, token: lastPushToken, force: force)
+        subscriptionState = delivery.state
+    }
+    // Only a previously enabled, owner-bound subscription can resume.
+    func resumeCandidatePushRegistration(force: Bool = false) async {
+        guard usesCandidateEvents, let owner = notificationOwner else { return }
+        guard pushEnabled else { await syncDelivery(force: force); return }
         let generation = pushPermissionGeneration
         let settings = await UNUserNotificationCenter.current().notificationSettings()
-        guard !Task.isCancelled, pushEnabled, generation == pushPermissionGeneration else { return }
+        guard !Task.isCancelled, pushEnabled, generation == pushPermissionGeneration, owner == notificationOwner else { return }
         switch settings.authorizationStatus {
         case .authorized, .provisional, .ephemeral:
+            guard (try? delivery.consented(owner: owner)) == true else {
+                // Existing manual pilot subscriptions have no transferable grant.
+                // Do not upload their token or silently enroll a new account.
+                if hasPushGateway, (try? delivery.consented(owner: owner)) == false {
+                    await disablePush()
+                } else { await syncDelivery() }
+                return
+            }
             UIApplication.shared.registerForRemoteNotifications()
+            await syncDelivery(force: force)
         default:
-            candidateAPNsTokenReady = false; lastPushToken = nil
-            pushStatus = sidText("Уведомления запрещены в настройках iOS.", "Notifications are disabled in iOS settings.")
+            await disablePush()
+            guard owner == notificationOwner, !pushEnabled else { return }
+            pushStatus = sidText("Уведомления запрещены в настройках iOS.", "Notifications are disabled in iOS Settings.", "iOS sozlamalarida bildirishnomalar o‘chirilgan.")
         }
     }
-
     func enablePush() async {
         if usesCandidateEvents {
+            guard !pushEnabled, hasPushGateway, let ticket = candidateLease.ticket else { return }
             let generation = UUID(); pushPermissionGeneration = generation
             do {
                 let allowed = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])
-                guard !Task.isCancelled, generation == pushPermissionGeneration else { return }
+                guard !Task.isCancelled, generation == pushPermissionGeneration, candidateLease.ticket == ticket else { return }
                 guard allowed else {
-                    pushStatus = sidText("Разреши уведомления в настройках iPhone.", "Allow notifications in iPhone Settings.")
+                    pushStatus = sidText("Разреши уведомления в настройках iPhone.", "Allow notifications in iPhone Settings.", "iPhone sozlamalarida bildirishnomalarga ruxsat bering.")
                     return
                 }
+                try delivery.allow(owner: ticket.identityID)
                 pushEnabled = true
-                UserDefaults.standard.set(true, forKey: "spyder.messenger.push.optin.v2")
-                pushStatus = sidText("Запрашиваем токен APNs…", "Requesting APNs token…")
-                await resumeCandidatePushRegistration()
+                UserDefaults.standard.set(true, forKey: SpyderPushOpen.preference)
+                pushStatus = nil
+                UIApplication.shared.registerForRemoteNotifications()
             } catch {
                 guard generation == pushPermissionGeneration else { return }
-                pushStatus = sidText("Не удалось запросить разрешение iOS.", "Could not request iOS permission.")
+                pushStatus = sidText("Не удалось включить уведомления. Проверь доступ и повтори попытку.", "Cannot enable notifications. Check access and try again.", "Bildirishnomalar yoqilmadi. Ruxsatni tekshirib qayta urining.")
             }
             return
         }
@@ -812,12 +873,17 @@ final class SpyderChatStore: ObservableObject {
         if usesCandidateEvents {
             pushPermissionGeneration = UUID()
             pushEnabled = false; candidateAPNsTokenReady = false; lastPushToken = nil
-            UserDefaults.standard.set(false, forKey: "spyder.messenger.push.optin.v2")
-            UserDefaults.standard.removeObject(forKey: "spyder.chat.push.open.pending")
+            UserDefaults.standard.set(false, forKey: SpyderPushOpen.preference)
+            SpyderInboxWake.pending.clear()
             UIApplication.shared.unregisterForRemoteNotifications()
-            UNUserNotificationCenter.current().removeAllDeliveredNotifications()
-            try? await UNUserNotificationCenter.current().setBadgeCount(0)
-            pushStatus = sidText("Локальная подписка отключена. Для пилотного маршрута требуется отзыв у оператора шлюза.", "Local subscription disabled. A pilot route must also be revoked by the gateway operator.")
+            pushStatus = nil
+            let center = UNUserNotificationCenter.current()
+            let generation = pushPermissionGeneration
+            await syncDelivery(force: true)
+            let notifications = await center.deliveredNotifications()
+            guard generation == pushPermissionGeneration, !pushEnabled else { return }
+            let ids = notifications.filter { SpyderPushOpen.accepts($0.request.content.userInfo) }.map { $0.request.identifier }
+            center.removeDeliveredNotifications(withIdentifiers: ids)
             return
         }
         guard personaKind != "private" else {
@@ -993,6 +1059,11 @@ final class SpyderChatStore: ObservableObject {
         searchResults = []
         if SpyderMessengerCutoverPolicy.candidate {
             candidateRefreshToken = nil; refreshing = false; candidateStarting = false
+            recoveryID = nil; recoveryRequested = false; recoveryFailed = false; refreshRequested = false
+            requestGeneration = UUID(); messageRequests = []; requestRefreshFailed = false
+            requestsInFlight.removeAll(); contactRecovery = .complete
+            inboxReadFailed = false
+            nativeWindows.removeAll()
             nativeLoads = SpyderNativeLoadOrder()
             nativeReads = SpyderNativeReadLedger()
             nativeChatState = [:]; nativeStateBusy = []; nativeActionBusy = []; nativeMoreHistory = []
@@ -1019,6 +1090,105 @@ final class SpyderChatStore: ObservableObject {
             myUsername = ack.username
             return true
         } catch { errorMessage = error.localizedDescription; return false }
+    }
+
+    // Returning scoped results keeps a cancelled directory search or another
+    // window from supplying the recipient of this conversation.
+    private func currentNative(_ epoch: Int, owner: String?) throws -> SpyderNativeWalletBackend {
+        guard !Task.isCancelled, candidateReady, candidateCurrent(epoch, owner),
+              let native = SpyderMessengerCandidateRegistry.provider as? SpyderNativeWalletBackend else {
+            throw SpyderMessengerCutoverPolicy.Failure.contextChanged
+        }
+        return native
+    }
+
+    func searchCandidateDirectory(prefix: String, requiredEpoch: Int) async throws -> [SpyderChatPerson] {
+        let owner = activePersonaID
+        let native = try currentNative(requiredEpoch, owner: owner)
+        let results = try await native.search(prefix: prefix)
+        guard try currentNative(requiredEpoch, owner: owner) === native else { throw SpyderFirstMessageError.identityChanged }
+        return results
+    }
+
+    func openCandidateChat(name: String, expectedIdentity: String, requiredEpoch: Int, reviewingBlocked: Bool = false) async throws -> SpyderChatPerson {
+        let owner = activePersonaID
+        let native = try currentNative(requiredEpoch, owner: owner)
+        let person = try await native.prepareConversation(name: name, expectedIdentity: expectedIdentity, reviewingBlocked: reviewingBlocked)
+        guard try currentNative(requiredEpoch, owner: owner) === native, person.id == expectedIdentity,
+              person.id != owner else { throw SpyderFirstMessageError.identityChanged }
+        publishCandidateContact(person)
+        return person
+    }
+
+    private func publishCandidateContact(_ person: SpyderChatPerson) {
+        if let i = contacts.firstIndex(where: { $0.id == person.id }) {
+            if contacts[i] != person { contacts[i] = person }
+        } else { contacts.append(person) }
+        requestGeneration = UUID()
+        messageRequests.removeAll { $0.identity == person.id }
+    }
+
+    func establishCandidateSession(peer: String, requiredEpoch: Int) async throws {
+        let owner = activePersonaID
+        let native = try currentNative(requiredEpoch, owner: owner)
+        guard contacts.contains(where: { $0.id == peer }) else { throw SpyderFirstMessageError.identityChanged }
+        try await native.establishSession(peer: peer)
+        guard try currentNative(requiredEpoch, owner: owner) === native else { throw SpyderFirstMessageError.identityChanged }
+    }
+
+    func retryContactRestore(requiredEpoch: Int) async {
+        guard let native = try? currentNative(requiredEpoch, owner: activePersonaID) else { return }
+        native.retryKnownContacts(immediately: true)
+        contactRecovery = native.restorationStatus
+        await refresh()
+    }
+
+    private func refreshMessageRequests(_ native: SpyderNativeWalletBackend, epoch: Int, owner: String) async {
+        guard !Task.isCancelled, candidateCurrent(epoch, owner) else { return }
+        let generation = UUID()
+        requestGeneration = generation
+        func stillCurrent() -> Bool {
+            !Task.isCancelled && generation == requestGeneration && candidateCurrent(epoch, owner)
+                && SpyderMessengerCandidateRegistry.provider === native
+        }
+        do {
+            let rows = try await native.messageRequests()
+            guard stillCurrent() else { return }
+            if rows != messageRequests { messageRequests = rows }
+            if requestRefreshFailed { requestRefreshFailed = false }
+        } catch {
+            // An unavailable request index cannot take a working journal offline.
+            if stillCurrent(), !requestRefreshFailed { requestRefreshFailed = true }
+        }
+    }
+
+    func previewMessageRequest(_ request: SpyderMessageRequest, requiredEpoch: Int) async throws -> (String, Bool) {
+        let owner = activePersonaID
+        let native = try currentNative(requiredEpoch, owner: owner)
+        guard messageRequests.contains(request) else { throw SpyderFirstMessageError.invalidRequest }
+        let result = try await native.requestPreview(request)
+        guard try currentNative(requiredEpoch, owner: owner) === native, messageRequests.contains(request)
+            else { throw SpyderFirstMessageError.invalidRequest }
+        return result
+    }
+
+    func resolveMessageRequest(_ request: SpyderMessageRequest, decision: SpyderRequestDecision,
+                               requiredEpoch: Int) async throws -> SpyderChatPerson? {
+        let owner = activePersonaID
+        let native = try currentNative(requiredEpoch, owner: owner)
+        guard messageRequests.contains(request), requestsInFlight.insert(request.identity).inserted else {
+            throw SpyderFirstMessageError.invalidRequest
+        }
+        defer { if cacheEpoch == requiredEpoch { requestsInFlight.remove(request.identity) } }
+        let person = try await native.decide(request, decision: decision)
+        guard try currentNative(requiredEpoch, owner: owner) === native else { throw SpyderFirstMessageError.identityChanged }
+        requestGeneration = UUID()
+        messageRequests.removeAll { $0.handle == request.handle }
+        if let person {
+            guard decision == .accept, person.id == request.identity else { throw SpyderFirstMessageError.identityChanged }
+            publishCandidateContact(person)
+        }
+        return person
     }
 
     func searchUsers(_ term: String) async {
@@ -1176,15 +1346,21 @@ final class SpyderChatStore: ObservableObject {
         } catch { errorMessage = error.localizedDescription }
     }
 
-    func loadMessages(peer: String) async {
+    func loadMessages(peer: String, onlyIfChanged: Bool = false) async {
         if SpyderMessengerCutoverPolicy.candidate {
             let epoch = cacheEpoch, owner = activePersonaID
             guard candidateCurrent(epoch, owner), !Task.isCancelled else { return }
             let load = nativeLoads.begin(.history(peer))
             do {
                 let backend = try SpyderMessengerCandidateRegistry.require()
+                // A provider-wide event may concern another conversation
+                // or only live activity. Never reuse an old owner's window.
+                let window = try await (backend as? SpyderNativeWalletBackend)?.window(peer: peer)
+                guard candidateCurrent(epoch, owner), !Task.isCancelled, nativeLoads.owns(load, .history(peer)) else { return }
+                if onlyIfChanged, let window, nativeWindows[peer] == window, messageByPeer[peer] != nil { return }
                 let history = try await backend.history(peer: peer)
                 guard candidateCurrent(epoch, owner), !Task.isCancelled, nativeLoads.owns(load, .history(peer)) else { return }
+                nativeWindows[peer] = window
                 // Backend only supplies authenticated records. Defense in depth:
                 // reject records crossing the selected conversation or account.
                 let valid = history.filter { $0.verified && (($0.sender_id == peer && $0.recipient_id == owner) || ($0.sender_id == owner && $0.recipient_id == peer)) }
@@ -1365,12 +1541,9 @@ final class SpyderChatStore: ObservableObject {
                             self.candidateCurrent(epoch, owner) && self.nativeLoads.owns(write, .draft(peer)) && !Task.isCancelled
                         }, saved: { self.nativeChatState[peer] = $0 })
                     if candidateCurrent(epoch, owner), nativeLoads.owns(write, .draft(peer)) {
-                        if let state { nativeChatState[peer] = state }
-                        else {
-                            errorMessage = sidText("Сообщение в очереди. Не удалось обновить черновик. Открой чат заново.",
-                                                   "Message queued. Could not refresh the draft. Reopen this chat.",
-                                                   "Xabar navbatda. Qoralama yangilanmadi. Chatni qayta oching.")
-                        }
+                        // A known commit cannot become a send failure. If
+                        // refresh failed, evict its staged draft immediately.
+                        nativeChatState[peer] = state
                     }
                 } else if let replyTo {
                     guard let native = backend as? SpyderNativeWalletBackend else { throw SpyderMessengerCutoverPolicy.Failure.unsupported }
@@ -1379,7 +1552,11 @@ final class SpyderChatStore: ObservableObject {
                 guard candidateCurrent(epoch, owner), !Task.isCancelled else { return false }
                 await loadMessages(peer: peer)
                 return candidateCurrent(epoch, owner) && !Task.isCancelled // durable commit, not a recipient ACK
-            } catch { if candidateCurrent(epoch, owner) { errorMessage = error.localizedDescription }; return false }
+            } catch {
+                // The composer presents an inline retry for this attempt.
+                if !persistDraft && candidateCurrent(epoch, owner) { errorMessage = error.localizedDescription }
+                return false
+            }
         }
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty, let own = identity else { return false }
@@ -1421,7 +1598,7 @@ final class SpyderChatStore: ObservableObject {
                 var nextPreviews: [String: String] = [:]
                 for item in items {
                     nextPreferences[item.peer.id] = item.preferences
-                    nextPreviews[item.peer.id] = item.nativeLastMessage.map { ($0.sender_id == owner ? "Ты: " : "") + $0.text }
+                    nextPreviews[item.peer.id] = item.nativeLastMessage.map { ($0.sender_id == owner ? sidText("Ты · ", "You · ", "Siz · ") : "") + $0.text }
                 }
                 // Publish one complete snapshot. Never suspend with previews
                 // from two generations mixed in the same dictionary.
@@ -1431,13 +1608,27 @@ final class SpyderChatStore: ObservableObject {
                 }) { conversations = items }
                 if contactPreferences != nextPreferences { contactPreferences = nextPreferences }
                 if conversationPreviews != nextPreviews { conversationPreviews = nextPreviews }
-                for item in items where nativeChatState[item.peer.id] == nil {
-                    guard candidateCurrent(epoch, owner), !Task.isCancelled, nativeLoads.owns(load, .inbox) else { return }
-                    await refreshNativeState(peer: item.peer.id)
+                var failed = false
+                if let native = backend as? SpyderNativeWalletBackend {
+                    // Publish new states in small groups. Do not overwrite a
+                    // local edit or an open composer's newer draft.
+                    for start in stride(from: 0, to: items.count, by: 8) {
+                        var batch: [String: SpyderNativeWalletBackend.LocalState] = [:]
+                        for item in items[start..<min(start + 8, items.count)] {
+                            let id = item.peer.id
+                            guard nativeChatState[id] == nil, !nativeStateBusy.contains(id) else { continue }
+                            guard candidateCurrent(epoch, owner), !Task.isCancelled, nativeLoads.owns(load, .inbox) else { return }
+                            do { batch[id] = try await native.localState(peer: id) } catch { failed = true }
+                        }
+                        guard candidateCurrent(epoch, owner), !Task.isCancelled, nativeLoads.owns(load, .inbox) else { return }
+                        let fresh = batch.filter { nativeChatState[$0.key] == nil && !nativeStateBusy.contains($0.key) }
+                        if !fresh.isEmpty { nativeChatState.merge(fresh) { newer, _ in newer } }
+                    }
                 }
+                if inboxReadFailed != failed { inboxReadFailed = failed }
             } catch {
-                if candidateCurrent(epoch, owner), !Task.isCancelled, nativeLoads.owns(load, .inbox) {
-                    errorMessage = error.localizedDescription
+                if candidateCurrent(epoch, owner), !Task.isCancelled, nativeLoads.owns(load, .inbox), !inboxReadFailed {
+                    inboxReadFailed = true
                 }
             }
             return
@@ -1620,27 +1811,47 @@ final class SpyderChatStore: ObservableObject {
         do { try native.expandHistory(peer: peer); await loadMessages(peer: peer) }
         catch { if candidateCurrent(epoch, owner) { errorMessage = error.localizedDescription } }
     }
-    func searchNativeHistory(_ term: String) async -> [String: [SpyderServerMessage]] {
-        let epoch = cacheEpoch, owner = activePersonaID
+    /// Return verified hits incrementally, scoped to the caller's visible
+    /// filter. A failed journal is not a successful search with zero matches.
+    func searchNativeHistory(_ term: String, peers: [String], requiredEpoch: Int,
+                             publish: @MainActor ([String: [SpyderServerMessage]]) -> Void) async -> Bool {
+        let owner = activePersonaID
         let clean = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard clean.count >= 2, candidateCurrent(epoch, owner), let native = SpyderMessengerCandidateRegistry.provider else { return [:] }
-        var result: [String: [SpyderServerMessage]] = [:]
-        for person in contacts {
-            guard candidateCurrent(epoch, owner), !Task.isCancelled else { return [:] }
+        guard clean.count >= 2, let native = SpyderMessengerCandidateRegistry.provider else { return false }
+        func current() -> Bool {
+            !Task.isCancelled && candidateCurrent(requiredEpoch, owner) && SpyderMessengerCandidateRegistry.provider === native
+        }
+        guard current() else { return false }
+        let known = Set(contacts.map(\.id))
+        var batch: [String: [SpyderServerMessage]] = [:]
+        var complete = true
+        var published = false
+        for id in peers where known.contains(id) {
+            guard current() else { return false }
+            guard nativeChatState[id]?.privacy?.blocked == false else { continue }
             do {
                 let matches: [SpyderServerMessage]
                 if let provider = native as? SpyderNativeWalletBackend {
-                    matches = try await provider.recentMatches(peer: person.id, term: clean)
+                    matches = try await provider.recentMatches(peer: id, term: clean)
                 } else {
-                    let history = try await native.history(peer: person.id)
+                    let history = try await native.history(peer: id)
                     matches = Array(history.filter { $0.text.localizedCaseInsensitiveContains(clean) }.suffix(20).reversed())
                 }
-                let valid = matches.filter { $0.verified && (($0.sender_id == person.id && $0.recipient_id == owner) || ($0.sender_id == owner && $0.recipient_id == person.id)) }
-                if !valid.isEmpty { result[person.id] = valid }
-            } catch is CancellationError { return [:] }
-            catch { continue }
+                guard current() else { return false }
+                guard nativeChatState[id]?.privacy?.blocked == false else { continue }
+                let valid = matches.filter { $0.verified && (($0.sender_id == id && $0.recipient_id == owner) || ($0.sender_id == owner && $0.recipient_id == id)) }
+                if !valid.isEmpty { batch[id] = valid }
+                if !batch.isEmpty && (!published || batch.count >= 4) {
+                    publish(batch)
+                    batch.removeAll(keepingCapacity: true)
+                    published = true
+                }
+            } catch is CancellationError { return false }
+            catch { complete = false }
         }
-        return candidateCurrent(epoch, owner) && !Task.isCancelled ? result : [:]
+        guard current() else { return false }
+        if !batch.isEmpty { publish(batch) }
+        return complete
     }
     func refreshNativeState(peer: String) async {
         let epoch = cacheEpoch, owner = activePersonaID
@@ -1650,7 +1861,7 @@ final class SpyderChatStore: ObservableObject {
         do {
             let state = try await native.localState(peer: peer)
             guard candidateCurrent(epoch, owner), !Task.isCancelled else { return }
-            nativeChatState[peer] = state
+            if nativeChatState[peer] != state { nativeChatState[peer] = state }
         } catch { if candidateCurrent(epoch, owner), !Task.isCancelled { errorMessage = error.localizedDescription } }
     }
     func waitNativeState(peer: String, epoch: Int) async -> Bool {
@@ -1722,7 +1933,51 @@ final class SpyderChatStore: ObservableObject {
         guard candidateCurrent(cacheEpoch, activePersonaID), let backend = try? SpyderMessengerCandidateRegistry.require() else { return AsyncStream { $0.finish() } }
         return backend.changes()
     }
+    func updateNetworkPath(offline: Bool) {
+        if pathUnavailable != offline { pathUnavailable = offline }
+    }
+    func recoverConnection(for ticket: SpyderIdentitySessionTicket) async {
+        guard !Task.isCancelled, candidateLease.ticket == ticket else { return }
+        guard isCandidateReady(for: ticket) else { requestCandidateRestart(); return }
+        guard let provider = SpyderMessengerCandidateRegistry.provider as? SpyderNativeWalletBackend else { return }
+        if recoveryID != nil { recoveryRequested = true; return }
+        let id = UUID()
+        recoveryID = id
+        defer {
+            if recoveryID == id {
+                recoveryID = nil
+                // A new active scene can have queued a wake as the previous task was cancelled.
+                if recoveryRequested && isCandidateReady(for: ticket) {
+                    recoveryRequested = false
+                    Task { [weak self] in await self?.recoverConnection(for: ticket) }
+                }
+            }
+        }
+        repeat {
+            recoveryRequested = false
+            do {
+                try await provider.recoverNetwork()
+                guard recoveryID == id, isCandidateReady(for: ticket), !Task.isCancelled else { return }
+                if recoveryFailed { recoveryFailed = false }
+            } catch {
+                guard recoveryID == id, isCandidateReady(for: ticket), !Task.isCancelled else { return }
+                recoveryFailed = true
+            }
+        } while recoveryRequested
+    }
     private func refreshCandidate() async {
+        // Coalesce bursts rather than dropping the last event while a read is in progress.
+        if refreshing {
+            if !Task.isCancelled { refreshRequested = true }
+            return
+        }
+        let initial = cacheEpoch
+        repeat {
+            refreshRequested = false
+            await refreshCandidateSnapshot()
+        } while refreshRequested && cacheEpoch == initial && !Task.isCancelled && !refreshing
+    }
+    private func refreshCandidateSnapshot() async {
         guard candidateAuthorization?() == true, decryptionAllowed, !refreshing, let expectedOwner = candidateLease.ticket?.identityID,
               candidateLease.ownsIdentity(expectedOwner), let backend = SpyderMessengerCandidateRegistry.provider else { return }
         let token = UUID(); candidateRefreshToken = token; refreshing = true
@@ -1745,6 +2000,11 @@ final class SpyderChatStore: ObservableObject {
             if !connected { connected = true }
             if !encryptionReady { encryptionReady = true }
             if serverStatus != nil { serverStatus = nil }
+            if let native = backend as? SpyderNativeWalletBackend {
+                if contactRecovery != native.restorationStatus { contactRecovery = native.restorationStatus }
+                await refreshMessageRequests(native, epoch: epoch, owner: expectedOwner)
+            }
+            guard epoch == cacheEpoch, candidateRefreshToken == token, !Task.isCancelled else { return }
             await loadConversationSummaries()
         } catch {
             guard candidateAuthorization?() == true, epoch == cacheEpoch, candidateRefreshToken == token, !Task.isCancelled else { return }

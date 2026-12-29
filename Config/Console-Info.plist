@@ -55,17 +55,17 @@
 		<string>_spyder-touch2._tcp</string>
 	</array>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Spyder использует микрофон для голосовых сообщений и локального голосового поиска в Spyder Pass по вашему запросу.</string>
+	<string>Микрофон нужен для записи голосовых сообщений и голосового поиска в Spider Pass по твоему запросу.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Spyder Pass использует только доступное на устройстве распознавание речи; облачная расшифровка отключена.</string>
+	<string>Spider Pass распознаёт голосовой запрос на этом устройстве для поиска записей.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Камера используется для подключения Spider ID, вложений и сканирования документов в Spider Pass.</string>
+	<string>Камера нужна, чтобы сканировать QR-коды собеседников, добавлять вложения и сканировать документы в Spider Pass.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Face ID защищает доступ к Spider Messenger, Spider ID и Spider Pass.</string>
+	<string>Face ID подтверждает, что именно ты открываешь Spider Messenger, Spider ID или защищённый сейф Spider Pass.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Spyder Touch находит устройства рядом, чтобы по вашему подтверждению обменяться приглашениями и открыть чат.</string>
+	<string>Spyder Touch ищет устройства поблизости для обмена приглашениями в чат с твоего согласия.</string>
 	<key>NSNearbyInteractionUsageDescription</key>
-	<string>Spyder Touch измеряет расстояние до второго iPhone, чтобы при сближении показать запрос подключения к чату.</string>
+	<string>Spyder Touch определяет расстояние до другого iPhone, чтобы предложить открыть чат при сближении.</string>
 	<key>SpyderChatServerURL</key>
 	<string>$(SPYDER_CHAT_SERVER_URL)</string>
 	<key>SpyderIDKeychainGroup</key>

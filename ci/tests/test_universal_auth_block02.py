@@ -72,9 +72,24 @@ class UniversalAuthBlock02Tests(unittest.TestCase):
         self.assertIn('Восстановить по 24 словам', onboard)
         self.assertIn('access.restoreStoredAccount(id)', onboard)
         self.assertIn('needsResumeCheck = true; reset()', genesis)
-        self.assertIn('run(write: false)', genesis)
-        self.assertLess(genesis.index('try await network.submit'), genesis.index('notice = sidText("Операция принята узлом'))
-        self.assertIn('if !busy {\n                        Button(sidText("Настроить восстановление"', genesis)
+        choices = onboard.split('private var recoveryChoices:', 1)[1].split('private var storedKeyButton:', 1)[0]
+        self.assertIn('if !SpyderUniversalAuthConfiguration.methods.isEmpty', choices)
+        self.assertIn('SpyderBrowserAuthMethod.allCases.filter { SpyderUniversalAuthConfiguration.methods.contains($0) }', choices)
+        self.assertIn('if case .browser(let method) = action, !SpyderUniversalAuthConfiguration.methods.contains(method) { return }', onboard)
+        self.assertIn('if SpyderUniversalAuthConfiguration.methods.contains(method) { authMethod = method }', onboard)
+        begin = genesis.split('private func beginIfActive()', 1)[1].split('private func handOffIfReady()', 1)[0]
+        self.assertIn('let fresh = !started && !needsResumeCheck', begin)
+        self.assertIn('if fresh, let enrollment, enrollment.ticket == ticket', begin)
+        self.assertLess(begin.index('label == name, enrollment.consume(for: ticket, name: name)'), begin.index('run(write: true)'))
+        self.assertEqual(begin.count('run(write: true)'), 1)
+        restore = begin.split('if enrollment.consume(for: ticket, name: nil)', 1)[1]
+        self.assertIn('run(write: false, activateExisting: true)', restore)
+        self.assertIn('run(write: false)', restore)
+        self.assertNotIn('run(write: true)', restore)
+        submitted = genesis.split('try await network.submit(', 1)[1].split('try await Task.sleep(', 1)[0]
+        self.assertLess(submitted.index('guard current()'), submitted.index('Waiting for confirmation.'))
+        self.assertNotIn('completed = 6', submitted)
+        self.assertRegex(genesis, r'if !busy \{\s+Button\(sidText\("Настроить восстановление".*showRecovery = true')
         app=(ROOT/'Console/ConsoleApp.swift').read_text()
         self.assertIn('genesisPending == ticket.rootAccountID', app)
 

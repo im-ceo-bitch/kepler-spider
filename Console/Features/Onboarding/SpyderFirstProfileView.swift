@@ -1,12 +1,11 @@
 import SwiftUI
-import PhotosUI
 import UIKit
 import SpyderCore
 
 /// A short finite visual transition driven by reported progress, not a timer.
 struct SpyderGenesisMark: View {
     let progress: Int
-    var total: Int = 7
+    var total: Int = 6
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         ZStack {
@@ -38,260 +37,80 @@ struct SpyderGenesisMark: View {
     }
 }
 
-struct SpyderGenesisStages: View {
-    let keyReady: Bool
-    let identityReady: Bool
-    let profileReady: Bool
-    let spaceReady: Bool
-    let working: Bool
-    private enum StageState: Equatable {
-        case done, pending, working, draft, deferred
-        var symbol: String {
-            switch self {
-            case .done: return "checkmark.circle.fill"
-            case .pending: return "circle"
-            case .working: return "circle.dotted"
-            case .draft: return "pencil.circle"
-            case .deferred: return "clock"
+/// The only editable field on the main path. Availability is established later
+/// by the verified registry, never inferred from the local format check.
+struct SpyderFirstProfileView: View {
+    @Binding var input: String
+    let linked: Bool
+    let onContinue: (SpyderSetupPlan) -> Void
+    @FocusState private var focused: Bool
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    private var label: String? { try? IdentityNetworkOperation.label(input) }
+    private var empty: Bool { input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var hint: String {
+        if label != nil {
+            if !linked {
+                return sidText("В этой версии имя сохранится на устройстве как черновик.", "This build saves your name as a local draft.", "Bu versiyada nomingiz qurilmada qoralama sifatida saqlanadi.")
             }
+            return sidText("Доступность проверим при подключении.", "We'll check availability when connecting.", "Ulanish vaqtida nom bo‘shligini tekshiramiz.")
         }
-        var title: String {
-            switch self {
-            case .done: return sidText("Готово", "Ready", "Tayyor")
-            case .pending: return sidText("Ожидает", "Pending", "Kutilmoqda")
-            case .working: return sidText("Настройка", "Setting up", "Sozlanmoqda")
-            case .draft: return sidText("Черновик", "Draft", "Qoralama")
-            case .deferred: return sidText("Позже", "Later", "Keyinroq")
-            }
+        if !empty {
+            return sidText("Имя не подходит. Используй 3–32 латинские буквы или цифры. Дефис можно ставить только внутри имени. Служебные имена недоступны.",
+                           "Choose a different name. Use 3–32 Latin letters or digits, with hyphens only inside. Reserved names aren't allowed.",
+                           "Boshqa nom tanlang. 3–32 ta lotin harfi yoki raqam kiriting. Defis faqat nom ichida bo‘lishi mumkin. Xizmat nomlari band.")
         }
+        return sidText("От 3 до 32 латинских букв или цифр. Можно добавить дефис внутри имени.",
+                       "Use 3–32 Latin letters or digits. Hyphens are allowed inside the name.",
+                       "3–32 ta lotin harfi yoki raqam. Nom ichida defis ishlatish mumkin.")
     }
-    private var stages: [(String, StageState)] {
-        [
-            (sidText("Защищённый ключ", "Protected key", "Himoyalangan kalit"), keyReady ? .done : .pending),
-            (sidText("Локальная идентичность", "Local identity", "Mahalliy ID"), identityReady ? .done : working ? .working : .pending),
-            (sidText("Блокчейн-регистрация", "Blockchain registration", "Blokcheyn ro‘yxati"), .deferred),
-            (sidText("Доверенное устройство в сети", "Trusted network device", "Tarmoqdagi ishonchli qurilma"), .deferred),
-            (sidText("Имя и профиль", "Name and profile", "Ism va profil"), profileReady ? .draft : .pending),
-            (sidText("Personal Space", "Personal Space", "Shaxsiy makon"), spaceReady ? .draft : .pending),
-            (sidText("Защищённая связь", "Secure communication", "Himoyalangan aloqa"), .deferred)
-        ]
+    private func proceed(localOnly: Bool) {
+        guard let plan = try? SpyderSetupPlan.creation(input: input, localOnly: localOnly, linked: linked) else { return }
+        focused = false
+        onContinue(plan)
     }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 13) {
-            ForEach(stages.indices, id: \.self) { index in
-                let stage = stages[index]
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Image(systemName: stage.1.symbol)
-                        .foregroundStyle(stage.1 == .done ? Color.green : WalletTheme.secondary)
-                        .frame(width: 22).accessibilityHidden(true)
-                    Text(stage.0).font(.subheadline)
-                    Spacer(minLength: 6)
-                    Text(stage.1.title).font(.caption.weight(.medium)).foregroundStyle(WalletTheme.secondary)
-                }.accessibilityElement(children: .combine)
-            }
-        }
-        .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-        .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius, style: .continuous))
-    }
-}
 
-/// Reuses the existing profile, avatar and local Spaces stores. No remote
-/// publication, automatic account linking, key migration or network requests.
-@MainActor struct SpyderFirstProfileView: View {
-    let binding: SpyderPersonalBinding
-    let epoch: UUID
-    let createPersonalDraft: Bool
-    let onComplete: () -> Void
-    @EnvironmentObject private var access: WalletAccess
-    @Environment(\.scenePhase) private var phase
-    @State private var draft = SpiderGenesisPolicy.Profile()
-    @State private var baseline = SpiderGenesisPolicy.Profile()
-    @State private var loaded = false
-    @State private var photo: PhotosPickerItem?
-    @State private var oldPhoto: Data?
-    @State private var newPhoto: Data?
-    @State private var avatar: UIImage?
-    @State private var avatarReadable = false
-    @State private var photoBusy = false
-    @State private var saving = false
-    @State private var profileReady = false
-    @State private var spaceReady = false
-    @State private var wantsSpace = true
-    @State private var notice = ""
-
-    private var current: Bool {
-        phase == .active && access.unlocked && access.hasWallet && access.finishingSetup &&
-        access.identitySessionEpoch == epoch && access.identityBinding == binding &&
-        (try? SpyderPersonalBinding.read()) == binding &&
-        access.accounts.contains(where: { $0.id == binding.accountID })
-    }
-    private var validName: Bool {
-        draft.domain.isEmpty || (try? IdentityNetworkOperation.label(draft.domain)) != nil
-    }
-    private var validLength: Bool {
-        draft.name.count <= SpyderIdentityProfilePolicy.maxName && draft.bio.count <= SpyderIdentityProfilePolicy.maxBio
-    }
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Text(sidText("Твоё пространство", "Your space", "Shaxsiy makoning")).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-            Text(sidText("Настрой профиль. Пока он хранится на устройстве, имя не закреплено в сети.", "Set up your profile. It stays on this device; the name is not reserved on the network.", "Profilni sozlang. Hozircha qurilmada saqlanadi; ism tarmoqda band qilinmagan."))
+        VStack(alignment: .leading, spacing: 18) {
+            Text(sidText("Выбери имя", "Choose a username", "Nom tanlang"))
+                .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+            Text(sidText("По этому имени тебя смогут найти в чатах после регистрации.",
+                         "People can find you by this name after registration.",
+                         "Ro‘yxatdan o‘tgach sizni chatlarda shu nom orqali topishadi."))
                 .foregroundStyle(WalletTheme.secondary)
-            if loaded {
-                PhotosPicker(selection: $photo, matching: .images) {
-                    VStack(spacing: 8) {
-                        if let avatar {
-                            Image(uiImage: avatar).resizable().scaledToFill().frame(width: 84, height: 84).clipShape(Circle())
-                        } else {
-                            Image(systemName: "person.crop.circle.badge.plus").font(.system(size: 54))
-                                .frame(width: 84, height: 84).background(WalletTheme.surface, in: Circle())
-                        }
-                        Text(sidText("Фото профиля", "Profile photo", "Profil rasmi")).font(.subheadline.weight(.medium))
-                    }.frame(maxWidth: .infinity)
-                }.buttonStyle(.plain).disabled(!avatarReadable || photoBusy || saving)
-                if photoBusy { ProgressView() }
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(sidText("Имя", "Name", "Ism")).font(.headline)
-                    TextField(sidText("Твоё имя", "Your name", "Isming"), text: $draft.name)
-                        .textContentType(.name).padding(14)
-                        .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 16))
-                    Text(sidText("Имя пользователя", "Username", "Foydalanuvchi ismi")).font(.headline)
-                    HStack {
-                        TextField(sidText("Например, aziz", "For example, aziz", "Masalan, aziz"), text: $draft.domain)
-                            .accessibilityLabel(sidText("Имя пользователя", "Username", "Foydalanuvchi ismi"))
-                            .textInputAutocapitalization(.never).autocorrectionDisabled()
-                            .keyboardType(.asciiCapable)
-                        Text(verbatim: ".spyder").foregroundStyle(WalletTheme.secondary)
-                    }.padding(14).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 16))
-                    Text(validName
-                         ? sidText("Локальный черновик имени · доступность не проверена", "Local name draft · availability not checked", "Mahalliy ism qoralamasi · mavjudligi tekshirilmagan")
-                         : sidText("3–32 латинских символа, цифры или дефис внутри имени", "Use 3–32 Latin letters, digits or an internal hyphen", "3–32 lotin harfi, raqam yoki ichki chiziqcha"))
-                        .font(.caption).foregroundStyle(validName ? WalletTheme.secondary : Color.red)
-                    TextField(sidText("О себе (необязательно)", "About (optional)", "O‘zim haqimda (ixtiyoriy)"), text: $draft.bio, axis: .vertical)
-                        .lineLimit(2...4).padding(14)
-                        .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 16))
-                    if !validLength {
-                        Label(sidText("Сократи имя до 40 символов и описание до 160.", "Use at most 40 characters for your name and 160 for your bio.", "Ism 40, tavsif 160 belgidan oshmasin."), systemImage: "exclamationmark.circle")
-                            .font(.footnote).foregroundStyle(WalletTheme.accentText)
-                    }
-                }.disabled(saving)
-                if !spaceReady {
-                    Toggle(sidText("Создать личное пространство (черновик)", "Create a personal space (draft)", "Shaxsiy makon yaratish (qoralama)"), isOn: $wantsSpace)
-                        .tint(WalletTheme.accent)
-                    Text(sidText("Ничего не публикуется автоматически.", "Nothing is published automatically.", "Hech narsa avtomatik e’lon qilinmaydi."))
-                        .font(.footnote).foregroundStyle(WalletTheme.secondary)
+            VStack(alignment: .leading, spacing: 9) {
+                TextField(sidText("Например, aziz", "For example, aziz", "Masalan, aziz"), text: $input)
+                    .font(.title3).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .keyboardType(.asciiCapable).focused($focused)
+                    .submitLabel(.continue).onSubmit { proceed(localOnly: false) }
+                    .padding(.horizontal, 16).padding(.vertical, 12).frame(minHeight: 52)
+                    .background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+                    .accessibilityLabel(sidText("Имя пользователя", "Username", "Foydalanuvchi nomi"))
+                    .accessibilityIdentifier("entry.username")
+                if let label {
+                    Text(verbatim: label + ".spyder").font(.headline).textSelection(.enabled)
+                        .accessibilityIdentifier("entry.preview")
                 }
-                if access.finishingSetup {
-                    Toggle(sidText("Блокировка приложения", "App lock", "Ilova qulfi"),
-                           isOn: Binding(get: { access.appLockEnabled }, set: { access.setAppLockEnabled($0) }))
-                        .tint(WalletTheme.accent)
-                    SpyderGenesisStages(keyReady: true, identityReady: true, profileReady: profileReady, spaceReady: spaceReady, working: saving)
-                }
-                Button(sidText("Сохранить черновик", "Save draft", "Qoralamani saqlash")) {
-                    save(finish: false)
-                }.buttonStyle(SpyderActionButtonStyle(.secondary)).disabled(!current || !validName || !validLength || photoBusy || saving)
-                Button(access.finishingSetup
-                       ? sidText("Продолжить в Spyder", "Continue to Spyder", "Spyderga davom etish")
-                       : sidText("Готово", "Done", "Tayyor")) {
-                    save(finish: true)
-                }.buttonStyle(SpyderActionButtonStyle()).disabled(!current || !validName || !validLength || photoBusy || saving)
-                Text(sidText("Настрой восстановление позже в разделе безопасности. Без резервного способа потеря устройства может означать потерю ключа.", "Set up recovery later in Security. Without backup, losing your device may mean losing your key.", "Tiklashni keyin xavfsizlik bo‘limida sozlang. Zaxira bo‘lmasa qurilma bilan kalit ham yo‘qolishi mumkin."))
-                    .font(.footnote).foregroundStyle(WalletTheme.secondary)
-            } else {
-                Button(sidText("Повторить загрузку", "Retry loading", "Qayta yuklash")) { load() }
-                    .buttonStyle(SpyderActionButtonStyle(.secondary))
-                if access.finishingSetup {
-                    Button(sidText("Продолжить без изменения профиля", "Continue without changing profile", "Profilni o‘zgartirmasdan davom etish")) {
-                        guard current else { return }; onComplete()
-                    }.buttonStyle(SpyderActionButtonStyle(.tertiary))
-                }
+                Text(hint).font(.subheadline)
+                    .foregroundStyle(!empty && label == nil ? WalletTheme.accentText : WalletTheme.secondary)
+                    .accessibilityIdentifier("entry.nameHint")
             }
-            if !notice.isEmpty { Text(notice).font(.footnote).foregroundStyle(WalletTheme.secondary).accessibilityAddTraits(.updatesFrequently) }
+            Button(sidText("Продолжить", "Continue", "Davom etish")) { proceed(localOnly: false) }
+                .buttonStyle(SpyderActionButtonStyle()).disabled(label == nil)
+                .accessibilityIdentifier("entry.localCreate")
+            if linked {
+                Button(sidText("Сначала создать ID офлайн", "Create ID offline first", "Avval oflayn ID yaratish")) {
+                    proceed(localOnly: true)
+                }.buttonStyle(SpyderActionButtonStyle(.tertiary))
+                    .disabled(!empty && label == nil).accessibilityIdentifier("entry.offline")
+            } else if empty {
+                Button(sidText("Продолжить без имени", "Continue without a username", "Nomsiz davom etish")) {
+                    proceed(localOnly: true)
+                }.buttonStyle(SpyderActionButtonStyle(.tertiary)).accessibilityIdentifier("entry.offline")
+            }
         }
         .foregroundStyle(WalletTheme.ink)
-        .onAppear { wantsSpace = createPersonalDraft; load() }
-        .task(id: phase == .active ? photo : nil) {
-            guard current, avatarReadable, let item = photo else { return }
-            photoBusy = true
-            defer { if photo == item { photoBusy = false } }
-            do {
-                guard let data = try await item.loadTransferable(type: Data.self),
-                      current, photo == item, !Task.isCancelled else { return }
-                let prepared = try await SpyderIdentityAvatarStore.preparePhoto(data)
-                guard current, photo == item, !Task.isCancelled else { return }
-                newPhoto = prepared
-                avatar = SpyderIdentityAvatarStore.image(prepared)
-            } catch {
-                guard current, photo == item, !Task.isCancelled else { return }
-                notice = sidText("Не удалось загрузить фото.", "Could not load photo.", "Rasm yuklanmadi.")
-            }
-        }
-        .onChange(of: access.identitySessionEpoch) { _, _ in clearSensitiveDraft() }
-        .onChange(of: phase) { _, next in
-            if next == .background { clearSensitiveDraft() }
-            else if next == .active && current && !loaded { load() }
-        }
-        .onChange(of: access.unlocked) { _, unlocked in if !unlocked { clearSensitiveDraft() } }
-        .onDisappear { clearSensitiveDraft() }
-        .privacySensitive().modifier(SIDPrivacyShield())
-        .overlay { if phase != .active { WalletTheme.canvas.ignoresSafeArea() } }
-    }
-    private func clearSensitiveDraft() {
-        loaded = false; photo = nil; oldPhoto = nil; newPhoto = nil; avatar = nil
-        draft = .init(); baseline = .init(); avatarReadable = false; photoBusy = false
-        profileReady = false; spaceReady = false; notice = ""
-    }
-    private func load() {
-        guard current, !loaded else { return }
-        do {
-            draft = try SpyderIdentityProfilePolicy.read(account: binding.accountID); baseline = draft
-            profileReady = !draft.name.isEmpty || !draft.domain.isEmpty || !draft.bio.isEmpty
-            loaded = true; notice = ""
-        } catch {
-            notice = sidText("Профиль не прочитан. Старые данные не перезаписаны.", "Profile could not be read. Existing data was not overwritten.", "Profil o‘qilmadi. Eski ma’lumotlar ustidan yozilmadi.")
-            return
-        }
-        do {
-            oldPhoto = try SpyderIdentityAvatarStore.read(identity: binding.identityID)
-            newPhoto = oldPhoto; avatar = SpyderIdentityAvatarStore.image(oldPhoto); avatarReadable = true
-        } catch { avatarReadable = false }
-        do {
-            let spaces = try SpyderSpaceLocalStore(identity: binding.identityID).list()
-            spaceReady = spaces.contains { !$0.archived && $0.draft.content.kind != .business }
-            if spaces.contains(where: { $0.slug == "personal" || $0.draft.content.kind != .business }) {
-                wantsSpace = false // no duplicate or implicit restoration of archived spaces
-            }
-        } catch { wantsSpace = false }
-    }
-    private func save(finish: Bool) {
-        guard current, loaded, validName, validLength, !saving, !photoBusy else { return }
-        saving = true; defer { saving = false }
-        notice = ""
-        do {
-            draft.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !draft.domain.isEmpty { draft.domain = try IdentityNetworkOperation.label(draft.domain) }
-            baseline = try SpyderIdentityProfilePolicy.saveGenesis(account: binding.accountID, expected: baseline, draft: draft)
-            profileReady = true
-            if avatarReadable, newPhoto != oldPhoto {
-                try SpyderIdentityAvatarStore.save(identity: binding.identityID, expected: oldPhoto, replacement: newPhoto)
-                oldPhoto = newPhoto
-            }
-            if wantsSpace && !spaceReady {
-                let store = try SpyderSpaceLocalStore(identity: binding.identityID)
-                let existing = try store.list()
-                if !existing.contains(where: { $0.slug == "personal" || $0.draft.content.kind != .business }) {
-                    let name = draft.name.isEmpty ? sidText("Личное пространство", "Personal space", "Shaxsiy makon") : draft.name
-                    _ = try store.create(slug: "personal", content: .init(title: name, template: .pure, kind: .personal))
-                }
-                spaceReady = try store.list().contains { !$0.archived && $0.draft.content.kind != .business }
-                wantsSpace = false
-            }
-            notice = sidText("Черновик сохранён на устройстве.", "Draft saved on this device.", "Qoralama qurilmada saqlandi.")
-            if finish, current { onComplete() }
-        } catch {
-            // Profile, avatar and space are separate atomic stores. Preserve any
-            // successful earlier commit and compare baselines again on retry.
-            notice = sidText("Не всё удалось сохранить. Уже сохранённые данные не удалены. Проверь поля или отключи создание пространства и повтори.", "Not everything could be saved. Saved data was kept. Check the fields or turn off space creation and retry.", "Hammasi saqlanmadi. Saqlangan ma’lumotlar o‘chirilmadi. Maydonlarni tekshiring yoki makon yaratishni o‘chirib qayta urining.")
-        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onAppear { if !voiceOver { focused = true } }
     }
 }
 

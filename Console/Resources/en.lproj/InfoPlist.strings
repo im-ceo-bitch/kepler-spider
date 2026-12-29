@@ -1,0 +1,6 @@
+"NSMicrophoneUsageDescription" = "Use the microphone to record voice messages and search Spider Pass by voice when you choose to.";
+"NSSpeechRecognitionUsageDescription" = "Spider Pass uses on-device speech recognition to find entries by voice.";
+"NSCameraUsageDescription" = "Use the camera to scan a contact’s QR code, capture attachments and scan documents in Spider Pass.";
+"NSFaceIDUsageDescription" = "Use Face ID to confirm it’s you when opening Spider Messenger, Spider ID or your Spider Pass vault.";
+"NSLocalNetworkUsageDescription" = "Spyder Touch finds nearby devices so you can exchange chat invitations after you confirm.";
+"NSNearbyInteractionUsageDescription" = "Spyder Touch measures the distance to another iPhone to offer a chat invitation when you bring the devices together.";

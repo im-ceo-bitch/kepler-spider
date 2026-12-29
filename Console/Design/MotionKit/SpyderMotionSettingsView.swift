@@ -10,7 +10,7 @@ struct SpyderMotionSettingsView: View {
     @AppStorage(SpyderMotionKeys.avatar) private var avatarValue = SpyderAvatarMotion.pulse.rawValue
     @AppStorage(SpyderMotionKeys.launch) private var launchValue = SpyderLaunchMotion.signature.rawValue
     @AppStorage(SpyderMotionKeys.enabled) private var motionEnabled = true
-    @AppStorage(SpyderMotionKeys.launchEveryTime) private var launchEveryTime = true
+    @AppStorage(SpyderMotionKeys.launchEveryTime) private var launchEveryTime = false
     @State private var showLaunchPreview = false
 
     private var currentAccent: SpyderSignalAccent {
@@ -159,9 +159,11 @@ struct SpyderMotionSettingsView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         sectionTitle("Поведение")
                         Toggle("Анимации Motion Kit", isOn: $motionEnabled)
-                        Toggle("Заставка при каждом запуске", isOn: $launchEveryTime)
+                        Toggle(sidText("Оживлять логотип при каждом запуске", "Animate logo at every launch", "Har ishga tushganda logotipni jonlantirish"), isOn: $launchEveryTime)
                             .disabled(!motionEnabled || currentLaunch == .simple)
-                        Text("Signature использует нативный переход логотипа. При уменьшении движения переход выполняется без анимации. Настройка повторения применяется при следующем холодном запуске.")
+                        Text(sidText("Приложение доступно сразу. Во время запуска двигается только логотип. VoiceOver и уменьшение движения отключают анимацию.",
+                                     "You can use the app immediately. Only the logo moves at launch. VoiceOver and Reduce Motion disable the animation.",
+                                     "Ilovadan darhol foydalanish mumkin. Faqat logotip harakatlanadi. VoiceOver yoki harakatni kamaytirish yoqilsa, animatsiya o‘chadi."))
                             .font(.footnote)
                             .foregroundStyle(WalletTheme.secondary)
                     }

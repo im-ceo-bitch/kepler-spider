@@ -86,23 +86,57 @@ pub async fn accept<S:TransactionalSession>(messenger:&mut Messenger,engine:&S,l
 /// At most one in-flight fetch per relay/mailbox. The scheduler calls on
 /// reconnect and while foreground/active; no permanent global API dependency.
 #[derive(Default)]
-pub struct Fetches{pending:HashMap<OutboundRequestId,(PeerId,Digest32,String)>,schedule:HashMap<(PeerId,Digest32),Instant>}
+pub struct Fetches {
+    pending: HashMap<OutboundRequestId,(PeerId,Digest32,String)>,
+    schedule: HashMap<(PeerId,Digest32), FetchDelay>,
+    retry_after: std::collections::HashSet<OutboundRequestId>,
+}
+struct FetchDelay { until: Instant, wakeable: bool }
 const FETCH_IDLE:Duration=Duration::from_secs(30);
 const FETCH_BUSY:Duration=Duration::from_secs(5);
 const FETCH_FAILURE:Duration=Duration::from_secs(60);
 impl Fetches{
     pub(crate) fn context(&self,id:OutboundRequestId)->Option<(PeerId,Digest32,String)>{self.pending.get(&id).cloned()}
 
+    /// A wake can race an outstanding read. Do not issue a parallel fetch.
+    /// Bypass an empty result or a transport failure *once* after that read.
+    /// Invalid responses and rejected ciphertext keep their full backoff.
+    pub(crate) fn reconnected(&mut self) {
+        self.schedule.retain(|_, delay| !delay.wakeable);
+        self.retry_after.extend(self.pending.keys().copied());
+    }
+
     pub fn fetch(&mut self,swarm:&mut Swarm<Behaviour>,route:&ReadRoute)->bool{
-        let id=mailbox::mailbox_id(&route.read);let key=(route.relay,id);let now=Instant::now();self.schedule.retain(|_,until|*until>now);if self.schedule.contains_key(&key)||self.pending.len()>=32||self.pending.values().any(|(p,m,_)|*p==route.relay&&*m==id){return false}
+        let id=mailbox::mailbox_id(&route.read);let key=(route.relay,id);let now=Instant::now();self.schedule.retain(|_,delay|delay.until>now);if self.schedule.contains_key(&key)||self.pending.len()>=32||self.pending.values().any(|(p,m,_)|*p==route.relay&&*m==id){return false}
         let request=swarm.behaviour_mut().mailboxes.send_request(&route.relay,Request::Fetch{read:*route.read,limit:mailbox::FETCH_LIMIT});self.pending.insert(request,(route.relay,id,route.conversation.clone()));true
     }
     pub fn response(&mut self,remote:PeerId,request:OutboundRequestId,route:&ReadRoute,response:Response)->Result<Vec<Packet>,String>{
-        let Some((peer,id,scope))=self.pending.remove(&request)else{return Err("unexpected fetch response".into())};self.schedule.insert((peer,id),Instant::now()+FETCH_FAILURE);if peer!=remote||peer!=route.relay||id!=mailbox::mailbox_id(&route.read)||scope!=route.conversation{return Err("fetch context mismatch".into())}
-        let Response::Packets{items}=response else{return Err("fetch rejected".into())};if items.len()>mailbox::FETCH_LIMIT as usize{return Err("oversized fetch response".into())}for p in &items{p.frame.validate()?;if mailbox::packet_id(&id,&p.frame)!=p.id{return Err("invalid packet id".into())}}self.schedule.insert((peer,id),Instant::now()+if items.is_empty(){FETCH_IDLE}else{FETCH_BUSY});Ok(items)
+        let Some((peer,id,scope))=self.pending.remove(&request)else{return Err("unexpected fetch response".into())};
+        let retry = self.retry_after.remove(&request);
+        self.schedule.insert((peer,id), FetchDelay { until: Instant::now()+FETCH_FAILURE, wakeable: false });
+        if peer!=remote||peer!=route.relay||id!=mailbox::mailbox_id(&route.read)||scope!=route.conversation{return Err("fetch context mismatch".into())}
+        let Response::Packets{items}=response else{return Err("fetch rejected".into())};
+        if items.len()>mailbox::FETCH_LIMIT as usize{return Err("oversized fetch response".into())}
+        for p in &items{p.frame.validate()?;if mailbox::packet_id(&id,&p.frame)!=p.id{return Err("invalid packet id".into())}}
+        if retry && items.is_empty() {
+            self.schedule.remove(&(peer,id));
+        } else {
+            let delay = if items.is_empty() { FETCH_IDLE } else { FETCH_BUSY };
+            self.schedule.insert((peer,id), FetchDelay { until: Instant::now()+delay, wakeable: true });
+        }
+        Ok(items)
     }
-    pub fn failure(&mut self,id:OutboundRequestId){if let Some((peer,box_id,_))=self.pending.remove(&id){self.schedule.insert((peer,box_id),Instant::now()+FETCH_FAILURE);}}
-    pub fn slow_down(&mut self,route:&ReadRoute){self.schedule.insert((route.relay,mailbox::mailbox_id(&route.read)),Instant::now()+FETCH_FAILURE);}
+    pub fn failure(&mut self,id:OutboundRequestId){
+        if let Some((peer,box_id,_))=self.pending.remove(&id){
+            if !self.retry_after.remove(&id) {
+                self.schedule.insert((peer,box_id), FetchDelay { until: Instant::now()+FETCH_FAILURE, wakeable: true });
+            }
+        }
+    }
+    pub fn slow_down(&mut self,route:&ReadRoute){
+        self.schedule.insert((route.relay,mailbox::mailbox_id(&route.read)),
+                             FetchDelay { until: Instant::now()+FETCH_FAILURE, wakeable: false });
+    }
 
 }
 
@@ -119,6 +153,46 @@ mod scheduling_tests {
         let id=*fetches.pending.keys().next().unwrap();assert!(fetches.response(relay,id,&route,Response::Packets{items:vec![]}).unwrap().is_empty());assert!(!fetches.fetch(&mut swarm,&route));
         fetches.schedule.clear();assert!(fetches.fetch(&mut swarm,&route));let id=*fetches.pending.keys().next().unwrap();fetches.failure(id);assert!(!fetches.fetch(&mut swarm,&route));
     }
+    #[tokio::test]
+    async fn network_reconnected_never_duplicates_a_fetch_or_bypasses_rejection() {
+        let mut swarm=crate::transport::build(identity::Keypair::generate_ed25519()).unwrap();
+        let relay=peer();
+        let route=ReadRoute{relay,read:Zeroizing::new([9;32]),conversation:"scope".into()};
+        let mut reads=Fetches::default();
+        let empty = || Response::Packets { items: vec![] };
+        for failed in [true,false] {
+            // Race a wake against an old in-flight fetch. One follow-up
+            // must be eligible even if the old path failed after the wake.
+            assert!(reads.fetch(&mut swarm,&route));
+            let id=*reads.pending.keys().next().unwrap();
+            for _ in 0..12 {
+                reads.reconnected();
+                assert!(!reads.fetch(&mut swarm,&route));
+                assert_eq!(reads.pending.len(),1);
+                assert_eq!(reads.retry_after.len(),1);
+            }
+            if failed { reads.failure(id); }
+            else { reads.response(relay,id,&route,empty()).unwrap(); }
+            assert!(reads.retry_after.is_empty());
+            assert!(reads.fetch(&mut swarm,&route));
+            let id=*reads.pending.keys().next().unwrap();
+            if failed { reads.failure(id); }
+            else { reads.response(relay,id,&route,empty()).unwrap(); }
+            assert!(!reads.fetch(&mut swarm,&route));
+            reads.reconnected();
+        }
+        assert!(reads.fetch(&mut swarm,&route));
+        let id=*reads.pending.keys().next().unwrap();
+        reads.reconnected();
+        assert!(reads.response(relay,id,&route,Response::Rejected).is_err());
+        reads.reconnected();
+        assert!(!reads.fetch(&mut swarm,&route));
+        assert!(reads.retry_after.is_empty());
+        reads.slow_down(&route);
+        reads.reconnected();
+        assert!(!reads.fetch(&mut swarm,&route));
+    }
+
     #[tokio::test]
     async fn stored_ack_suppresses_redundant_upload_but_wrong_ack_does_not(){
         let mut swarm=crate::transport::build(identity::Keypair::generate_ed25519()).unwrap();let relay=peer();

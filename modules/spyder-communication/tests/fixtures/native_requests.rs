@@ -1,0 +1,783 @@
+//! Two independent native hosts with a signed names registry, real Signal
+//! sessions and loopback QUIC. The receiver never searches or installs the sender.
+use super::*;
+use libp2p::identity::Keypair;
+use rand09::TryRngCore as _;
+use serde_json::{json, Value};
+use spider_chain::identity::commitment::NAME_CHAIN_ID;
+use spyder_communication::native_host::{
+    spyder_comm_host_close_v1, spyder_comm_host_command_v1, spyder_comm_host_open_v1, NativeHost,
+};
+use std::{
+    ffi::c_void,
+    net::UdpSocket,
+    sync::Mutex,
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+struct Device {
+    name: &'static str,
+    root: SigningKey,
+    controller: SigningKey,
+    device: SigningKey,
+    transport: Keypair,
+    signal: libsignal_protocol::IdentityKeyPair,
+    database_key: [u8; 32],
+    checkpoint: Mutex<Option<Value>>,
+}
+
+impl Device {
+    fn new(name: &'static str, seed: u8) -> Self {
+        Self {
+            name,
+            root: sk(seed),
+            controller: sk(seed + 1),
+            device: sk(seed + 2),
+            transport: Keypair::generate_ed25519(),
+            signal: libsignal_protocol::IdentityKeyPair::generate(
+                &mut rand09::rngs::OsRng.unwrap_err(),
+            ),
+            database_key: [seed; 32],
+            checkpoint: Mutex::new(None),
+        }
+    }
+    fn id(&self) -> String {
+        public_key(&self.root)
+    }
+    fn peer(&self) -> String {
+        self.transport.public().to_peer_id().to_string()
+    }
+    fn claim(&self, reg: &IdentityRegistry) -> SignedOperation {
+        let payload = Payload {
+            version: VERSION,
+            chain_id: reg.chain_id().into(),
+            genesis_hash: reg.genesis_hash().into(),
+            identity_id: self.id(),
+            sequence: 2,
+            valid_from: reg.height() + 1,
+            valid_until: reg.height() + 10,
+            author_key: public_key(&self.controller),
+            operation: Operation::NameClaim {
+                name: self.name.into(),
+            },
+        };
+        SignedOperation {
+            signature: hex::encode(crypto::sign(
+                &self.controller,
+                &payload.signing_bytes().unwrap(),
+            )),
+            payload,
+            key_proof: None,
+        }
+    }
+    fn signed(&self, registry: &Names) -> SignedBinding {
+        let binding = Binding {
+            chain_id: registry.set.chain_id.clone(),
+            genesis_hash: registry.set.genesis_hash.clone(),
+            identity_id: self.id(),
+            device_key: public_key(&self.device),
+            transport_public_key: hex::encode(
+                self.transport
+                    .public()
+                    .try_into_ed25519()
+                    .unwrap()
+                    .to_bytes(),
+            ),
+            signal_identity: hex::encode(self.signal.identity_key().serialize()),
+            issued_ms: registry.start,
+            expires_ms: registry.start + 300000,
+            suite: SUITE.into(),
+        };
+        SignedBinding {
+            signature: hex::encode(
+                self.device
+                    .sign(&binding.signing_bytes().unwrap())
+                    .to_bytes(),
+            ),
+            binding,
+        }
+    }
+}
+
+struct Names {
+    dir: Scratch,
+    set: ValidatorSet,
+    start: u64,
+    evidence: Vec<String>,
+    ledger: Ledger,
+    keys: Vec<SigningKey>,
+}
+
+impl Names {
+    fn new(a: &Device, b: &Device) -> Self {
+        let dir = Scratch::new();
+        let start = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+            - 1000;
+        let ledger = Ledger::from_genesis(genesis(NAME_CHAIN_ID)).unwrap();
+        let keys: Vec<_> = (71..75).map(sk).collect();
+        let set = ValidatorSet::new(
+            ledger.chain_id.clone(),
+            ledger.genesis_hash.clone(),
+            keys.iter()
+                .map(|k| Validator {
+                    public_key: public_key(k),
+                    power: 1,
+                })
+                .collect(),
+        )
+        .unwrap();
+        let mut registry = Self {
+            dir,
+            set,
+            start,
+            ledger,
+            keys,
+            evidence: vec![],
+        };
+        for step in 0..3 {
+            let reg = registry.ledger.identity_registry().unwrap();
+            let operations = [a, b]
+                .into_iter()
+                .map(|d| match step {
+                    0 => register(reg, &d.root, &d.controller),
+                    1 => pair(reg, &d.root, &d.controller, &d.device),
+                    _ => d.claim(reg),
+                })
+                .collect();
+            registry.advance(operations);
+        }
+        registry
+    }
+    fn advance(&mut self, operations: Vec<SignedOperation>) {
+        let timestamp = self.start + self.evidence.len() as u64;
+        let block = self
+            .ledger
+            .make_block_with_identity(vec![], operations, timestamp)
+            .unwrap();
+        let proof = evidence(&self.dir, &self.ledger, &self.set, &self.keys, block);
+        self.evidence.push(String::from_utf8(wire(&proof)).unwrap());
+        self.ledger.apply_block(proof.proposal.block).unwrap();
+    }
+    fn snapshot(&self) -> String {
+        String::from_utf8(
+            self.ledger
+                .identity_registry()
+                .unwrap()
+                .snapshot_bytes()
+                .unwrap(),
+        )
+        .unwrap()
+    }
+}
+
+unsafe extern "C" fn persist(context: *mut c_void, data: *const u8, len: usize) -> i32 {
+    // The host lifetime is bounded by its Device reference. Retain the
+    // checkpoint outside the database to exercise native resume on reopen.
+    let state = unsafe { &*context.cast::<Mutex<Option<Value>>>() };
+    let Ok(value) = serde_json::from_slice(unsafe { std::slice::from_raw_parts(data, len) }) else {
+        return 0;
+    };
+    let Ok(mut slot) = state.lock() else { return 0 };
+    *slot = Some(value);
+    1
+}
+
+struct Host<'a> {
+    host: *mut NativeHost,
+    device: &'a Device,
+    buffer: Vec<u8>,
+}
+
+impl Drop for Host<'_> {
+    fn drop(&mut self) {
+        unsafe { spyder_comm_host_close_v1(self.host) }
+    }
+}
+
+impl<'a> Host<'a> {
+    fn open(registry: &'a Names, device: &'a Device) -> Self {
+        let checkpoint = device.checkpoint.lock().unwrap().clone();
+        let config = serde_json::to_vec(&json!({
+            "anchor":anchor(&registry.set),"validators":registry.set,"checkpoint":checkpoint,
+            "database":registry.dir.0.join(format!("{}.sqlite",device.name)),
+            "max_age_ms":300000,"max_future_ms":1000,"min_height":0
+        }))
+        .unwrap();
+        let transport = device.transport.to_protobuf_encoding().unwrap();
+        let host = unsafe {
+            spyder_comm_host_open_v1(
+                config.as_ptr(),
+                config.len(),
+                device.database_key.as_ptr(),
+                transport.as_ptr(),
+                transport.len(),
+                Some(persist),
+                std::ptr::from_ref(&device.checkpoint).cast_mut().cast(),
+            )
+        };
+        assert!(!host.is_null());
+        let mut h = Self {
+            host,
+            device,
+            buffer: vec![0; 4 * 1024 * 1024],
+        };
+        let height = checkpoint
+            .as_ref()
+            .map_or(0, |c| c["height"].as_u64().unwrap() as usize);
+        let evidence = &registry.evidence[height..];
+        h.call(json!({"op":"update_chain","evidence":evidence,"snapshot":registry.snapshot()}));
+        h.call(
+            json!({"op":"install_local","identity":device.id(),"signed":device.signed(registry)}),
+        );
+        h.call(
+            json!({"op":"prepare_signal","identity_key":hex::encode(device.signal.serialize())}),
+        );
+        h
+    }
+    fn invoke(&mut self, command: &Value) -> Value {
+        let data = serde_json::to_vec(command).unwrap();
+        let n = unsafe {
+            spyder_comm_host_command_v1(
+                self.host,
+                data.as_ptr(),
+                data.len(),
+                self.buffer.as_mut_ptr(),
+                self.buffer.len(),
+            )
+        };
+        assert!(n > 0, "host FFI failed for {}", command["op"]);
+        serde_json::from_slice(&self.buffer[..n as usize]).unwrap()
+    }
+    fn call(&mut self, command: Value) -> Value {
+        let mut reply = self.invoke(&command);
+        assert_eq!(
+            reply["ok"], true,
+            "rejected {} on {}",
+            command["op"], self.device.name
+        );
+        reply["value"].take()
+    }
+    fn wait(&mut self, command: Value, done: impl Fn(&Value) -> bool) -> Value {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let value = self.call(command.clone());
+            if done(&value) {
+                return value;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for {} on {}",
+                command["op"],
+                self.device.name
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+    fn listen(&mut self) -> String {
+        let port = UdpSocket::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let address = format!("/ip4/127.0.0.1/udp/{port}/quic-v1");
+        self.call(json!({"op":"listen","address":address}));
+        address
+    }
+}
+
+struct Delivery<'a> {
+    alice: Host<'a>,
+    boris: Host<'a>,
+    rows: Value,
+    receipt: Value,
+}
+
+fn first_delivery<'a>(registry: &'a Names, a: &'a Device, b: &'a Device) -> Delivery<'a> {
+    let mut alice = Host::open(registry, a);
+    let mut boris = Host::open(registry, b);
+    let address = boris.listen();
+    let peer = alice.call(
+        json!({"op":"install_peer","name":b.name,"identity":b.id(),"signed":b.signed(registry)}),
+    );
+    assert_eq!(peer, b.peer());
+    alice.call(json!({"op":"address","peer":peer,"address":address}));
+    alice.wait(
+        json!({"op":"ensure_session","peer":peer,"local_name":a.name}),
+        |state| {
+            assert_ne!(state, "rejected");
+            state == "ready"
+        },
+    );
+    let requests = json!({"op":"message_requests"});
+    assert_eq!(
+        boris.call(requests.clone()),
+        json!([]),
+        "a prekey is not a message"
+    );
+    let send = json!({"op":"send","peer":peer,"text":"Привет!","client_id":"01".repeat(16)});
+    let receipt = alice.call(send.clone());
+    assert_eq!(receipt["committed"], true);
+    assert_eq!(
+        alice.call(send),
+        receipt,
+        "a retry must preserve the original event"
+    );
+    let rows = boris.wait(requests.clone(), |v| {
+        v.as_array().is_some_and(|rows| !rows.is_empty())
+    });
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+    let handle = &rows[0]["handle"];
+    assert!(!handle.as_str().unwrap().is_empty());
+    assert_eq!(
+        rows,
+        json!([{"identity":a.id(),"name":a.name,"peer":a.peer(),"handle":handle,"active":true}])
+    );
+    assert_eq!(
+        boris.call(json!({"op":"message_requests","known":[a.id()]})),
+        json!([])
+    );
+    assert_eq!(
+        boris.call(requests.clone()),
+        rows,
+        "filtering should not discard a pending request"
+    );
+    assert_eq!(alice.call(requests), json!([]));
+    Delivery {
+        alice,
+        boris,
+        rows,
+        receipt,
+    }
+}
+
+fn answer(alice: &mut Host<'_>, boris: &mut Host<'_>) {
+    let answer = boris.call(
+        json!({"op":"send","peer":alice.device.peer(),"text":"Салам!","client_id":"02".repeat(16)}),
+    );
+    assert_eq!(answer["committed"], true);
+    let received = alice.wait(
+        json!({"op":"history","peer":boris.device.peer(),"limit":2}),
+        |v| v["items"].as_array().is_some_and(|r| r.len() == 2),
+    );
+    assert!(received["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["id"] == answer["id"]
+            && row["text"] == "Салам!"
+            && row["outgoing"] == false));
+}
+
+fn request_flow(decision: &str, restart: bool) {
+    let a = Device::new("alice", 31);
+    let b = Device::new("boris", 41);
+    let registry = Names::new(&a, &b);
+    let Delivery {
+        mut alice,
+        mut boris,
+        rows,
+        receipt,
+    } = first_delivery(&registry, &a, &b);
+    let handle = &rows[0]["handle"];
+    let requests = json!({"op":"message_requests"});
+    if restart {
+        drop(boris);
+        assert!(b.checkpoint.lock().unwrap().is_some());
+        boris = Host::open(&registry, &b);
+        assert_eq!(
+            boris.call(requests.clone()),
+            rows,
+            "restore without reverse lookup"
+        );
+    }
+    let page = boris.call(json!({"op":"history_local","handle":handle,"limit":2}));
+    assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    assert_eq!(page["items"][0]["id"], receipt["id"]);
+    assert_eq!(page["items"][0]["text"], "Привет!");
+    assert_eq!(page["items"][0]["local_read"], false);
+    let mut resolve =
+        json!({"op":"resolve_request","peer":a.peer(),"handle":handle,"decision":decision});
+    let mut mismatched = resolve.clone();
+    mismatched["peer"] = json!(b.peer());
+    assert_eq!(boris.invoke(&mismatched)["ok"], false);
+    assert_eq!(boris.call(requests.clone()), rows);
+    assert_eq!(boris.call(resolve.clone()), Value::Null);
+    assert_eq!(boris.call(resolve.clone()), Value::Null);
+    resolve["decision"] = json!(if decision == "accept" {
+        "block"
+    } else {
+        "accept"
+    });
+    assert_eq!(boris.invoke(&resolve)["ok"], false);
+    assert_eq!(boris.call(requests.clone()), json!([]));
+    let state = boris.call(json!({"op":"local_chat_state","handle":handle}));
+    assert_eq!(state["privacy"]["blocked"], decision == "block");
+    if decision == "accept" {
+        if restart {
+            // A new process has no live socket from the first exchange.
+            // Supply a route *only* after the verified sender was accepted.
+            // There is still no install_peer or name search on this side.
+            let hint = alice.listen();
+            boris.call(json!({"op":"address","peer":a.peer(),"address":hint}));
+        }
+        answer(&mut alice, &mut boris);
+    }
+    drop(boris);
+    let mut reopened = Host::open(&registry, &b);
+    assert_eq!(reopened.call(requests), json!([]));
+    let state = reopened.call(json!({"op":"local_chat_state","handle":handle}));
+    assert_eq!(state["privacy"]["blocked"], decision == "block");
+    if decision == "block" {
+        let rejected = reopened.invoke(
+            &json!({"op":"resolve_request","peer":a.peer(),"handle":handle,"decision":"accept"}),
+        );
+        assert_eq!(
+            rejected["ok"], false,
+            "a duplicate action cannot bypass blocking"
+        );
+    }
+}
+
+#[test]
+fn composer_command_reconciles_lost_callback_without_sending_twice() {
+    let a = Device::new("alice", 51);
+    let b = Device::new("boris", 61);
+    let registry = Names::new(&a, &b);
+    let Delivery { mut alice, mut boris, rows, receipt } = first_delivery(&registry, &a, &b);
+    let handle = alice.call(json!({"op":"conversation","peer":b.peer()}));
+    let client = "12345678-1234-1234-1234-123456789abc";
+    let body = "Подтверждаю";
+    let stage = json!({"op":"composer_draft","peer":b.peer(),"handle":handle,"client_id":client,
+                       "text":body,"reply_to":receipt["id"],"check_only":false});
+    let mut check = stage.clone();
+    check["check_only"] = json!(true);
+    let commit = json!({"op":"send","peer":b.peer(),"composer_handle":handle,"client_id":client,
+                        "text":body,"reply_to":receipt["id"]});
+    let state = json!({"op":"local_chat_state","handle":handle});
+    assert!(alice.call(check.clone())["id"].is_null());
+    assert_eq!(alice.call(state.clone())["draft"], "");
+    assert_eq!(alice.invoke(&commit)["ok"], false);
+    let mut invalid = stage.clone();
+    invalid["handle"] = rows[0]["handle"].clone();
+    assert_eq!(alice.invoke(&invalid)["ok"], false);
+    let prepared = alice.call(stage.clone());
+    assert_eq!(prepared["handle"], handle);
+    assert_eq!(prepared["state"]["draft_client_id"], client);
+    assert_eq!(prepared["state"]["privacy"]["blocked"], false);
+    let mut changed = commit.clone();
+    changed["reply_to"] = Value::Null;
+    assert_eq!(alice.invoke(&changed)["ok"], false);
+    let response = alice.call(commit.clone());
+    assert_eq!(response["committed"], true);
+    let observed = alice.call(check.clone());
+    assert_eq!(observed["id"], response["id"]);
+    assert!(observed["state"]["draft_client_id"].is_null());
+    assert_eq!(observed["state"]["draft"], "");
+    // A repeated native call must return the first event even after the
+    // composer has already moved on to another draft.
+    alice.call(json!({"op":"change_local_chat","handle":handle,
+                      "change":{"kind":"draft","text":"Следующее","reply":null}}));
+    assert_eq!(alice.call(stage)["id"], response["id"]);
+    assert_eq!(alice.call(commit), response);
+    assert_eq!(alice.call(state.clone())["draft"], "Следующее");
+    check["text"] = json!("Подтверждаю!");
+    assert_eq!(alice.invoke(&check)["ok"], false);
+    let incoming = json!({"op":"history_local","handle":rows[0]["handle"],"limit":8});
+    let page = boris.wait(incoming, |p| p["items"].as_array().is_some_and(|items| items.len() >= 2));
+    assert_eq!(page["items"].as_array().unwrap().len(), 2);
+    assert_eq!(page["items"][0]["id"], response["id"]);
+    assert_eq!(page["items"][0]["reply_to"], receipt["id"]);
+    assert_eq!(page["items"][0]["text"], body);
+    let outgoing = alice.wait(json!({"op":"history","peer":b.peer(),"limit":8}),
+                              |p| p["items"][0]["status"] == "delivered");
+    assert_eq!(outgoing["items"].as_array().unwrap().len(), 2);
+    let forwarded = json!({"op":"send","peer":b.peer(),"client_id":"3a".repeat(16),
+                           "text":"Следующее","keep_draft":true});
+    let mut invalid = forwarded.clone();
+    invalid["composer_handle"] = handle;
+    assert_eq!(alice.invoke(&invalid)["ok"], false);
+    assert_eq!(alice.call(forwarded)["committed"], true);
+    assert_eq!(alice.call(state)["draft"], "Следующее");
+}
+
+#[test]
+fn first_message_and_reply_without_reverse_search() {
+    request_flow("accept", false);
+}
+#[test]
+fn after_restart_the_same_verified_request_can_be_accepted_and_answered() {
+    request_flow("accept", true);
+}
+#[test]
+fn unseen_request_survives_restart_and_can_be_declined() {
+    request_flow("decline", true);
+}
+#[test]
+fn blocking_a_request_persists_across_restarts() {
+    request_flow("block", true);
+}
+
+#[test]
+fn recovery_revokes_a_pending_sender_before_resume() {
+    let a = Device::new("alice", 31);
+    let b = Device::new("boris", 41);
+    let mut registry = Names::new(&a, &b);
+    let rows = first_delivery(&registry, &a, &b).rows;
+    let handle = &rows[0]["handle"];
+
+    // Both hosts are offline. The next finalized checkpoint revokes all of
+    // Alice's devices while her old signed binding is still within its TTL.
+    let recovery = recover_all(
+        registry.ledger.identity_registry().unwrap(),
+        &a.root,
+        &sk(60),
+        10,
+    )
+    .unwrap();
+    registry.advance(vec![recovery]);
+    let mut boris = Host::open(&registry, &b);
+    assert_eq!(boris.call(json!({"op":"chain_height"})), 4);
+    assert_eq!(boris.call(json!({"op":"message_requests"})), json!([]));
+    let accept =
+        json!({"op":"resolve_request","peer":a.peer(),"handle":handle,"decision":"accept"});
+    assert_eq!(boris.invoke(&accept)["ok"], false);
+    assert_eq!(
+        boris.invoke(&json!({"op":"conversation","peer":a.peer()}))["ok"],
+        false
+    );
+}
+
+#[test]
+fn replying_from_a_known_chat_clears_the_request_without_a_second_decision() {
+    let a = Device::new("alice", 31);
+    let b = Device::new("boris", 41);
+    let registry = Names::new(&a, &b);
+    let Delivery {
+        mut alice,
+        mut boris,
+        rows,
+        ..
+    } = first_delivery(&registry, &a, &b);
+    assert_eq!(
+        boris.call(json!({"op":"message_requests","known":[a.id()]})),
+        json!([])
+    );
+    answer(&mut alice, &mut boris);
+    assert_eq!(boris.call(json!({"op":"message_requests"})), json!([]));
+    let stale = json!({"op":"resolve_request","peer":a.peer(),"handle":rows[0]["handle"],"decision":"block"});
+    assert_eq!(boris.invoke(&stale)["ok"], false);
+    drop(boris);
+    let mut reopened = Host::open(&registry, &b);
+    assert_eq!(reopened.call(json!({"op":"message_requests"})), json!([]));
+}
+
+#[test]
+fn inbox_stamps_are_local_and_follow_visible_journal_changes() {
+    let a = Device::new("alice", 51);
+    let b = Device::new("boris", 61);
+    let registry = Names::new(&a, &b);
+    let Delivery { mut alice, mut boris, rows, receipt } = first_delivery(&registry, &a, &b);
+    let handle = &rows[0]["handle"];
+    let target = json!({"peer":a.peer(), "handle":handle});
+    let stamps = json!({"op":"inbox_stamps","targets":[target]});
+    let first = boris.call(stamps.clone());
+    assert_eq!(first[0]["handle"], *handle);
+    assert_eq!(first[0].as_object().unwrap().len(), 5);
+    let before = first[0]["version"].as_u64().unwrap();
+    assert!(before > 0);
+    assert_eq!(boris.call(stamps.clone()), first);
+    for targets in [
+        json!([target,target]),
+        json!([{"peer":a.peer(),"handle":"f".repeat(64)}]),
+        json!([{"peer":a.peer(),"handle":handle,"read":true}]),
+        json!(vec![target.clone(); 129]),
+    ] {
+        assert_eq!(boris.invoke(&json!({"op":"inbox_stamps","targets":targets}))["ok"], false);
+    }
+    let local = json!({"op":"history_local","handle":handle,"limit":1});
+    assert_eq!(boris.call(local.clone())["items"][0]["local_read"], false);
+    boris.call(json!({"op":"change_local_chat","handle":handle,"change":{"kind":"draft","text":"draft","reply":null}}));
+    assert_eq!(boris.call(stamps.clone()), first);
+    boris.call(json!({"op":"resolve_request","peer":a.peer(),"handle":handle,"decision":"accept"}));
+    boris.call(json!({"op":"mark_read","peer":a.peer(),"id":receipt["id"]}));
+    let read = boris.call(stamps.clone())[0]["version"].as_u64().unwrap();
+    assert!(read > before);
+    assert_eq!(boris.call(local.clone())["items"][0]["local_read"], true);
+    boris.call(json!({"op":"hide_message","handle":handle,"id":receipt["id"]}));
+    let hidden = boris.call(stamps.clone())[0]["version"].as_u64().unwrap();
+    assert!(hidden > read);
+    assert_eq!(boris.call(local)["items"], json!([]));
+    answer(&mut alice, &mut boris);
+    assert!(boris.call(stamps)[0]["version"].as_u64().unwrap() > hidden);
+}
+
+#[test]
+fn offline_commit_reopens_and_redials_after_a_failed_endpoint_once() {
+    let a = Device::new("alice", 51);
+    let b = Device::new("boris", 61);
+    let registry = Names::new(&a, &b);
+    let Delivery { mut alice, boris, rows, .. } = first_delivery(&registry, &a, &b);
+    let outgoing = json!({"op":"history","peer":b.peer(),"limit":8});
+    alice.wait(outgoing.clone(), |p| p["items"][0]["status"] == "delivered");
+    drop(boris);
+    drop(alice);
+
+    // Sender offline, with no address hints. Persist a new message after
+    // restoring an existing Signal session. Then stop both OS threads.
+    let install = json!({"op":"install_peer","name":b.name,"identity":b.id(),"signed":b.signed(&registry)});
+    let send = json!({"op":"send","peer":b.peer(),"text":"Когда вернёшься","client_id":"ab".repeat(16)});
+    let mut alice = Host::open(&registry, &a);
+    alice.call(install.clone());
+    let committed = alice.call(send.clone());
+    assert_eq!(committed["committed"], true);
+    assert_eq!(alice.call(outgoing.clone())["items"][0]["status"], "queued");
+    drop(alice);
+
+    // A single address hint supplied before a refused TCP dial. libp2p
+    // evicts it on failure. Do not install or supply the address again.
+    let mut alice = Host::open(&registry, &a);
+    alice.call(install);
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let address = format!("/ip4/127.0.0.1/tcp/{port}");
+    alice.call(json!({"op":"address","peer":b.peer(),"address":address}));
+    let before = alice.call(json!({"op":"changes"})).as_u64().unwrap();
+    assert_eq!(alice.call(send.clone()), committed);
+    alice.wait(json!({"op":"changes"}), |v| v.as_u64().unwrap() >= before+2);
+    assert_eq!(alice.call(outgoing.clone())["items"][0]["status"], "queued");
+
+    let mut boris = Host::open(&registry, &b);
+    boris.call(json!({"op":"listen","address":address}));
+    let wake = json!({"op":"network_reconnected"});
+    assert_eq!(alice.invoke(&json!({"op":"network_reconnected","peer":b.peer()}))["ok"],false);
+    for _ in 0..12 { assert_eq!(alice.call(wake.clone()), Value::Null); }
+    let incoming = json!({"op":"history_local","handle":rows[0]["handle"],"limit":8});
+    let page = boris.wait(incoming.clone(), |p| p["items"].as_array().unwrap().len() >= 2);
+    assert_eq!(page["items"].as_array().unwrap().len(),2);
+    assert_eq!(page["items"][0]["id"],committed["id"]);
+    assert_eq!(page["items"][0]["local_read"],false);
+    alice.wait(outgoing.clone(), |p| p["items"][0]["status"] == "delivered");
+    assert_eq!(alice.call(send),committed);
+    boris.call(json!({"op":"mark_read","peer":a.peer(),"id":committed["id"]}));
+    let page=alice.wait(outgoing, |p| p["items"][0]["status"] == "read");
+    assert_eq!(page["items"].as_array().unwrap().len(),2);
+    assert_eq!(boris.call(incoming)["items"].as_array().unwrap().len(),2);
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn mailbox_wake_fetches_committed_ciphertext_without_faking_a_receipt() {
+    use futures::StreamExt;
+    use libp2p::{
+        request_response::{Event, Message, ProtocolSupport},
+        swarm::SwarmEvent, SwarmBuilder,
+    };
+    use spyder_communication::{
+        mailbox::{self, Capabilities, MailboxStore, Response},
+        mailbox_transport,
+    };
+
+    // A real loopback node and two native hosts. Only this trusted test
+    // operator provisions the directional capabilities.
+    let mut node = SwarmBuilder::with_new_identity()
+        .with_tokio()
+        .with_quic()
+        .with_behaviour(|_| mailbox_transport::behaviour(ProtocolSupport::Inbound))
+        .unwrap()
+        .build();
+    let relay = node.local_peer_id().to_string();
+    node.listen_on("/ip4/127.0.0.1/udp/0/quic-v1".parse().unwrap()).unwrap();
+    let address = tokio::time::timeout(Duration::from_secs(5),async {
+        loop {
+            if let SwarmEvent::NewListenAddr { address, .. } = node.select_next_some().await {
+                break format!("{address}/p2p/{relay}");
+            }
+        }
+    }).await.unwrap();
+    let mut store = MailboxStore::open(std::path::Path::new(":memory:"), &[9;32]).unwrap();
+    let caps = Capabilities::generate().unwrap();
+    store.register_batch_local(&[(*caps.read,mailbox::write_hash(&caps.write))], &[9;32],100).unwrap();
+    let (events, rx) = std::sync::mpsc::channel();
+    let service = tokio::spawn(async move {
+        while let Some(event) = node.next().await {
+            if let SwarmEvent::Behaviour(Event::Message {
+                message: Message::Request { request, channel, .. }, ..
+            }) = event {
+                let response = store.handle_network(request, 101).unwrap();
+                let stage = match &response {
+                    Response::Stored{..} => "stored",
+                    Response::Packets{items} if items.is_empty() => "empty",
+                    Response::Packets{items} if items.len()==1 => "fetched",
+                    Response::Deleted => "deleted",
+                    _ => panic!("unexpected mailbox response")
+                };
+                node.behaviour_mut().send_response(channel,response).unwrap();
+                if events.send(stage).is_err() { break; }
+            }
+        }
+    });
+    let next = || rx.recv_timeout(Duration::from_secs(12)).unwrap();
+
+    let a = Device::new("alice", 51);
+    let b = Device::new("boris", 61);
+    let registry = Names::new(&a, &b);
+    let Delivery { mut alice, boris, rows, .. } = first_delivery(&registry, &a, &b);
+    let outgoing = json!({"op":"history","peer":b.peer(),"limit":8});
+    alice.wait(outgoing.clone(), |p| p["items"][0]["status"] == "delivered");
+    drop(alice);
+    drop(boris);
+
+    // After restart neither side has a live route to the other. The
+    // receiver's first mailbox poll sees nothing and enters the idle delay.
+    let mut boris = Host::open(&registry,&b);
+    let routes = json!([{"relay":relay,"address":address}]);
+    boris.call(json!({"op":"import_mailbox_plan","plan":{
+        "owner":b.peer(),"peer":a.peer(),"addresses":routes,
+        "read":[{"relay":relay,"read":hex::encode(*caps.read)}],"write":[]
+    }}));
+    assert_eq!(next(),"empty");
+    let mut alice = Host::open(&registry,&a);
+    alice.call(json!({"op":"install_peer","name":b.name,"identity":b.id(),"signed":b.signed(&registry)}));
+    alice.call(json!({"op":"import_mailbox_plan","plan":{
+        "owner":a.peer(),"peer":b.peer(),"addresses":routes,"read":[],
+        "write":[{"relay":relay,"mailbox":hex::encode(caps.id()),"write":hex::encode(*caps.write)}]
+    }}));
+    let send = json!({"op":"send","peer":b.peer(),"text":"offline relay","client_id":"ee".repeat(16)});
+    let committed = alice.call(send);
+    assert_eq!(next(),"stored");
+    let sender_history=alice.call(outgoing.clone());
+    assert_eq!(sender_history["items"][0]["id"],committed["id"]);
+    assert_eq!(sender_history["items"][0]["status"],"queued");
+    drop(alice);
+
+    let incoming = json!({"op":"history_local","handle":rows[0]["handle"],"limit":8});
+    assert_eq!(boris.call(incoming.clone())["items"].as_array().unwrap().len(),1);
+    boris.call(json!({"op":"network_reconnected"}));
+    assert_eq!(next(),"fetched");
+    assert_eq!(next(),"deleted");
+    let received=boris.call(incoming.clone());
+    assert_eq!(received["items"][0]["id"],committed["id"]);
+    assert_eq!(received["items"][0]["text"],"offline relay");
+    assert_eq!(received["items"][0]["local_read"],false);
+    assert_eq!(received["items"].as_array().unwrap().len(),2);
+    drop(boris);
+
+    // The sealed route must survive a receiver restart. No packet remains.
+    let mut boris = Host::open(&registry,&b);
+    assert_eq!(boris.call(incoming),received);
+    assert_eq!(next(),"empty");
+
+    // Only the authentic recipient can advance the sender's status. A live
+    // retry of the same committed frame must not append a second copy.
+    let listen = boris.listen();
+    let mut alice = Host::open(&registry,&a);
+    alice.call(json!({"op":"install_peer","name":b.name,"identity":b.id(),"signed":b.signed(&registry)}));
+    alice.call(json!({"op":"address","peer":b.peer(),"address":listen}));
+    alice.call(json!({"op":"network_reconnected"}));
+    alice.wait(outgoing, |page| page["items"][0]["status"] == "delivered");
+    let page=boris.call(json!({"op":"history_local","handle":rows[0]["handle"],"limit":8}));
+    assert_eq!(page["items"].as_array().unwrap().len(),2);
+    service.abort();
+}

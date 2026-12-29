@@ -36,11 +36,15 @@ impl Bundle {
     fn decode(&self)->R<sig::PreKeyBundle>{if self.id==0||self.registration==0||self.registration>16383{return Err("invalid bundle IDs".into())}sig::PreKeyBundle::new(self.registration,sig::DeviceId::new(1).map_err(signal_err)?,Some((self.id.into(),sig::PublicKey::deserialize(&unhex(&self.one,33)?).map_err(signal_err)?)),self.id.into(),sig::PublicKey::deserialize(&unhex(&self.signed,33)?).map_err(signal_err)?,unhex(&self.signed_signature,64)?,self.id.into(),sig::kem::PublicKey::deserialize(&unhex(&self.kyber,2048)?).map_err(signal_err)?,unhex(&self.kyber_signature,64)?,sig::IdentityKey::decode(&unhex(&self.identity,33)?).map_err(signal_err)?).map_err(signal_err)}
 }
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InboxTarget { peer: String, handle: String }
+#[derive(Deserialize)]
 #[serde(tag="op",rename_all="snake_case",deny_unknown_fields)]
 enum Command {
     UpdateChain { evidence:Vec<String>, snapshot:String },
     FollowChain { evidence:Vec<String> },
     ChainHeight {},
+    NetworkReconnected {},
     InstallLocal { signed:SignedBinding, identity:String },
     PrepareSignal { identity_key:String },
     EnsureSession { peer:String, local_name:String },
@@ -53,9 +57,14 @@ enum Command {
     MailboxAddress { relay:String, address:String },
     ImportMailboxPlan { plan:crate::mailbox_transport::RouteRecord },
     Conversation { peer:String },
+    MessageRequests { #[serde(default)] known:Vec<String> },
+    ResolveRequest { peer:String, handle:String, decision:crate::messaging::requests::Decision },
+    InboxStamps { targets: Vec<InboxTarget> },
     HistoryLocal { handle:String, before:Option<u64>, limit:usize },
     Listen { address:String },
-    Send { peer:String, text:String, client_id:String, #[serde(default)] reply_to:Option<String> },
+    ComposerDraft { peer:String, handle:String, text:String, client_id:String, reply_to:Option<String>, check_only:bool },
+    Send { peer:String, text:String, client_id:String, #[serde(default)] reply_to:Option<String>,
+           #[serde(default)] composer_handle:Option<String>, #[serde(default)] keep_draft:bool },
     EditMessage { peer:String,target:String,text:String,revision:u64,client_id:String },
     ReactMessage { peer:String,target:String,emoji:Option<String>,revision:u64,client_id:String },
     LocalChatState { handle:String },
@@ -84,16 +93,76 @@ fn history_json(items:Vec<crate::messaging::Message>,next:Option<u64>)->Value{
     let items:Vec<_>=items.into_iter().map(|m|json!({"id":m.id,"outgoing":m.outgoing,"text":m.text,"created_ms":m.created_ms,"status":m.status,"local_read":m.local_read,"has_attachment":m.attachment.is_some(),"attachment_info":m.attachment.as_ref().map(|a|json!({"kind":a.kind,"filename":a.filename,"mime":a.mime,"bytes":a.bytes})),"reply_to":m.reply_to,"edit_revision":m.edit_revision,"local_reaction":m.local_reaction,"remote_reaction":m.remote_reaction,"local_reaction_revision":m.local_reaction_revision})).collect();json!({"items":items,"next":next})
 }
 fn peer(s:&str)->R<PeerId>{s.parse().map_err(|_|"invalid peer id".into())}
-struct Host { activity:HashMap<PeerId,((u64,u64),(u64,u64))>, engine:Engine, peers:HashSet<PeerId>, max_age_ms:u64,max_future_ms:u64,min_height:u64, revision:u64, local_signed:Option<SignedBinding>, pending_prekeys:HashMap<OutboundRequestId,PeerId>, failed_prekeys:HashSet<PeerId>, calls:call_host::HostCalls, call_clock:Instant, dispatch_cursor:usize }
+/// Coalesce foreground, path and notification signals. A change inside
+/// the cooldown still gets one trailing pass on the regular timer.
+#[derive(Default)]
+struct NetworkWake {
+    last: Option<Instant>,
+    pending: bool,
+}
+impl NetworkWake {
+    fn take(&mut self, now: Instant) -> bool {
+        if !self.pending || self.last.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_secs(5)) {
+            return false;
+        }
+        self.pending = false;
+        self.last = Some(now);
+        true
+    }
+}
+
+struct Host { activity:HashMap<PeerId,((u64,u64),(u64,u64))>, engine:Engine, peers:HashSet<PeerId>, max_age_ms:u64,max_future_ms:u64,min_height:u64, revision:u64, local_signed:Option<SignedBinding>, pending_prekeys:HashMap<OutboundRequestId,PeerId>, failed_prekeys:HashSet<PeerId>, calls:call_host::HostCalls, call_clock:Instant, dispatch_cursor:usize,
+    wake: NetworkWake, work: std::collections::VecDeque<(PeerId, bool)>,
+}
 impl Host {
     fn policy(&self)->FreshnessPolicy{FreshnessPolicy{now_ms:now(),max_age_ms:self.max_age_ms,max_future_ms:self.max_future_ms,min_height:self.min_height}}
     fn changed(&mut self){self.revision=self.revision.saturating_add(1);}
     fn call_now(&self)->u64{self.call_clock.elapsed().as_millis().min(u64::MAX as u128) as u64}
+    fn recovered_peer(&mut self, peer: PeerId, now_ms: u64) {
+        if self.peers.insert(peer) {
+            // The app may have reported foreground before directory restore.
+            // Leave time for addresses to arrive before the first timer pass.
+            let _ = self.engine.wake_pending(peer, now_ms);
+        }
+    }
+
+    fn schedule_delivery(&mut self, wake: bool) {
+        if wake {
+            self.engine.network_reconnected();
+            self.work.clear();
+        } else {
+            self.engine.maintain_direct_network();
+            if !self.work.is_empty() { return; }
+        }
+        let mut peers: Vec<_> = self.peers.iter().copied().collect();
+        if peers.is_empty() { return; }
+        peers.sort_unstable();
+        let offset = self.dispatch_cursor % peers.len();
+        peers.rotate_left(offset);
+        self.dispatch_cursor = (offset + 1) % peers.len();
+        self.work.extend(peers.into_iter().map(|peer| (peer, wake)));
+    }
+
+    fn drive_delivery(&mut self) {
+        // Yield to commands and network between small batches. Existing
+        // direct/relay limits and the in-flight filters remain authoritative.
+        for _ in 0..8 {
+            let Some((peer, wake)) = self.work.pop_front() else { break };
+            let t = now();
+            if wake { let _ = self.engine.wake_pending(peer, t); }
+            let _ = self.engine.dispatch(peer, t);
+            let _ = self.engine.fetch_mailboxes(peer, t);
+        }
+    }
+
     fn check_calls(&mut self,t:u64){
         let monotonic=self.call_now();self.calls.tick(monotonic);
         if let Some(p)=self.calls.peer(){if self.engine.call_context(p,t).ok().map(|(scope,_)|scope)!=self.calls.current_context(){self.calls.invalidate(EndReason::Failed);}}
     }
     fn incoming(&mut self,p:PeerId,event:Incoming,t:u64){
+        // Durable receive already enqueued the authenticated delivery receipt.
+        // Try it while the live route is hot, without awaiting the next tick.
+        if matches!(&event, Incoming::Content { .. }) { let _ = self.engine.dispatch(p,t); }
         if let Incoming::Activity{ref event,expires_ms}=event {
             if self.peers.contains(&p) && expires_ms>t {
                 let entry=self.activity.entry(p).or_default();
@@ -112,7 +181,15 @@ impl Host {
             Command::UpdateChain{evidence,snapshot}=>{self.engine.update_chain(&evidence.into_iter().map(String::into_bytes).collect::<Vec<_>>(),snapshot.into_bytes(),policy)?;json!(null)},
             Command::FollowChain{evidence}=>json!(self.engine.follow_chain(&evidence.into_iter().map(String::into_bytes).collect::<Vec<_>>(),policy)?),
             Command::ChainHeight {}=>json!(self.engine.chain_height()),
-            Command::InstallLocal{signed,identity}=>{self.engine.install_local(&signed,&identity,DeviceRole::Wallet,policy)?;self.local_signed=Some(signed);json!(null)},
+            Command::NetworkReconnected {} => {
+                self.engine.check_network_owner(policy)?;
+                self.wake.pending = true;
+                if self.wake.take(Instant::now()) { self.schedule_delivery(true); }
+                json!(null)
+            },
+            Command::InstallLocal{signed,identity}=>{self.engine.install_local(&signed,&identity,DeviceRole::Wallet,policy)?;self.local_signed=Some(signed);
+                for p in self.engine.restore_incoming_routes(policy)? { self.recovered_peer(p,t); }
+                json!(null)},
             Command::PrepareSignal{identity_key}=>{let secret=Zeroizing::new(identity_key);let raw=Zeroizing::new(unhex(&secret,512)?);let key=sig::IdentityKeyPair::try_from(raw.as_slice()).map_err(signal_err)?;self.engine.prepare_signal(t,&key)?;json!(null)},
             Command::EnsureSession{peer:p,local_name}=>{
                 let p=peer(&p)?;
@@ -130,15 +207,76 @@ impl Host {
             Command::Search{prefix,limit}=>json!(self.engine.search(&prefix,limit,policy)?),
             Command::Resolve{name}=>json!(self.engine.resolve(&name,policy)?),
             Command::OwnName{identity}=>json!(self.engine.active_name(&identity,policy)?),
-            Command::InstallPeer{name,identity,signed}=>{let p=self.engine.install_named_peer(&name,&identity,&signed,DeviceRole::Wallet,policy)?;self.peers.insert(p);json!(p.to_string())},
+            Command::InstallPeer{name,identity,signed}=>{let p=self.engine.install_named_peer(&name,&identity,&signed,DeviceRole::Wallet,policy)?;self.recovered_peer(p,t);json!(p.to_string())},
             Command::Address{peer:p,address}=>{self.engine.add_direct_address(peer(&p)?,address.parse().map_err(|_|"invalid address")?,t)?;json!(null)},
             Command::ConfigureMailboxes{peer:p,read,write}=>{let p=peer(&p)?;let conversation=self.engine.conversation_handle(p,t)?;if read.len()>3||write.len()>3{return Err("too many mailbox routes".into())}let reads=read.into_iter().map(|r|Ok(crate::mailbox_transport::ReadRoute{relay:peer(&r.relay)?,read:capability(r.read)?,conversation:conversation.clone()})).collect::<R<Vec<_>>>()?;let writes=write.into_iter().map(|r|Ok(crate::mailbox_transport::WriteRoute{relay:peer(&r.relay)?,mailbox:unhex(&r.mailbox,32)?.try_into().map_err(|_|"invalid mailbox")?,write:capability(r.write)?})).collect::<R<Vec<_>>>()?;self.engine.configure_mailboxes(p,reads,writes,t)?;json!(null)},
             Command::ImportMailboxPlan{plan}=>{let p=peer(&plan.peer)?;self.engine.import_mailbox_plan(p,plan,t)?;json!(null)},
             Command::MailboxAddress{relay,address}=>{self.engine.add_mailbox_address(peer(&relay)?,address.parse().map_err(|_|"invalid address")?)?;json!(null)},
+            Command::MessageRequests{known}=>json!(self.engine.message_requests(known,policy)?),
+            Command::ResolveRequest{peer:p,handle,decision}=>{
+                if self.engine.resolve_request(peer(&p)?,&handle,decision,policy)? { self.changed(); }
+                json!(null)
+            },
             Command::Conversation{peer:p}=>json!(self.engine.conversation_handle(peer(&p)?,t)?),
+            // Local-only projection. A temporarily unavailable route may
+            // retain history, but cannot advertise presence or typing.
+            Command::InboxStamps { targets } => {
+                if targets.len() > 128 { return Err("too many inbox targets".into()); }
+                let mut seen = HashSet::new();
+                let mut result = Vec::with_capacity(targets.len());
+                for target in &targets {
+                    let p = peer(&target.peer)?;
+                    if !seen.insert(&target.handle) { return Err("duplicate inbox handle".into()); }
+                    let active = match self.engine.conversation_handle(p,t) {
+                        Ok(h) if h != target.handle => return Err("inbox binding changed".into()),
+                        Ok(_) => true,
+                        Err(_) => false,
+                    };
+                    let prefs = self.engine.local_preferences(&target.handle)?;
+                    let visible = active && !prefs.blocked && prefs.share_activity;
+                    let (typing,online) = self.activity.get(&p).copied().unwrap_or_default();
+                    result.push(json!({
+                        "handle":target.handle, "version":self.engine.history_version(&target.handle),
+                        "muted":prefs.muted, "typing":visible && typing.1>t, "online":visible && online.1>t
+                    }));
+                }
+                json!(result)
+            },
             Command::HistoryLocal{handle,before,limit}=>{let(items,next)=self.engine.history_local(&handle,before,limit.min(32))?;history_json(items,next)},
             Command::Listen{address}=>{self.engine.listen(address.parse().map_err(|_|"invalid address")?)?;json!(null)},
-            Command::Send{peer:p,text,client_id,reply_to}=>{let p=peer(&p)?;let event=self.engine.send_with_client_id(p,Action::Text{text,reply_to},&client_id,t).await?;let _=self.engine.dispatch(p,now());self.changed();json!({"id":event.id,"committed":true})},
+            Command::ComposerDraft { peer:p, handle, text, client_id, reply_to, check_only } => {
+                let (state, id) = self.engine.composer_draft(peer(&p)?, t, &handle,
+                    Action::Text { text, reply_to }, &client_id, check_only)?;
+                let mut state = json!(state);
+                state["privacy"] = json!(self.engine.local_preferences(&handle)?);
+                json!({"handle":handle, "id":id, "state":state})
+            },
+            Command::Send { peer:p, text, client_id, reply_to, composer_handle, keep_draft } => {
+                let p = peer(&p)?;
+                if let Some(handle) = composer_handle {
+                    if keep_draft { return Err("conflicting composer options".into()); }
+                    if self.engine.conversation_handle(p, t)? != handle { return Err("composer route changed".into()); }
+                    let draft = self.engine.local_chat_state(&handle)?;
+                    if draft.draft_client_id.as_ref() != Some(&client_id)
+                        || draft.draft != text || draft.draft_reply != reply_to {
+                        // Only an exact, durable match can acknowledge a late
+                        // duplicate. Never consume or modify the newer draft.
+                        let (_, id) = self.engine.composer_draft(p, t, &handle,
+                            Action::Text { text, reply_to }, &client_id, true)?;
+                        let id = id.ok_or("composer draft changed")?;
+                        return Ok(json!({"id":id, "committed":true}));
+                    }
+                }
+                let action = Action::Text { text, reply_to };
+                let event = if keep_draft {
+                    self.engine.send_independent_text(p, action, &client_id, t).await?
+                } else {
+                    self.engine.send_with_client_id(p, action, &client_id, t).await?
+                };
+                let _ = self.engine.dispatch(p, now());
+                self.changed();
+                json!({"id":event.id,"committed":true})
+            },
             Command::EditMessage{peer:p,target,text,revision,client_id}=>{let p=peer(&p)?;let event=self.engine.send_with_client_id(p,Action::Edit{target,text,revision},&client_id,t).await?;let _=self.engine.dispatch(p,now());self.changed();json!({"id":event.id,"committed":true})},
             Command::ReactMessage{peer:p,target,emoji,revision,client_id}=>{let p=peer(&p)?;let event=self.engine.send_with_client_id(p,Action::Reaction{target,emoji,revision},&client_id,t).await?;let _=self.engine.dispatch(p,now());self.changed();json!({"id":event.id,"committed":true})},
             Command::PeerActivity{peer:p}=>{let p=peer(&p)?;let handle=self.engine.conversation_handle(p,t)?;let privacy=self.engine.local_preferences(&handle)?;let (typing,online)=self.activity.get(&p).copied().unwrap_or_default();json!({"typing":!privacy.blocked&&privacy.share_activity&&typing.1>t,"online":!privacy.blocked&&privacy.share_activity&&online.1>t})},
@@ -186,7 +324,7 @@ impl Host {
                     let result=(||->R<Vec<u8>>{
                         self.engine.install_prekey_request(peer,&request.name,&request.signed,policy)?;
                         self.peers.insert(peer);
-                        let data=self.engine.allocate_prekey(peer,t,|bundle|serde_json::to_vec(&Bundle::from_signal(bundle)?).map_err(signal_err))?;
+                        let data=self.engine.allocate_prekey(peer,&request,t,|bundle|serde_json::to_vec(&Bundle::from_signal(bundle)?).map_err(signal_err))?;
                         Ok(data)
                     })();
                     self.engine.reply_prekey(channel,match result{Ok(bytes)=>prekey::Response::Bundle{bytes},Err(_)=>prekey::Response::Rejected});
@@ -216,7 +354,11 @@ impl Host {
         let mut tick=tokio::time::interval(Duration::from_secs(2));tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop { while let Some((p,incoming))=self.engine.take_incoming(){self.incoming(p,incoming,now());} tokio::select! {
             job=rx.recv()=>{let Some(job)=job else {break};let out=match serde_json::from_slice::<Command>(&job.input){Ok(cmd)=>match self.command(cmd).await {Ok(v)=>json!({"ok":true,"value":v}),Err(_)=>json!({"ok":false,"error":"command rejected"})},Err(_)=>json!({"ok":false,"error":"invalid command"})};let _=job.reply.send(serde_json::to_vec(&out).unwrap_or_else(|_|b"{\"ok\":false}".to_vec()));},
-            _=tick.tick()=>{let t=now();self.check_calls(t);let mut expired=false;self.activity.retain(|_,entry|{if entry.0.1!=0&&entry.0.1<=t{entry.0.1=0;expired=true;}if entry.1.1!=0&&entry.1.1<=t{entry.1.1=0;expired=true;}entry.0.0.saturating_add(30_000)>t||entry.1.0.saturating_add(30_000)>t});if expired{self.changed();}self.engine.maintain_direct_network();let mut peers:Vec<_>=self.peers.iter().copied().collect();peers.sort_by_key(|p|p.to_string());if !peers.is_empty(){let offset=self.dispatch_cursor%peers.len();peers.rotate_left(offset);self.dispatch_cursor=(offset+1)%peers.len();}for p in peers{let _=self.engine.dispatch(p,t);let _=self.engine.fetch_mailboxes(p,t);}},
+            _=tick.tick()=>{let t=now();self.check_calls(t);let mut expired=false;self.activity.retain(|_,entry|{if entry.0.1!=0&&entry.0.1<=t{entry.0.1=0;expired=true;}if entry.1.1!=0&&entry.1.1<=t{entry.1.1=0;expired=true;}entry.0.0.saturating_add(30_000)>t||entry.1.0.saturating_add(30_000)>t});if expired{self.changed();}
+                let wake = self.wake.take(Instant::now()) && self.engine.check_network_owner(self.policy()).is_ok();
+                self.schedule_delivery(wake);
+            },
+            _=std::future::ready(()), if !self.work.is_empty()=>{self.drive_delivery();},
             event=self.engine.poll_network()=>{self.network(event).await;}
         }}
     }
@@ -242,7 +384,7 @@ impl NativeHost {
                     let store=Store::open(&_lease.0,key)?;
                     let mut engine=Runtime::new(node,Saver{callback,context},swarm,Messenger::new(store),DurableSignal);
                     engine.configure_direct_network(&config.relay_addresses)?;
-                    Ok::<_,String>(Host{activity:HashMap::new(),engine,peers:HashSet::new(),max_age_ms:config.max_age_ms,max_future_ms:config.max_future_ms,min_height:config.min_height,revision:0,local_signed:None,pending_prekeys:HashMap::new(),failed_prekeys:HashSet::new(),calls:call_host::HostCalls::default(),call_clock:Instant::now(),dispatch_cursor:0})
+                    Ok::<_,String>(Host{activity:HashMap::new(),engine,peers:HashSet::new(),max_age_ms:config.max_age_ms,max_future_ms:config.max_future_ms,min_height:config.min_height,revision:0,local_signed:None,pending_prekeys:HashMap::new(),failed_prekeys:HashSet::new(),calls:call_host::HostCalls::default(),call_clock:Instant::now(),dispatch_cursor:0,wake:NetworkWake::default(),work:Default::default()})
                 })?;Ok((rt,host))})();
             match result {Ok((rt,host))=>{if ready.send(Ok(())).is_ok(){rt.block_on(host.run(rx));}},Err(e)=>{let _=ready.send(Err(e));}}
         }).map_err(|_|"worker unavailable")?;
@@ -300,7 +442,38 @@ pub unsafe extern "C" fn spyder_comm_host_close_v1(h:*mut NativeHost){if !h.is_n
         assert_eq!(item["attachment_info"],json!({"kind":"document","filename":"test.bin","mime":"application/octet-stream","bytes":4}));
         assert!(item.get("attachment").is_none());
     }
-    #[test] fn command_schema_rejects_unknown_and_missing_fields(){assert!(serde_json::from_str::<Command>(r#"{"op":"send","peer":"x","text":"hello"}"#).is_err());for op in ["changes", "chain_height", "call_events"] { assert!(serde_json::from_str::<Command>(&format!(r#"{{"op":"{op}","secret":"x"}}"#)).is_err()); assert!(serde_json::from_str::<Command>(&format!(r#"{{"op":"{op}"}}"#)).is_ok()); assert!(serde_json::from_str::<Command>(&format!(r#"{{"op":"{op}","op":"{op}"}}"#)).is_err()); }}
+    #[test] fn command_schema_rejects_unknown_and_missing_fields(){assert!(serde_json::from_str::<Command>(r#"{"op":"send","peer":"x","text":"hello"}"#).is_err());for op in ["changes", "chain_height", "call_events", "network_reconnected"] { assert!(serde_json::from_str::<Command>(&format!(r#"{{"op":"{op}","secret":"x"}}"#)).is_err()); assert!(serde_json::from_str::<Command>(&format!(r#"{{"op":"{op}"}}"#)).is_ok()); assert!(serde_json::from_str::<Command>(&format!(r#"{{"op":"{op}","op":"{op}"}}"#)).is_err()); }}
+    #[test]
+    fn request_commands_reject_untrusted_extra_fields_and_unknown_actions() {
+        for valid in [
+            r#"{"op":"message_requests"}"#,
+            r#"{"op":"message_requests","known":[]}"#,
+            r#"{"op":"resolve_request","peer":"p","handle":"h","decision":"accept"}"#,
+        ] { assert!(serde_json::from_str::<Command>(valid).is_ok()); }
+        for invalid in [
+            r#"{"op":"message_requests","approved":true}"#,
+            r#"{"op":"resolve_request","peer":"p","decision":"block"}"#,
+            r#"{"op":"resolve_request","peer":"p","handle":"h","decision":"send"}"#,
+            r#"{"op":"resolve_request","peer":"p","handle":"h","decision":"accept","verified":true}"#,
+        ] { assert!(serde_json::from_str::<Command>(invalid).is_err()); }
+    }
+    #[test]
+    fn foreground_wakes_have_a_single_trailing_pass() {
+        let start = Instant::now();
+        let mut wake = NetworkWake::default();
+        assert!(!wake.take(start));
+        wake.pending = true;
+        assert!(wake.take(start));
+        for ms in [0, 1, 1100, 4999] {
+            wake.pending = true;
+            assert!(!wake.take(start + Duration::from_millis(ms)));
+        }
+        assert!(wake.take(start + Duration::from_secs(5)));
+        assert!(!wake.take(start + Duration::from_secs(10)));
+        wake.pending = true;
+        assert!(wake.take(start + Duration::from_secs(300)));
+    }
+
     #[test] fn invalid_ffi_does_not_dereference(){unsafe{assert_eq!(spyder_comm_host_command_v1(std::ptr::null_mut(),std::ptr::null(),0,std::ptr::null_mut(),0),-1);spyder_comm_host_close_v1(std::ptr::null_mut());}}
     #[test] fn lease_prevents_second_writer(){let p=std::env::temp_dir().join(format!("spyder-native-lease-{}",std::process::id()));let first=Lease::take(&p).unwrap();assert!(Lease::take(&p).is_err());drop(first);assert!(Lease::take(&p).is_ok());}
 }

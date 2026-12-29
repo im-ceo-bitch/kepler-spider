@@ -31,11 +31,17 @@ enum SpyderMessageReceipt: String {
 }
 
 enum SpyderConversationClock {
-    static func text(_ input: String) -> String {
+    static func text(_ input: String, locale: Locale = .current) -> String {
         guard let date = SpyderMessengerTimeline.date(input) else { return "" }
-        return Calendar.current.isDateInToday(date)
-            ? date.formatted(date: .omitted, time: .shortened)
-            : date.formatted(date: .numeric, time: .omitted)
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) {
+            return date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: locale))
+        }
+        if calendar.isDateInYesterday(date) { return sidText("Вчера", "Yesterday", "Kecha") }
+        if let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: Date())).day, (2...6).contains(days) {
+            return date.formatted(Date.FormatStyle(locale: locale).weekday(.abbreviated))
+        }
+        return date.formatted(Date.FormatStyle(date: .numeric, time: .omitted, locale: locale))
     }
 }
 

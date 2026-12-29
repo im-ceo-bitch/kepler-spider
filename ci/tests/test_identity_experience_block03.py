@@ -27,9 +27,17 @@ def strings(path):
     return result
 
 class IdentityExperienceBlock03(unittest.TestCase):
-    def test_default_id_and_existing_routes(self):
+    def test_registered_chats_local_id_and_explicit_routes(self):
         root = read(ONBOARD / "SpyderIdentityOnlyRootView.swift")
-        self.assertIn("private var selected: WalletTab = .identity", root)
+        default = root.split("private var initialTab:", 1)[1].split("private var unread:", 1)[0]
+        self.assertIn("guard SpyderMessengerCutoverPolicy.nativeLinked, pendingAccount.isEmpty", default)
+        self.assertIn("!SpiderGenesisPolicy.registrationPending(), access.identityTicket != nil", default)
+        self.assertLess(default.index("else { return .identity }"), default.index("return .chats"))
+        self.assertIn("let activeTab = selected ?? initialTab", root)
+        self.assertIn("selected = .contacts", root)
+        self.assertIn("selected = .vault", root)
+        self.assertIn("selected = .chats", root)
+        self.assertIn("if value != .vault { passRequest = nil; passStore.lock()", root)
         self.assertEqual(re.findall(r'\.tag\(WalletTab\.(\w+)\)', root), ["chats","contacts","vault","identity"])
         for route in ("openChat()", "openPassShortcut()", "routeExternalInvite()", ".spyderChatOpenRequested", "passStore.lock()"):
             self.assertIn(route, root)

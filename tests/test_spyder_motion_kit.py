@@ -20,27 +20,39 @@ class SpyderMotionKitTests(unittest.TestCase):
         app = (ROOT / 'Console' / 'ConsoleApp.swift').read_text()
         hub = (ROOT / 'Console' / 'Features/Onboarding/SpyderIdentityOnlyRootView.swift').read_text()
         settings = (ROOT / 'Console' / 'Features/Settings/SpyderPersonaStyleView.swift').read_text()
-        self.assertIn('SpyderBrandHandoff(', app)
+        motion = (ROOT / 'Console' / 'Design' / 'SpyderMotion.swift').read_text()
+        brand = (ROOT / 'Console' / 'Design' / 'SpyderRootBrand.swift').read_text()
+        entry = (ROOT / 'Console' / 'Features/Onboarding/WalletOnboardingView.swift').read_text()
+        self.assertIn('.modifier(SpyderBrandHandoff())', brand)
+        self.assertIn('.modifier(SpyderBrandHandoff(onAccent: true))', entry)
+        self.assertIn('.modifier(SpyderBrandHandoff())', entry)
         # Wallet was split out. Check the mounted ID and chat paths separately
         # from the legacy style editor. This does not assert editor reachability.
         self.assertIn('NavigationStack { SpyderUnifiedIdentityView() }', hub)
         self.assertIn('SpyderCandidateChatsRoot(isActive:', hub)
         self.assertNotIn('WalletTab.wallet', hub)
-        self.assertIn('SignatureHeaderDockHost(ready: true', app)
+        self.assertNotIn('SignatureHeaderDockHost(', app)
+        self.assertNotIn('showingBrand', app)
+        self.assertIn('SignatureHeaderDockHost(ready: true', (MOTION / 'SpyderMotionSettingsView.swift').read_text())
         self.assertIn('SpyderAvatarMotion.allCases', settings)
         self.assertIn('chat.savePersonaStyle(', settings)
         self.assertIn('SpyderProfileAvatarView(', settings)
-        # NativeSplashKit has its own persisted once-per-install flag. The
-        # older particle/eye modes still use introSeen; neither gates login.
-        self.assertIn('let seenKey = choice == .signature ? SpyderMotionKeys.nativeSplashSeen : SpyderMotionKeys.introSeen', app)
-        self.assertIn('enabled && choice != .simple && (everyTime || !defaults.bool(forKey: seenKey))', app)
-        self.assertIn('if play && choice == .signature { defaults.set(true, forKey: seenKey) }', app)
-        self.assertIn('introSeen = true', app)
+        # Settings and once-per-install preferences are preserved, while the
+        # existing mark alone animates and cannot hide the authenticated app.
+        self.assertIn('let seenKey = choice == .signature ? SpyderMotionKeys.nativeSplashSeen : SpyderMotionKeys.introSeen', motion)
+        self.assertIn('SpyderMotionKeys.launchEveryTime) as? Bool ?? false', motion)
+        self.assertIn('guard policy.claim(', motion)
+        self.assertIn('defaults.set(true, forKey: seenKey)', motion)
+        self.assertIn('accessibilityReduceMotion', motion)
+        self.assertIn('accessibilityVoiceOverEnabled', motion)
+        self.assertIn('SpyderParticleLogoView(', motion)
+        self.assertIn('NativeEyeAnimationView(', motion)
         self.assertIn('switch WalletSessionPolicy.route(hasWallet: walletAccess.hasWallet, unlocked: walletAccess.unlocked, finishingSetup: walletAccess.finishingSetup)', app)
         self.assertIn('case .unlock: WalletUnlockView()', app)
         self.assertIn('SpyderIdentityOnlyRootView(externalInvite: $externalInvite)', app)
         self.assertNotIn('WalletRootView()', app)
-        self.assertIn('onSkip: { showingBrand = false }', app)
+        self.assertIn('.allowsHitTesting(false)', motion)
+        self.assertNotIn('.allowsHitTesting(!showingBrand)', app)
 
     def test_eye_is_based_on_user_native_canvas(self):
         eye = (MOTION / 'NativeEyeAnimationView.swift').read_text()

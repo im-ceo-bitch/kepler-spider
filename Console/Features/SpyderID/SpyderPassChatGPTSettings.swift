@@ -44,15 +44,19 @@ import Security
         ScrollView {
             VStack(spacing:24) {
                 Image("PassChatGPTMark").resizable().renderingMode(.template).scaledToFit().frame(width:64,height:64).accessibilityHidden(true)
-                Text(sidText("Подключить ChatGPT", "Connect ChatGPT")).font(.largeTitle.bold())
+                Text(connected ? sidText("Аккаунт ChatGPT", "ChatGPT account", "ChatGPT akkaunti")
+                               : sidText("Подключить ChatGPT", "Connect ChatGPT", "ChatGPT ni ulash"))
+                    .font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 Text(sidText("Войди через OpenAI. Для поддерживаемых запросов используется твой план ChatGPT.", "Sign in through OpenAI. Eligible requests use your ChatGPT plan.", "OpenAI orqali kiring. Mos so‘rovlar ChatGPT tarifingizdan foydalanadi."))
                     .foregroundStyle(WalletTheme.secondary).multilineTextAlignment(.center)
-                Label(sidText("При поиске и сохранении ChatGPT может автоматически получить название сервиса или тип записи. Произвольный текст и прошлые запросы отправляются только после проверки.", "Search and capture can automatically share a service name or item type with ChatGPT. Free text and previous requests require review.", "Qidirish va saqlashda xizmat nomi yoki yozuv turi ChatGPT ga avtomatik yuborilishi mumkin. Erkin matn va avvalgi so‘rovlar tekshiruvdan so‘ng yuboriladi."), systemImage: "hand.raised")
+                Label(sidText("Поиск и сохранение начинаются на устройстве. Перед передачей запроса в OpenAI можно проверить текст и выбрать, добавлять ли предыдущие запросы.",
+                              "Search and capture start on device. Before sending a prompt to OpenAI you can review the text and choose whether to include previous prompts.",
+                              "Izlash va saqlash qurilmada boshlanadi. OpenAI ga yuborishdan oldin matnni tekshiring va avvalgi so‘rovlarni qo‘shishni tanlang."), systemImage: "hand.raised")
                     .font(.subheadline).foregroundStyle(WalletTheme.secondary)
                 if connected,let email {Text(email).font(.subheadline).foregroundStyle(WalletTheme.secondary).privacySensitive()}
                 if job != nil {
-                    ProgressView(sidText("Подключаем ChatGPT…", "Connecting ChatGPT…"))
-                    Button(sidText("Отменить", "Cancel"),action:stop).buttonStyle(SpyderActionButtonStyle(.secondary))
+                    ProgressView(sidText("Подключаем ChatGPT…", "Connecting ChatGPT…", "ChatGPT ulanmoqda…"))
+                    Button(sidText("Отменить", "Cancel", "Bekor qilish"),action:stop).buttonStyle(SpyderActionButtonStyle(.secondary))
                 } else {
                     Button { connect() } label: {
                         Text(connected ? sidText("Проверить подключение", "Verify connection", "Ulanishni tekshirish") : sidText("Продолжить с ChatGPT", "Continue with ChatGPT", "ChatGPT bilan davom etish"))
@@ -62,19 +66,28 @@ import Security
                             .background(WalletTheme.ink, in: Capsule()).contentShape(Capsule())
                     }.buttonStyle(.plain)
                     if connected || registered {
-                        Button(sidText("Войти повторно", "Sign in again")) {connect(reauthorize:true)}.buttonStyle(SpyderActionButtonStyle(.secondary))
-                        Button(sidText("Отключить аккаунт", "Disconnect account"),role:.destructive) {confirmForget=true}
+                        Button(sidText("Войти повторно", "Sign in again", "Qayta kirish")) {connect(reauthorize:true)}.buttonStyle(SpyderActionButtonStyle(.secondary))
+                        Button(sidText("Отключить аккаунт", "Disconnect account", "Akkauntni uzish"),role:.destructive) {confirmForget=true}
                     }
                 }
-                if let code=errorCode {Text(explanation(code)).font(.footnote).foregroundStyle(WalletTheme.secondary).multilineTextAlignment(.center);Text(code).font(.caption.monospaced()).foregroundStyle(WalletTheme.secondary);if let diagnostic {Text(diagnostic).font(.caption.monospaced()).foregroundStyle(WalletTheme.secondary).textSelection(.enabled)}}
+                if let code = errorCode {
+                    Text(explanation(code)).font(.subheadline).foregroundStyle(WalletTheme.secondary).multilineTextAlignment(.center)
+                    DisclosureGroup(sidText("Подробности", "Details", "Tafsilotlar")) {
+                        Text(code).font(.caption.monospaced()).foregroundStyle(WalletTheme.secondary)
+                        if let diagnostic {
+                            Text(diagnostic).font(.caption.monospaced()).foregroundStyle(WalletTheme.secondary).textSelection(.enabled)
+                        }
+                    }
+                }
             }.frame(maxWidth:460).padding(WalletTheme.pageInset).frame(maxWidth:.infinity)
         }.background(WalletTheme.canvas).foregroundStyle(WalletTheme.ink)
         .navigationTitle("ChatGPT").navigationBarTitleDisplayMode(.inline)
-        .toolbar {ToolbarItem(placement:.topBarTrailing) {Button(sidText("Готово", "Done")) {stop();dismiss()}}}
+        .toolbar {ToolbarItem(placement:.topBarTrailing) {Button(sidText("Готово", "Done", "Tayyor")) {stop();dismiss()}}}
         .interactiveDismissDisabled(job != nil)
-        .task {sync(); if connectionOnly && connected {connect()}}
-        .confirmationDialog(sidText("Отключить аккаунт?", "Disconnect account?"),isPresented:$confirmForget) {
-            Button(sidText("Отключить", "Disconnect"),role:.destructive) {forget()}
+        .task { sync() }
+        .onChange(of: store.unlocked) { _, unlocked in if !unlocked { stop() } }
+        .confirmationDialog(sidText("Отключить аккаунт?", "Disconnect account?", "Akkaunt uzilsinmi?"),isPresented:$confirmForget) {
+            Button(sidText("Отключить", "Disconnect", "Uzish"),role:.destructive) {forget()}
         }.privacySensitive().modifier(SIDPrivacyShield())
     }
     private func sync() {let account=PassSIWCAccount.shared;connected=account.connected;registered=account.hasRegistration;email=account.email}
@@ -122,34 +135,34 @@ import Security
     }
 }
 
-/// Provider choice is independent of the encrypted vault and never opens it implicitly.
+/// Provider choice appears only after the user opens Pass Intelligence.
+/// Provider verification never grants access to encrypted records.
 @MainActor struct PassProviderCards: View {
     let checking: Bool
     let connect: () -> Void
     let library: () -> Void
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(sidText("Подключите интеллект", "Connect intelligence")).font(.largeTitle.bold())
-            Text(sidText("Выберите аккаунт для общения с Spider Pass.", "Choose an account to chat with Spider Pass.")).foregroundStyle(WalletTheme.secondary)
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(spacing: 12) {
-                    Image("PassChatGPTMark").resizable().renderingMode(.template).scaledToFit().frame(width: 40, height: 40).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 4) { Text("ChatGPT").font(.title2.bold()); Text("OpenAI").font(.subheadline).foregroundStyle(WalletTheme.secondary) }
-                    Spacer()
-                }
-                if checking { ProgressView().frame(maxWidth: .infinity).accessibilityLabel(sidText("Проверяем подключение", "Checking connection")) }
-                else { Button(sidText("Подключить ChatGPT", "Connect ChatGPT"), action: connect).buttonStyle(SpyderActionButtonStyle(.primary)) }
-            }.padding(20).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 12) {
-                    Image(systemName: "sparkle").font(.title)
-                    VStack(alignment: .leading, spacing: 4) { Text("Claude").font(.title2.bold()); Text("Anthropic").font(.subheadline).foregroundStyle(WalletTheme.secondary) }
-                    Spacer()
-                }
-                Text(sidText("Подключение пока недоступно в этой версии.", "Connection is not available in this version yet.")).font(.subheadline).foregroundStyle(WalletTheme.secondary)
-            }.padding(20).background(WalletTheme.surface, in: RoundedRectangle(cornerRadius: WalletTheme.cornerRadius))
-            Button(action: library) { Label(sidText("Локальная библиотека", "Local library"), systemImage: "folder").frame(maxWidth: .infinity, minHeight: 44) }.buttonStyle(.plain)
-            Label(sidText("Сейф хранится на устройстве. Для ответов ChatGPT данные запроса передаются внешнему сервису.", "The vault is stored on device. ChatGPT requests send data to an external service.", "Seyf qurilmada saqlanadi. ChatGPT so‘rovlaridagi ma’lumotlar tashqi xizmatga yuboriladi."), systemImage: "lock.shield").font(.footnote).foregroundStyle(WalletTheme.secondary)
+        VStack(alignment: .leading, spacing: 20) {
+            Label("ChatGPT", systemImage: "bubble.left.and.bubble.right")
+                .font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            Text(sidText("Для вопросов помощнику подключи аккаунт ChatGPT. Поиск и добавление записей в сейф работают без него.",
+                         "Connect your ChatGPT account to use the assistant. You can search and add vault items without it.",
+                         "Yordamchidan foydalanish uchun ChatGPT akkauntingizni ulang. Seyfdagi qidiruv va yozuv qo‘shish usiz ham ishlaydi."))
+                .foregroundStyle(WalletTheme.secondary)
+            Label(sidText("Запросы к ChatGPT передаются в OpenAI. Условия передачи данных будут показаны до подключения.",
+                          "Requests to ChatGPT are sent to OpenAI. Review what is shared before connecting.",
+                          "ChatGPT so‘rovlari OpenAI ga yuboriladi. Ulanishdan oldin qanday ma’lumotlar yuborilishini tekshiring."),
+                  systemImage: "hand.raised").font(.subheadline).foregroundStyle(WalletTheme.secondary)
+            if checking {
+                ProgressView(sidText("Проверяем подключение", "Checking connection", "Ulanish tekshirilmoqda"))
+                    .frame(minHeight: 52)
+            } else {
+                Button(sidText("Подключить ChatGPT", "Connect ChatGPT", "ChatGPT ni ulash"), action: connect)
+                    .buttonStyle(SpyderActionButtonStyle(.primary)).accessibilityIdentifier("pass.intelligence.connect")
+            }
+            Button(action: library) {
+                Label(sidText("Открыть записи", "Browse items", "Yozuvlarni ko‘rish"), systemImage: "folder")
+            }.buttonStyle(SpyderActionButtonStyle(.secondary))
         }.foregroundStyle(WalletTheme.ink)
     }
 }

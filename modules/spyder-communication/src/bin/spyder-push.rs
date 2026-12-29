@@ -5,6 +5,8 @@ use serde::Deserialize;
 use sha2::{Digest,Sha256};
 use std::{collections::{BTreeMap,HashSet},error::Error,io::Write,path::{Path,PathBuf},process::{Command,Stdio},time::{Duration,SystemTime,UNIX_EPOCH}};
 use zeroize::{Zeroize,Zeroizing};
+#[path = "spyder-push/live_routes.rs"]
+mod live_routes;
 type R<T>=Result<T,Box<dyn Error>>;
 const PAYLOAD:&str=r#"{"aps":{"alert":{"title":"Spider Messenger","loc-key":"SPIDER_PUSH_GENERIC_BODY"},"sound":"default"},"spyder_event":"messenger_v2"}"#;
 const MAX_ROUTES:usize=1024;
@@ -15,7 +17,7 @@ const POLL_INTERVAL:Duration=Duration::from_secs(2);
 // error; never silently mark all such devices permanently revoked.
 fn retry_delay(status:u16)->i64{match status{410=>i64::MAX,400|403|404|405|413=>900_000,429=>120_000, _=>60_000}}
 #[derive(Deserialize)] #[serde(deny_unknown_fields)]
-struct Config { environment:String,topic:String,certificate:PathBuf,mailbox_db:PathBuf,state_db:PathBuf,routes:Vec<Route> }
+struct Config { environment:String,topic:String,certificate:PathBuf,mailbox_db:PathBuf,state_db:PathBuf,routes:Vec<Route>,subscriptions_db:Option<PathBuf> }
 #[derive(Deserialize)] #[serde(deny_unknown_fields)]
 struct Route { mailbox:String,token:String }
 impl Drop for Route {fn drop(&mut self){self.token.zeroize();}}
@@ -34,7 +36,13 @@ fn distinct_files(a:&Path,b:&Path)->R<()> {
 }
 fn hex_ok(s:&str,min:usize,max:usize)->bool{s.len()>=min&&s.len()<=max&&s.len()%2==0&&s.bytes().all(|c|c.is_ascii_digit()||(b'a'..=b'f').contains(&c))}
 fn host(environment:&str)->R<&'static str>{match environment{"sandbox"=>Ok("api.sandbox.push.apple.com"),"production"=>Ok("api.push.apple.com"),_=>Err("invalid APNs environment".into())}}
-fn validate(c:&Config)->R<()> {host(&c.environment)?;if c.topic!="com.spyder.wallet"||c.routes.len()>MAX_ROUTES||c.mailbox_db==c.state_db||![&c.certificate,&c.mailbox_db,&c.state_db].iter().all(|p|p.is_absolute()){return Err("invalid config".into())}let mut boxes=HashSet::new();for r in &c.routes{if !hex_ok(&r.mailbox,64,64)||!hex_ok(&r.token,32,256)||!boxes.insert(&r.mailbox){return Err("invalid or duplicate route".into())}}Ok(())}
+fn validate(c:&Config)->R<()> {
+    if let Some(path) = &c.subscriptions_db {
+        if !path.is_absolute() || !c.routes.is_empty() || path == &c.state_db {
+            return Err("dynamic subscriptions require an isolated database and empty static routes".into());
+        }
+    }
+    host(&c.environment)?;if c.topic!="com.spyder.wallet"||c.routes.len()>MAX_ROUTES||c.mailbox_db==c.state_db||![&c.certificate,&c.mailbox_db,&c.state_db].iter().all(|p|p.is_absolute()){return Err("invalid config".into())}let mut boxes=HashSet::new();for r in &c.routes{if !hex_ok(&r.mailbox,64,64)||!hex_ok(&r.token,32,256)||!boxes.insert(&r.mailbox){return Err("invalid or duplicate route".into())}}Ok(())}
 fn now()->R<i64>{Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis().try_into()?)}
 fn device_key(c:&Config,token:&str)->String{let mut h=Sha256::new();h.update(b"SPYDER-PUSH-V1\0");h.update(c.environment.as_bytes());h.update(b"\0");h.update(c.topic.as_bytes());h.update(b"\0");h.update(token.as_bytes());hex::encode(h.finalize())}
 const SCHEMA:&str=include_str!("../../../../docs/messenger/push-media/push-state.sql");
@@ -57,40 +65,87 @@ fn run(c:&Config, dry:bool)->R<()> {
         else if dry{private_file(&c.state_db)?;Connection::open_with_flags(&c.state_db,OpenFlags::SQLITE_OPEN_READ_ONLY)?}
         else{private_file(&c.state_db)?;let db=Connection::open(&c.state_db)?;db.execute_batch(SCHEMA)?;db};
     state.busy_timeout(Duration::from_secs(2))?;
-    let mut grouped:BTreeMap<&str,Vec<Vec<u8>>>=BTreeMap::new();for route in &c.routes{grouped.entry(&route.token).or_default().push(hex::decode(&route.mailbox)?);}
-    if !dry {
-        let tx=state.transaction()?;
-        tx.execute_batch("CREATE TEMP TABLE active_routes(device TEXT NOT NULL,mailbox BLOB NOT NULL,PRIMARY KEY(device,mailbox));")?;
-        for (token,boxes) in &grouped {let key=device_key(c,token);for b in boxes{tx.execute("INSERT INTO active_routes VALUES(?1,?2)",params![&key,b])?;}}
-        tx.execute_batch(include_str!("../../../../docs/messenger/production-security/push-prune.sql"))?;
-        tx.commit()?;
-    }
-    let routes:Vec<_>=grouped.into_iter().collect();let mut cursor=0usize;
-    loop {let t=now()?;if !dry{state.execute("DELETE FROM seen WHERE expires<=?1",[t])?;}
+    let subscriptions = live_routes::open(c, dry)?;
+    let mut cursor = 0usize;
+    let mut previous = None;
+    loop {
+        let t = now()?;
+        let routes = live_routes::load(c, subscriptions.as_ref(), t)?;
+        if !dry {
+            let shape: Vec<_> = routes.iter().map(|r| (r.key.clone(), r.boxes.clone())).collect();
+            if previous.as_ref() != Some(&shape) {
+                live_routes::prune(&mut state, &routes, t)?;
+                previous = Some(shape);
+            } else {
+                state.execute("DELETE FROM seen WHERE expires<=?1", [t])?;
+            }
+        }
         // Bound concurrent HTTP/2 attempts and rotate the start index. SQLite
         // remains single-writer; only curl network I/O runs concurrently.
-        let mut jobs=Vec::new();
-        for offset in 0..routes.len(){let index=(cursor+offset)%routes.len();let (token,boxes)=&routes[index];let key=device_key(c,token);
-            let next:Option<i64>=state.query_row("SELECT next_ms FROM devices WHERE device=?1",[&key],|r|r.get(0)).optional()?;if next.is_some_and(|n|n>t){continue}
-            let pending=candidates(&mail,&state,boxes,&key,t)?;if pending.is_empty(){continue}if dry{println!("pending notification ({} packet markers)",pending.len());continue}
-            state.execute("INSERT INTO devices VALUES(?1,?2) ON CONFLICT(device) DO UPDATE SET next_ms=excluded.next_ms",params![&key,t+COOLDOWN])?;
-            jobs.push((*token,key,pending));
-            if jobs.len()==MAX_IN_FLIGHT{cursor=(index+1)%routes.len();break}
+        let mut jobs = Vec::new();
+        for offset in 0..routes.len() {
+            let index = (cursor + offset) % routes.len();
+            let entry = &routes[index];
+            let next: Option<i64> = state.query_row(
+                "SELECT next_ms FROM devices WHERE device=?1", [&entry.key], |r| r.get(0)
+            ).optional()?;
+            if next.is_some_and(|n| n > t) { continue; }
+            let pending = candidates(&mail, &state, &entry.boxes, &entry.key, t)?;
+            if pending.is_empty() { continue; }
+            if dry {
+                println!("pending notification ({} packet markers)", pending.len());
+                continue;
+            }
+            let reserved = state.execute(
+                "INSERT INTO devices VALUES(?1,?2) ON CONFLICT(device) DO UPDATE SET
+                 next_ms=excluded.next_ms WHERE devices.next_ms<=?3",
+                params![&entry.key, t+COOLDOWN, t],
+            )?;
+            if reserved == 0 { continue; }
+            jobs.push((entry, pending));
+            if jobs.len() == MAX_IN_FLIGHT { cursor = (index + 1) % routes.len(); break; }
         }
-        if dry{return Ok(())}
-        let results=std::thread::scope(|scope|{
-            let handles:Vec<_>=jobs.iter().map(|(token,_,_)|scope.spawn(move ||attempt(c,token).unwrap_or(0))).collect();
-            handles.into_iter().map(|h|h.join().unwrap_or(0)).collect::<Vec<_>>()
-        });
-        for ((_,key,pending),status) in jobs.into_iter().zip(results){let finished=now()?;
-            if status==200 {let tx=state.transaction()?;for (b,id) in pending {tx.execute("INSERT OR IGNORE INTO seen VALUES(?1,?2,?3,?4)",params![&key,b,id,finished+7*24*60*60*1000])?;}tx.commit()?;}
-            else {let delay=retry_delay(status);state.execute("UPDATE devices SET next_ms=?2 WHERE device=?1",params![&key,finished.saturating_add(delay)])?;
-                if status==410{eprintln!("APNs route invalidated; operator must review registration");}else{eprintln!("APNs retry scheduled");}}
+        if dry { return Ok(()); }
+        let results = std::thread::scope(|scope| -> R<Vec<u16>> {
+            let mut handles = Vec::new();
+            for (entry, _) in &jobs {
+                let valid = entry.current(subscriptions.as_ref(), now()?)?;
+                handles.push(valid.then(|| scope.spawn(move || attempt(c, &entry.token).unwrap_or(0))));
+            }
+            Ok(handles.into_iter().map(|h| h.map_or(0, |task| task.join().unwrap_or(0))).collect())
+        })?;
+        for ((entry, pending), status) in jobs.into_iter().zip(results) {
+            let finished = now()?;
+            if status == 200 {
+                let tx = state.transaction()?;
+                for (b, id) in pending {
+                    tx.execute("INSERT OR IGNORE INTO seen VALUES(?1,?2,?3,?4)",
+                        params![&entry.key, b, id, finished+7*24*60*60*1000])?;
+                }
+                tx.commit()?;
+            } else {
+                let delay = if status == 410 && subscriptions.is_some() {
+                    entry.invalidate(subscriptions.as_ref())?;
+                    COOLDOWN
+                } else { retry_delay(status) };
+                state.execute("UPDATE devices SET next_ms=?2 WHERE device=?1",
+                    params![&entry.key, finished.saturating_add(delay)])?;
+                if status == 410 {
+                    eprintln!("APNs route invalidated; fresh device registration required");
+                } else { eprintln!("APNs retry scheduled"); }
+            }
         }
         std::thread::sleep(POLL_INTERVAL);
     }
 }
-fn main()->R<()> {let args:Vec<_>=std::env::args_os().collect();if args.len()!=2&&args.len()!=3{return Err("usage: spyder-push PRIVATE_CONFIG_JSON [--dry-run]".into())}let dry=args.len()==3;if dry&&args[2]!="--dry-run"{return Err("invalid option".into())}let path=Path::new(&args[1]);private_file(path)?;if std::fs::metadata(path)?.len()>512*1024{return Err("configuration too large".into())}let data=Zeroizing::new(std::fs::read(path)?);let c:Config=serde_json::from_slice(&data).map_err(|_|"invalid push config")?;validate(&c)?;private_file(&c.certificate)?;private_file(&c.mailbox_db)?;private_dir(c.state_db.parent().ok_or("state parent missing")?)?;if !dry&&!c.state_db.exists(){#[cfg(unix)] use std::os::unix::fs::OpenOptionsExt;let mut o=std::fs::OpenOptions::new();o.write(true).create_new(true);#[cfg(unix)]{o.mode(0o600);}o.open(&c.state_db)?;}if c.state_db.exists(){private_file(&c.state_db)?;distinct_files(&c.mailbox_db,&c.state_db)?;distinct_files(&c.certificate,&c.state_db)?;distinct_files(path,&c.state_db)?;}distinct_files(&c.certificate,&c.mailbox_db)?;distinct_files(path,&c.mailbox_db)?;distinct_files(path,&c.certificate)?;run(&c,dry)}
+fn main()->R<()> {let args:Vec<_>=std::env::args_os().collect();if args.len()!=2&&args.len()!=3{return Err("usage: spyder-push PRIVATE_CONFIG_JSON [--dry-run]".into())}let dry=args.len()==3;if dry&&args[2]!="--dry-run"{return Err("invalid option".into())}let path=Path::new(&args[1]);private_file(path)?;if std::fs::metadata(path)?.len()>512*1024{return Err("configuration too large".into())}let data=Zeroizing::new(std::fs::read(path)?);let c:Config=serde_json::from_slice(&data).map_err(|_|"invalid push config")?;validate(&c)?;
+    if let Some(db) = &c.subscriptions_db {
+        private_dir(db.parent().ok_or("missing private subscription parent")?)?;
+        private_file(db)?;
+        for other in [path, &c.mailbox_db, &c.certificate] { distinct_files(db, other)?; }
+        if c.state_db.exists() { distinct_files(db, &c.state_db)?; }
+    }
+    private_file(&c.certificate)?;private_file(&c.mailbox_db)?;private_dir(c.state_db.parent().ok_or("state parent missing")?)?;if !dry&&!c.state_db.exists(){#[cfg(unix)] use std::os::unix::fs::OpenOptionsExt;let mut o=std::fs::OpenOptions::new();o.write(true).create_new(true);#[cfg(unix)]{o.mode(0o600);}o.open(&c.state_db)?;}if c.state_db.exists(){private_file(&c.state_db)?;distinct_files(&c.mailbox_db,&c.state_db)?;distinct_files(&c.certificate,&c.state_db)?;distinct_files(path,&c.state_db)?;}distinct_files(&c.certificate,&c.mailbox_db)?;distinct_files(path,&c.mailbox_db)?;distinct_files(path,&c.certificate)?;run(&c,dry)}
 #[cfg(test)] mod tests {use super::*;#[test] fn fixed_payload(){let p:serde_json::Value=serde_json::from_str(PAYLOAD).unwrap();assert_eq!(p["spyder_event"],"messenger_v2");assert!(!PAYLOAD.contains("token"));assert!(host("https://invalid").is_err());assert!(!hex_ok("aa\n",2,256));assert_eq!(retry_delay(410),i64::MAX);assert!(retry_delay(400)<i64::MAX);assert!(retry_delay(429)>=60_000);}#[test] fn filters_and_dedup(){let mail=Connection::open_in_memory().unwrap();mail.execute_batch("CREATE TABLE packets(mailbox BLOB,id BLOB,body BLOB,expires INTEGER);CREATE TABLE mailboxes(id BLOB,lease INTEGER);").unwrap();let b=vec![1u8;32];let id=vec![2u8;32];mail.execute("INSERT INTO mailboxes VALUES(?1,1000)",[&b]).unwrap();mail.execute("INSERT INTO packets VALUES(?1,?2,X'00',1000)",params![&b,&id]).unwrap();let s=Connection::open_in_memory().unwrap();s.execute_batch(SCHEMA).unwrap();assert_eq!(candidates(&mail,&s,&[b.clone()],"d",1).unwrap().len(),1);s.execute("INSERT INTO seen VALUES('d',?1,?2,1000)",params![&b,&id]).unwrap();assert!(candidates(&mail,&s,&[b],"d",1).unwrap().is_empty());}}
 
 #[cfg(all(test,unix))] mod file_isolation_tests {

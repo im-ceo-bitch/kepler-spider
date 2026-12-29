@@ -1,0 +1,6 @@
+"NSMicrophoneUsageDescription" = "Микрофон нужен для записи голосовых сообщений и голосового поиска в Spider Pass по твоему запросу.";
+"NSSpeechRecognitionUsageDescription" = "Spider Pass распознаёт голосовой запрос на этом устройстве для поиска записей.";
+"NSCameraUsageDescription" = "Камера нужна, чтобы сканировать QR-коды собеседников, добавлять вложения и сканировать документы в Spider Pass.";
+"NSFaceIDUsageDescription" = "Face ID подтверждает, что именно ты открываешь Spider Messenger, Spider ID или защищённый сейф Spider Pass.";
+"NSLocalNetworkUsageDescription" = "Spyder Touch ищет устройства поблизости для обмена приглашениями в чат с твоего согласия.";
+"NSNearbyInteractionUsageDescription" = "Spyder Touch определяет расстояние до другого iPhone, чтобы предложить открыть чат при сближении.";

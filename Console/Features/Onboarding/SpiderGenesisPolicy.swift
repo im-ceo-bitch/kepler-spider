@@ -19,7 +19,7 @@ enum SpiderGenesisPolicy {
         return !account.isEmpty
     }
     static let termsKey = "spyder.messenger.genesis.acceptedLegalVersion"
-    static let legalVersion = "pilot-2026-12-12-v1"
+    static let legalVersion = "pilot-2026-12-29-v2"
     static var systemLanguage: String {
         language(for: Locale.preferredLanguages.first ?? "en")
     }

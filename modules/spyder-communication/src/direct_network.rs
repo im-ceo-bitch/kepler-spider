@@ -70,6 +70,15 @@ impl DirectNetwork {
             relay.listener = swarm.listen_on(base.with(Protocol::P2pCircuit)).ok();
         }
     }
+    /// Retry a previously failed reservation on a host network transition.
+    /// Never replace an active reservation or create a parallel dial.
+    pub(crate) fn reconnected(&mut self, swarm: &mut Swarm<Behaviour>) {
+        let now = Instant::now();
+        for relay in &mut self.relays {
+            if relay.listener.is_none() { relay.retry = now; }
+        }
+        self.maintain(swarm);
+    }
     /// Call only for a non-relayed, authenticated Swarm connection.
     pub fn connected(&mut self, swarm: &mut Swarm<Behaviour>, peer: PeerId, id: ConnectionId) {
         if let Some(relay) = self.relays.iter_mut().find(|r| r.peer == peer) {
@@ -138,5 +147,19 @@ mod tests {
         assert!(checked_peer_address(format!("/ip4/127.0.0.1/udp/4001/quic-v1/p2p/{peer}").parse().unwrap(),peer).is_ok());
         assert!(checked_peer_address(format!("/ip4/127.0.0.1/tcp/4001/p2p/{other}").parse().unwrap(),peer).is_err());
         assert!(checked_peer_address(format!("/ip4/127.0.0.1/tcp/4001/p2p/{other}/p2p-circuit/p2p/{peer}").parse().unwrap(),peer).is_err());
+    }
+    #[tokio::test]
+    async fn reconnected_preserves_existing_reservations_and_retries_missing_ones() {
+        let mut swarm=crate::transport::build(Keypair::generate_ed25519()).unwrap();
+        let addr=|peer:PeerId|format!("/ip4/127.0.0.1/tcp/4001/p2p/{peer}");
+        let mut network=DirectNetwork::new(&[addr(id()),addr(id())],*swarm.local_peer_id()).unwrap();
+        let late=Instant::now()+Duration::from_secs(900);
+        let listener=ListenerId::next();
+        for relay in &mut network.relays {relay.retry=late;}
+        network.relays[1].listener=Some(listener);
+        network.reconnected(&mut swarm);
+        assert!(network.relays[0].retry<late);
+        assert_eq!(network.relays[1].retry,late);
+        assert_eq!(network.relays[1].listener,Some(listener));
     }
 }

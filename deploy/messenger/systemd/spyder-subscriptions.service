@@ -1,0 +1,37 @@
+[Unit]
+Description=Spyder private APNs subscription endpoint
+After=network.target
+
+[Service]
+Type=simple
+User=spyder-mailbox
+Group=spyder-mailbox
+WorkingDirectory=/var/lib/spyder-subscriptions
+StateDirectory=spyder-subscriptions
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/spyder/subscriptions.py serve /var/lib/spyder-subscriptions/grants.sqlite
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectProc=invisible
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+InaccessiblePaths=/var/lib/spyder-mailbox -/var/lib/spyder-push -/etc/spyder
+TasksMax=32
+MemoryMax=128M
+LimitNOFILE=256
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

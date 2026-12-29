@@ -26,6 +26,7 @@ struct SpyderRootMark: View {
             if dockTarget { SpyderSpiderLogo().frame(width: 32, height: 32).signatureHeaderDockTarget() }
             else { SpyderSpiderLogo().frame(width: 32, height: 32) }
         }
+        .modifier(SpyderBrandHandoff())
         .frame(minWidth: 44, minHeight: 44)
         .contentShape(Rectangle())
     }
