@@ -91,9 +91,15 @@ pub struct Fetches {
     schedule: HashMap<(PeerId,Digest32), FetchDelay>,
     retry_after: std::collections::HashSet<OutboundRequestId>,
 }
-struct FetchDelay { until: Instant, wakeable: bool }
+struct FetchDelay {
+    until: Instant,
+    wakeable: bool,
+    // Keep only the first opaque ID from a full page, never the ciphertext.
+    page_head: Option<Digest32>,
+}
 const FETCH_IDLE:Duration=Duration::from_secs(30);
 const FETCH_BUSY:Duration=Duration::from_secs(5);
+const FETCH_BACKLOG:Duration=Duration::from_secs(1);
 const FETCH_FAILURE:Duration=Duration::from_secs(60);
 impl Fetches{
     pub(crate) fn context(&self,id:OutboundRequestId)->Option<(PeerId,Digest32,String)>{self.pending.get(&id).cloned()}
@@ -107,13 +113,25 @@ impl Fetches{
     }
 
     pub fn fetch(&mut self,swarm:&mut Swarm<Behaviour>,route:&ReadRoute)->bool{
-        let id=mailbox::mailbox_id(&route.read);let key=(route.relay,id);let now=Instant::now();self.schedule.retain(|_,delay|delay.until>now);if self.schedule.contains_key(&key)||self.pending.len()>=32||self.pending.values().any(|(p,m,_)|*p==route.relay&&*m==id){return false}
+        let id = mailbox::mailbox_id(&route.read);
+        let key = (route.relay, id);
+        let now = Instant::now();
+        self.schedule.retain(|_, delay| delay.until > now ||
+            (delay.page_head.is_some() && now.saturating_duration_since(delay.until) < FETCH_IDLE));
+        if self.schedule.get(&key).is_some_and(|d| d.until > now)
+            || self.pending.len() >= 32
+            || self.pending.values().any(|(p, m, _)| *p == route.relay && *m == id)
+        {
+            return false;
+        }
         let request=swarm.behaviour_mut().mailboxes.send_request(&route.relay,Request::Fetch{read:*route.read,limit:mailbox::FETCH_LIMIT});self.pending.insert(request,(route.relay,id,route.conversation.clone()));true
     }
     pub fn response(&mut self,remote:PeerId,request:OutboundRequestId,route:&ReadRoute,response:Response)->Result<Vec<Packet>,String>{
         let Some((peer,id,scope))=self.pending.remove(&request)else{return Err("unexpected fetch response".into())};
         let retry = self.retry_after.remove(&request);
-        self.schedule.insert((peer,id), FetchDelay { until: Instant::now()+FETCH_FAILURE, wakeable: false });
+        let previous = self.schedule.insert((peer,id), FetchDelay {
+            until: Instant::now()+FETCH_FAILURE, wakeable: false, page_head: None,
+        }).and_then(|d| d.page_head);
         if peer!=remote||peer!=route.relay||id!=mailbox::mailbox_id(&route.read)||scope!=route.conversation{return Err("fetch context mismatch".into())}
         let Response::Packets{items}=response else{return Err("fetch rejected".into())};
         if items.len()>mailbox::FETCH_LIMIT as usize{return Err("oversized fetch response".into())}
@@ -121,21 +139,33 @@ impl Fetches{
         if retry && items.is_empty() {
             self.schedule.remove(&(peer,id));
         } else {
-            let delay = if items.is_empty() { FETCH_IDLE } else { FETCH_BUSY };
-            self.schedule.insert((peer,id), FetchDelay { until: Instant::now()+delay, wakeable: true });
+            // Drain a backlog on the next active scheduler pass. Older
+            // relays may replay the same page if Deletes are lost. Do not
+            // accelerate repeated pages or bypass slow_down on rejection.
+            let page_head = (items.len() == mailbox::FETCH_LIMIT as usize).then(|| items[0].id);
+            let delay = if items.is_empty() {
+                FETCH_IDLE
+            } else if page_head.is_some() && page_head != previous {
+                FETCH_BACKLOG
+            } else {
+                FETCH_BUSY
+            };
+            self.schedule.insert((peer,id), FetchDelay {
+                until: Instant::now()+delay, wakeable: true, page_head,
+            });
         }
         Ok(items)
     }
     pub fn failure(&mut self,id:OutboundRequestId){
         if let Some((peer,box_id,_))=self.pending.remove(&id){
             if !self.retry_after.remove(&id) {
-                self.schedule.insert((peer,box_id), FetchDelay { until: Instant::now()+FETCH_FAILURE, wakeable: true });
+                self.schedule.insert((peer,box_id), FetchDelay { until: Instant::now()+FETCH_FAILURE, wakeable: true, page_head: None });
             }
         }
     }
     pub fn slow_down(&mut self,route:&ReadRoute){
         self.schedule.insert((route.relay,mailbox::mailbox_id(&route.read)),
-                             FetchDelay { until: Instant::now()+FETCH_FAILURE, wakeable: false });
+                             FetchDelay { until: Instant::now()+FETCH_FAILURE, wakeable: false, page_head: None });
     }
 
 }
@@ -191,6 +221,33 @@ mod scheduling_tests {
         reads.slow_down(&route);
         reads.reconnected();
         assert!(!reads.fetch(&mut swarm,&route));
+    }
+
+    #[tokio::test]
+    async fn only_progressing_full_pages_get_backlog_cadence() {
+        let mut swarm = crate::transport::build(identity::Keypair::generate_ed25519()).unwrap();
+        let relay = peer();
+        let route = ReadRoute { relay, read: Zeroizing::new([3;32]), conversation: "scope".into() };
+        let mut reads = Fetches::default();
+        let mailbox = mailbox::mailbox_id(&route.read);
+        let key = (relay, mailbox);
+        for (start, count, expected) in [
+            (1u8, 4u8, FETCH_BACKLOG), (1, 4, FETCH_BUSY), (5, 4, FETCH_BACKLOG),
+            (9, 1, FETCH_BUSY), (10, 0, FETCH_IDLE),
+        ] {
+            assert!(reads.fetch(&mut swarm, &route));
+            let request = *reads.pending.keys().next().unwrap();
+            let items = (start..start+count).map(|n| {
+                let frame = CipherFrame { version: 1, kind: 3, ciphertext: vec![n;32] };
+                Packet { id: mailbox::packet_id(&mailbox, &frame), frame }
+            }).collect();
+            let before = Instant::now();
+            reads.response(relay, request, &route, Response::Packets { items }).unwrap();
+            let until = reads.schedule[&key].until;
+            assert!(until >= before + expected && until <= Instant::now() + expected);
+            assert!(!reads.fetch(&mut swarm, &route));
+            reads.schedule.get_mut(&key).unwrap().until = Instant::now();
+        }
     }
 
     #[tokio::test]

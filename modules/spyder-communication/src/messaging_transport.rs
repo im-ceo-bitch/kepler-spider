@@ -45,9 +45,26 @@ impl DirectRequests {
     /// Only the response authenticated by the expected peer and matched to a
     /// direct request may clear a receipt queue entry. No relay ACK here.
     pub fn response(&mut self,messenger:&mut Messenger,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,remote:PeerId,request:OutboundRequestId,ack:TransportAck)->Result<(),String>{
-        let Some((expected,scope,event))=self.inflight.remove(&request)else{return Ok(())};
-        if expected!=remote||remote!=transport::peer_id(peer)?||scope!=Messenger::conversation_handle(local,peer,now)?{return Err("response context mismatch".into())}
-        if ack.accepted_for_processing{messenger.direct_ack(local,peer,now,&event)?;}Ok(())
+        self.accept_response(messenger, local, peer, now, remote, request, ack).map(|_| ())
+    }
+
+    /// Only a successful, tracked response can release capacity immediately.
+    /// Activity, stale responses and negative ACKs must not trigger a retry loop.
+    pub(crate) fn accept_response(
+        &mut self, messenger: &mut Messenger, local: &VerifiedBinding, peer: &VerifiedBinding,
+        now: u64, remote: PeerId, request: OutboundRequestId, ack: TransportAck,
+    ) -> Result<bool, String> {
+        let Some((expected, scope, event)) = self.inflight.remove(&request) else {
+            return Ok(false);
+        };
+        if expected != remote || remote != transport::peer_id(peer)?
+            || scope != Messenger::conversation_handle(local, peer, now)?
+        {
+            return Err("response context mismatch".into());
+        }
+        if !ack.accepted_for_processing { return Ok(false); }
+        messenger.direct_ack(local, peer, now, &event)?;
+        Ok(true)
     }
     pub fn failure(&mut self,request:OutboundRequestId){self.inflight.remove(&request);}
     pub fn in_flight(&self)->usize{self.inflight.len()}

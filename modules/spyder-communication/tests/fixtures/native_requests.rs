@@ -799,3 +799,58 @@ async fn mailbox_wake_fetches_committed_ciphertext_without_faking_a_receipt() {
     assert_eq!(page["items"].as_array().unwrap().len(),2);
     service.abort();
 }
+
+#[test]
+fn offline_burst_recovers_across_two_restarts_without_dupes() {
+    let a = Device::new("alice", 51);
+    let b = Device::new("boris", 61);
+    let registry = Names::new(&a, &b);
+    let Delivery { mut alice, boris, rows, .. } = first_delivery(&registry, &a, &b);
+    let outgoing = json!({"op":"history","peer":b.peer(),"limit":32});
+    alice.wait(outgoing.clone(), |p| p["items"][0]["status"] == "delivered");
+    drop(boris);
+    drop(alice);
+
+    let install = json!({"op":"install_peer","name":b.name,"identity":b.id(),"signed":b.signed(&registry)});
+    let mut ids = std::collections::BTreeSet::new();
+    let mut commands = Vec::new();
+    let mut alice = Host::open(&registry,&a);
+    alice.call(install.clone());
+    // Four full direct windows, no live endpoint and no mailbox address.
+    for index in 0..16 {
+        let command = json!({"op":"send","peer":b.peer(),"text":format!("burst-{index}"),
+                             "client_id":format!("{:032x}",index+100)});
+        let result = alice.call(command.clone());
+        assert!(ids.insert(result["id"].as_str().unwrap().to_owned()));
+        commands.push((command, result));
+    }
+    drop(alice);
+    let mut alice = Host::open(&registry,&a);
+    alice.call(install.clone());
+    for (command, result) in commands {
+        assert_eq!(alice.call(command), result);
+    }
+    drop(alice);
+
+    let mut boris = Host::open(&registry,&b);
+    let address = boris.listen();
+    let mut alice = Host::open(&registry,&a);
+    alice.call(install);
+    alice.call(json!({"op":"address","peer":b.peer(),"address":address}));
+    alice.call(json!({"op":"network_reconnected"}));
+    alice.wait(outgoing, |page| {
+        let messages = page["items"].as_array().unwrap();
+        messages.len() == 17 && messages.iter().all(|m| m["status"] == "delivered")
+    });
+    drop(alice);
+    drop(boris);
+    let mut boris = Host::open(&registry,&b);
+    let page = boris.call(json!({"op":"history_local","handle":rows[0]["handle"],"limit":32}));
+    let messages = page["items"].as_array().unwrap();
+    assert_eq!(messages.len(),17);
+    for item in messages.iter().filter(|m| m["text"] != "Привет!") {
+        assert!(ids.remove(item["id"].as_str().unwrap()));
+        assert_eq!(item["local_read"], false);
+    }
+    assert!(ids.is_empty());
+}

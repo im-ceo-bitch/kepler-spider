@@ -340,7 +340,21 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
                     let accepted=result.is_ok();let _=self.swarm.behaviour_mut().messages.send_response(channel,TransportAck{accepted_for_processing:accepted});
                     result.map(|(incoming,_)|Some((peer,incoming)))
                 },
-                NetworkMessage::Response{request_id,response}=>{match self.endpoints(&peer,now){Ok((a,b))=>self.requests.response(&mut self.messenger,&a,&b,now,peer,request_id,response)?,Err(_)=>self.requests.failure(request_id)};Ok(None)}
+                NetworkMessage::Response { request_id, response } => {
+                    match self.endpoints(&peer, now) {
+                        Ok((a, b)) => {
+                            if self.requests.accept_response(&mut self.messenger, &a, &b,
+                                now, peer, request_id, response)?
+                            {
+                                // Free slots can drain queued work without waiting for
+                                // the host timer. Normal per-peer caps and backoff apply.
+                                self.dispatch(peer, now)?;
+                            }
+                        }
+                        Err(_) => self.requests.failure(request_id),
+                    }
+                    Ok(None)
+                }
             },
             SwarmEvent::Behaviour(BehaviourEvent::Messages(NetworkEvent::OutboundFailure{request_id,..}))=>{self.requests.failure(request_id);Ok(None)},
             SwarmEvent::Behaviour(BehaviourEvent::Media(NetworkEvent::Message{peer,message,..}))=>{

@@ -116,6 +116,9 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
     private var known: [SpyderKnownPeer] = []
     private var restorationRetryAfter = ContinuousClock.now
     private var restoration: Task<Void, Never>?
+    private var restorationDelay: Task<Void, Never>?
+    private var restorationWakeRequested = false
+    private static let restorationDelays: [Duration] = [.seconds(1), .seconds(5), .seconds(20)]
     private var closed = false
     private var watchers: [UUID: AsyncStream<Void>.Continuation] = [:]
     private var watcherTask: Task<Void, Never>?
@@ -239,17 +242,13 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
         guard count > 0 else { return .complete }
         return restoration != nil ? .loading(count) : .partial(count)
     }
-    private func startRestoringContacts() {
-        guard restoration == nil, !closed, ContinuousClock.now >= restorationRetryAfter else { return }
+    private func startRestoringContacts(attempt: Int = 0) {
+        guard !closed, restoration == nil, restorationDelay == nil,
+              ContinuousClock.now >= restorationRetryAfter else { return }
         let hints = known.filter { peers[$0.identity] == nil && !connecting.contains($0.identity) }
         guard !hints.isEmpty else { return }
-        restorationRetryAfter = ContinuousClock.now.advanced(by: .seconds(60))
         restoration = Task { [weak self] in
-            defer {
-                self?.restoration = nil
-                self?.restorationRetryAfter = ContinuousClock.now.advanced(by: .seconds(60))
-                self?.notify()
-            }
+            defer { self?.finishRestoration(attempt: attempt) }
             // The app can have been locked between persisting a hint and
             // receiving the decision acknowledgement. A still-pending request
             // must remain a request. Check once per restore, not per contact.
@@ -262,7 +261,7 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
                 guard let self, !self.closed, !Task.isCancelled else { return }
                 let batch = hints[start..<min(start + 4, hints.count)].map { hint in
                     Task { @MainActor [weak self] in
-                        guard let self, !self.closed, !Task.isCancelled,
+                        guard let self, !self.closed, !Task.isCancelled, self.known.contains(hint),
                               self.peers[hint.identity] == nil, !self.connecting.contains(hint.identity) else { return }
                         _ = try? await self.prepareConversation(name: hint.name, expectedIdentity: hint.identity, restoring: true)
                     }
@@ -275,8 +274,51 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
         }
         notify()
     }
+    private func finishRestoration(attempt: Int) {
+        guard !closed, !Task.isCancelled else { return }
+        restoration = nil
+        let wake = restorationWakeRequested
+        restorationWakeRequested = false
+        guard known.contains(where: { peers[$0.identity] == nil }) else {
+            notify()
+            return
+        }
+        // A reconnect during a failed directory lookup deserves one fresh
+        // pass. Do not overlap the old pass or reuse its list of identities.
+        if wake {
+            restorationRetryAfter = .now
+            startRestoringContacts()
+            if restoration == nil { notify() }
+            return
+        }
+        if Self.restorationDelays.indices.contains(attempt) {
+            let delay = Self.restorationDelays[attempt]
+            // A quiet inbox produces no revision to trigger another lookup.
+            // Keep a single cancellable timer and never hold the owner asleep.
+            restorationDelay = Task { [weak self] in
+                do { try await Task.sleep(for: delay) } catch { return }
+                guard let self, !self.closed, !Task.isCancelled else { return }
+                self.restorationDelay = nil
+                self.startRestoringContacts(attempt: attempt + 1)
+            }
+        } else {
+            // Stop automatic retries. Later contact refreshes retain the
+            // original cooldown and explicit network wakes can interrupt it.
+            restorationRetryAfter = ContinuousClock.now.advanced(by: .seconds(60))
+        }
+        notify()
+    }
     func retryKnownContacts(immediately: Bool = false) {
-        if immediately && restoration == nil { restorationRetryAfter = .now }
+        guard !closed, !Task.isCancelled else { return }
+        if immediately {
+            if restoration != nil {
+                restorationWakeRequested = true
+                return
+            }
+            restorationDelay?.cancel()
+            restorationDelay = nil
+            restorationRetryAfter = .now
+        }
         startRestoringContacts()
     }
     private func reconcileHints(_ hints: [SpyderKnownPeer], pending: Set<String>) throws -> [SpyderKnownPeer] {
@@ -359,7 +401,14 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
             }
         }
         try check()
-        try remember(identity: identity, name: name)
+        if restoring {
+            // A superseded hint must never be recreated by late directory I/O.
+            guard known.contains(SpyderKnownPeer(identity: identity, name: name)) else {
+                throw SpyderFirstMessageError.identityChanged
+            }
+        } else {
+            try remember(identity: identity, name: name)
+        }
         peers[identity] = route
         if !restoring { notify() }
         return route.person
@@ -956,6 +1005,7 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
         #if SPYDER_MESSENGER_V2 && SPYDER_MESSENGER_CALLS
         foregroundCalls?.shutdown(); foregroundCalls = nil
         #endif
+        restorationDelay?.cancel(); restorationDelay = nil; restorationWakeRequested = false
         restoration?.cancel(); restoration = nil; known.removeAll(); previews.removeAll()
         for task in routeUpdates.values { task.cancel() }; routeUpdates.removeAll()
         watcherTask?.cancel(); watcherTask = nil

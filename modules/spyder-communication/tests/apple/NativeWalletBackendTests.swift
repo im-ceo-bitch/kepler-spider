@@ -200,7 +200,7 @@ private actor HostDouble {
             precondition((p["plan"] as? [String: Any])?["peer"] as? String == "transport-remote"); value = NSNull()
         case "mark_read": precondition(p["id"] as? String == "in"); value = NSNull()
         case "changes": preconditionFailure("Backend polled the native journal")
-        case "update_chain", "prepare_signal", "install_local", "address", "establish", "presence", "typing": value = NSNull()
+        case "network_reconnected", "update_chain", "prepare_signal", "install_local", "address", "establish", "presence", "typing": value = NSNull()
         default: throw SpyderMessengerCutoverPolicy.Failure.unsupported
         }
         return try JSONSerialization.data(withJSONObject: ["ok":true, "value":value])
@@ -587,6 +587,88 @@ private actor HostDouble {
         print("PASS inbox versions, changing privacy, 10 warm refreshes without history commands, rejected handle mismatch")
     }
 
+    @MainActor private final class RestoreProbe {
+        var calls = 0
+        var paused = false
+        var journal: Data?
+        func open(_ host: HostDouble) async throws -> SpyderNativeWalletBackend {
+            journal = try JSONEncoder().encode([SpyderKnownPeer(identity: host.remote, name: "alex")])
+            let store = SpyderKnownPeerStore(load: { self.journal }, save: { self.journal = $0 })
+            return try await SpyderNativeWalletBackend.open(channel: host.channel(), name: "owner.spyder",
+                identity: host.own, evidence: [], snapshot: "fixture", signedLocal: Data("{}".utf8), peerStore: store) { name, identity in
+                precondition(name == "alex" && identity == host.remote)
+                self.calls += 1
+                if self.calls == 1 {
+                    while self.paused { try await Task.sleep(for: .milliseconds(5)) }
+                    throw SpyderMessengerCutoverPolicy.Failure.unavailable
+                }
+                return .init(signedBinding: Data("{}".utf8), addresses: ["/ip4/127.0.0.1/tcp/8000"])
+            }
+        }
+    }
+
+    @MainActor private static func restoreAfterInterruption() async throws {
+        func wait(_ limit: Duration = .seconds(5), until ready: () -> Bool) async throws {
+            let deadline = ContinuousClock.now.advanced(by: limit)
+            while !ready() {
+                precondition(ContinuousClock.now < deadline, "Restore stalled")
+                try await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        // A network wake during a suspended lookup must survive the failure.
+        let host = HostDouble(), probe = RestoreProbe()
+        probe.paused = true
+        let backend = try await probe.open(host)
+        defer { backend.lock() }
+        _ = try await backend.contacts()
+        try await wait { probe.calls == 1 }
+        try await backend.recoverNetwork()
+        for _ in 0..<20 { backend.retryKnownContacts(immediately: true) }
+        precondition(probe.calls == 1)
+        probe.paused = false
+        try await wait(.milliseconds(900)) { backend.restorationStatus == .complete }
+        let restored = try await backend.contacts()
+        let trace = await host.commands
+        precondition(restored.map(\.id) == [host.remote] && probe.calls == 2)
+        precondition(trace.filter { $0 == "message_requests" }.count == 2 && !trace.contains("ensure_session"))
+
+        // One new request appearing between passes must remain unaccepted.
+        let sender = HostDouble(), retry = RestoreProbe()
+        retry.paused = true
+        let pending = try await retry.open(sender)
+        defer { pending.lock() }
+        _ = try await pending.contacts()
+        try await wait { retry.calls == 1 }
+        let incoming = SpyderMessageRequest(identity: sender.remote, name: "alex", peer: "transport-remote",
+                                           handle: "verified-handle", active: true)
+        await sender.setRequests([incoming])
+        pending.retryKnownContacts(immediately: true)
+        retry.paused = false
+        try await wait { pending.restorationStatus == .complete }
+        let requests = try await pending.messageRequests()
+        let pendingTrace = await sender.commands
+        precondition(requests == [incoming] && retry.calls == 1)
+        precondition(!pendingTrace.contains("install_peer") && !pendingTrace.contains("resolve_request"))
+
+        // A quiet inbox must recover without a revision, visibility event or
+        // second contacts() call. Lock the old owner while backoff is armed.
+        let oldHost = HostDouble(), old = RestoreProbe()
+        let locked = try await old.open(oldHost)
+        _ = try await locked.contacts()
+        try await wait { locked.restorationStatus == .partial(1) }
+        locked.lock()
+        let nextHost = HostDouble(), next = RestoreProbe()
+        let active = try await next.open(nextHost)
+        defer { active.lock() }
+        _ = try await active.contacts()
+        try await wait { active.restorationStatus == .complete }
+        let oldTrace = await oldHost.commands
+        let freshContacts = try await active.contacts()
+        precondition(old.calls == 1 && !oldTrace.contains("install_peer"))
+        precondition(next.calls == 2 && freshContacts.map(\.id) == [nextHost.remote])
+        print("PASS coalesced reconnect, pending request revalidation, quiet retry and lock cancellation")
+    }
+
     @MainActor private static func revisionEvents() async throws {
         let watchdog = Task.detached {
             try await Task.sleep(for: .seconds(5))
@@ -652,6 +734,7 @@ private actor HostDouble {
     }
 
     @MainActor static func main() async throws {
+        try await restoreAfterInterruption()
         try await revisionEvents()
         try await inboxInvalidation()
         try await blockedReview()
