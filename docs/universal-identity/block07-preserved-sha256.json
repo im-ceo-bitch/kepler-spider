@@ -80,7 +80,7 @@
   "modules/spyder-communication/tools/apple_candidate_spec.rb": "7b90e9c25e739e3f05cdebf429cb355d2aa844805a6e458e64325e5a4acd8a29",
   "modules/spyder-communication/tools/apple_testflight_spec.rb": "be3c4e553d8bc73c84e48ea4e05d12ea315cacef03e788b35d74c9a75ca20836",
   "modules/spyder-communication/tools/binding_fixture.py": "e05d05ca4817cc065656a026bd010366c72509a3aa7e99819a9aba82351ffa75",
-  "modules/spyder-communication/tools/build_apple_candidate.py": "8eedc1596b7cc9669b0f71c41bef3a2ae67621cd3460c5ae59e57a7007b3099d",
+  "modules/spyder-communication/tools/build_apple_candidate.py": "cb98e088cfe5267039462a984a36ae92c4882725b7abae64439339a98f7b7337",
   "modules/spyder-communication/tools/mailbox_plan.py": "e4b6fa36aedd3ac046932b440418ea3e3fc8a032b6e68d9820e14b79aa5a5a45",
   "modules/spyder-communication/tools/push_routes.py": "15543b135dab2ede02aa1fe2f44c77e0ada4105b8a57545c1c631966e64683b1",
   "modules/spyder-communication/tools/test_apple_candidate.py": "bbf6303d230653f7571a5d118d666208c8df14c182f53ae947aedd450964e558",

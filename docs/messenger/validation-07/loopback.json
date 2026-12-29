@@ -1,0 +1,531 @@
+{
+  "additional_checks": {
+    "after_monitor_diagnostics": [
+      {
+        "checks": {
+          "free_disk": true,
+          "identity": true,
+          "mailbox": true,
+          "relay_quic": true,
+          "relay_tcp": true
+        },
+        "height": 4,
+        "mailbox_ms": 106,
+        "ok": true,
+        "production_ready": false,
+        "push": "unconfigured",
+        "relay_quic_ms": 274,
+        "relay_tcp_ms": 129,
+        "scope": "loopback"
+      },
+      {
+        "checks": {
+          "free_disk": true,
+          "identity": true,
+          "mailbox": true,
+          "relay_quic": true,
+          "relay_tcp": true
+        },
+        "height": 4,
+        "mailbox_ms": 56,
+        "ok": true,
+        "production_ready": false,
+        "push": "unconfigured",
+        "relay_quic_ms": 394,
+        "relay_tcp_ms": 132,
+        "scope": "loopback"
+      },
+      {
+        "checks": {
+          "free_disk": true,
+          "identity": true,
+          "mailbox": true,
+          "relay_quic": true,
+          "relay_tcp": true
+        },
+        "height": 4,
+        "mailbox_ms": 54,
+        "ok": true,
+        "production_ready": false,
+        "push": "unconfigured",
+        "relay_quic_ms": 227,
+        "relay_tcp_ms": 179,
+        "scope": "loopback"
+      },
+      {
+        "checks": {
+          "free_disk": true,
+          "identity": true,
+          "mailbox": true,
+          "relay_quic": true,
+          "relay_tcp": true
+        },
+        "height": 4,
+        "mailbox_ms": 108,
+        "ok": true,
+        "production_ready": false,
+        "push": "unconfigured",
+        "relay_quic_ms": 330,
+        "relay_tcp_ms": 151,
+        "scope": "loopback"
+      },
+      {
+        "checks": {
+          "free_disk": true,
+          "identity": true,
+          "mailbox": true,
+          "relay_quic": true,
+          "relay_tcp": true
+        },
+        "height": 4,
+        "mailbox_ms": 55,
+        "ok": true,
+        "production_ready": false,
+        "push": "unconfigured",
+        "relay_quic_ms": 261,
+        "relay_tcp_ms": 173,
+        "scope": "loopback"
+      },
+      {
+        "checks": {
+          "free_disk": true,
+          "identity": true,
+          "mailbox": true,
+          "relay_quic": true,
+          "relay_tcp": true
+        },
+        "height": 4,
+        "mailbox_ms": 42,
+        "ok": true,
+        "production_ready": false,
+        "push": "unconfigured",
+        "relay_quic_ms": 207,
+        "relay_tcp_ms": 83,
+        "scope": "loopback"
+      }
+    ],
+    "cause_of_failed_tcp_check": "unknown",
+    "first_service_check": {
+      "checks": {
+        "free_disk": true,
+        "identity": true,
+        "mailbox": true,
+        "relay_quic": true,
+        "relay_tcp": false
+      },
+      "height": 4,
+      "mailbox_ms": 59,
+      "ok": false,
+      "production_ready": false,
+      "push": "unconfigured",
+      "relay_quic_ms": 293,
+      "scope": "loopback"
+    },
+    "independent_tcp_checks": {
+      "checks_per_relay": 40,
+      "failed": 0,
+      "passed": 200,
+      "relay_instances": 5
+    },
+    "repeated_service_checks": [
+      {
+        "checks": {
+          "free_disk": true,
+          "identity": true,
+          "mailbox": true,
+          "relay_quic": true,
+          "relay_tcp": true
+        },
+        "height": 4,
+        "mailbox_ms": 38,
+        "ok": true,
+        "production_ready": false,
+        "push": "unconfigured",
+        "relay_quic_ms": 257,
+        "relay_tcp_ms": 117,
+        "scope": "loopback"
+      },
+      {
+        "checks": {
+          "free_disk": true,
+          "identity": true,
+          "mailbox": true,
+          "relay_quic": true,
+          "relay_tcp": true
+        },
+        "height": 4,
+        "mailbox_ms": 50,
+        "ok": true,
+        "production_ready": false,
+        "push": "unconfigured",
+        "relay_quic_ms": 257,
+        "relay_tcp_ms": 191,
+        "scope": "loopback"
+      },
+      {
+        "checks": {
+          "free_disk": true,
+          "identity": true,
+          "mailbox": true,
+          "relay_quic": true,
+          "relay_tcp": true
+        },
+        "height": 4,
+        "mailbox_ms": 35,
+        "ok": true,
+        "production_ready": false,
+        "push": "unconfigured",
+        "relay_quic_ms": 207,
+        "relay_tcp_ms": 94,
+        "scope": "loopback"
+      },
+      {
+        "checks": {
+          "free_disk": true,
+          "identity": true,
+          "mailbox": true,
+          "relay_quic": true,
+          "relay_tcp": true
+        },
+        "height": 4,
+        "mailbox_ms": 45,
+        "ok": true,
+        "production_ready": false,
+        "push": "unconfigured",
+        "relay_quic_ms": 410,
+        "relay_tcp_ms": 134,
+        "scope": "loopback"
+      }
+    ]
+  },
+  "date": "2026-12-29",
+  "environment": {
+    "platform": "x86_64-unknown-linux-gnu",
+    "profile": "local debug/test, no debug symbols",
+    "python": "3.12.16",
+    "rustc": "1.100.1"
+  },
+  "native": [
+    {
+      "acknowledged": 308,
+      "burst": {
+        "receiver_observed": {
+          "count": 150,
+          "max_us": 271454,
+          "p50_us": 129903,
+          "p95_us": 244569
+        },
+        "submit": {
+          "count": 150,
+          "max_us": 24985,
+          "p50_us": 10006,
+          "p95_us": 14305
+        }
+      },
+      "burst_window": 8,
+      "committed": 308,
+      "corrupt": 0,
+      "duplicates": 0,
+      "missing": 0,
+      "missing_acknowledged": 0,
+      "offline_queued": 8,
+      "online": 300,
+      "production_ready": false,
+      "received": 308,
+      "reconnect_to_all_offline_acks_us": 418600,
+      "retries": 477,
+      "scope": "loopback_quic_signal_lab",
+      "sender_duplicates": 0,
+      "sequential": {
+        "receiver_observed": {
+          "count": 150,
+          "max_us": 69690,
+          "p50_us": 27432,
+          "p95_us": 41480
+        },
+        "submit": {
+          "count": 150,
+          "max_us": 21985,
+          "p50_us": 9496,
+          "p95_us": 14705
+        }
+      },
+      "unexpected": 0,
+      "warmup_excluded": 2
+    },
+    {
+      "acknowledged": 308,
+      "burst": {
+        "receiver_observed": {
+          "count": 150,
+          "max_us": 279555,
+          "p50_us": 113393,
+          "p95_us": 205956
+        },
+        "submit": {
+          "count": 150,
+          "max_us": 19365,
+          "p50_us": 8372,
+          "p95_us": 13256
+        }
+      },
+      "burst_window": 8,
+      "committed": 308,
+      "corrupt": 0,
+      "duplicates": 0,
+      "missing": 0,
+      "missing_acknowledged": 0,
+      "offline_queued": 8,
+      "online": 300,
+      "production_ready": false,
+      "received": 308,
+      "reconnect_to_all_offline_acks_us": 287416,
+      "retries": 477,
+      "scope": "loopback_quic_signal_lab",
+      "sender_duplicates": 0,
+      "sequential": {
+        "receiver_observed": {
+          "count": 150,
+          "max_us": 80832,
+          "p50_us": 22803,
+          "p95_us": 29812
+        },
+        "submit": {
+          "count": 150,
+          "max_us": 14500,
+          "p50_us": 8300,
+          "p95_us": 11428
+        }
+      },
+      "unexpected": 0,
+      "warmup_excluded": 2
+    },
+    {
+      "acknowledged": 308,
+      "burst": {
+        "receiver_observed": {
+          "count": 150,
+          "max_us": 233296,
+          "p50_us": 119523,
+          "p95_us": 218605
+        },
+        "submit": {
+          "count": 150,
+          "max_us": 20321,
+          "p50_us": 10077,
+          "p95_us": 15060
+        }
+      },
+      "burst_window": 8,
+      "committed": 308,
+      "corrupt": 0,
+      "duplicates": 0,
+      "missing": 0,
+      "missing_acknowledged": 0,
+      "offline_queued": 8,
+      "online": 300,
+      "production_ready": false,
+      "received": 308,
+      "reconnect_to_all_offline_acks_us": 296143,
+      "retries": 477,
+      "scope": "loopback_quic_signal_lab",
+      "sender_duplicates": 0,
+      "sequential": {
+        "receiver_observed": {
+          "count": 150,
+          "max_us": 101952,
+          "p50_us": 25282,
+          "p95_us": 36191
+        },
+        "submit": {
+          "count": 150,
+          "max_us": 29725,
+          "p50_us": 9168,
+          "p95_us": 13407
+        }
+      },
+      "unexpected": 0,
+      "warmup_excluded": 2
+    }
+  ],
+  "not_run": [
+    "Xcode archive",
+    "iOS Simulator",
+    "iPhone 11",
+    "iPhone 17",
+    "mobile network",
+    "public VPS",
+    "live APNs",
+    "TestFlight"
+  ],
+  "production_ready": false,
+  "schema": "spyder-validation-07",
+  "services": {
+    "concurrent_operations": 7,
+    "continuity_verified": true,
+    "durable_mailbox_tombstones_including_warmup": 84,
+    "gateway_refused_stale_data": true,
+    "ok": true,
+    "percentile": "nearest-rank-successes",
+    "phases": {
+      "initial": {
+        "daemon_peak_rss_kib": {
+          "gateway": 17128,
+          "mailbox": 13880,
+          "relay": 19940,
+          "validator": 4552
+        },
+        "seconds": 6.282,
+        "services": {
+          "directory": {
+            "attempts": 40,
+            "failed": 0,
+            "max_ms": 573.351,
+            "p50_ms": 60.759,
+            "p95_ms": 371.176,
+            "passed": 40
+          },
+          "mailbox": {
+            "attempts": 40,
+            "failed": 0,
+            "max_ms": 164.689,
+            "p50_ms": 78.981,
+            "p95_ms": 128.339,
+            "passed": 40
+          },
+          "relay_quic": {
+            "attempts": 20,
+            "failed": 0,
+            "max_ms": 347.946,
+            "p50_ms": 285.555,
+            "p95_ms": 340.33,
+            "passed": 20
+          },
+          "relay_tcp": {
+            "attempts": 20,
+            "failed": 0,
+            "max_ms": 212.217,
+            "p50_ms": 139.251,
+            "p95_ms": 203.559,
+            "passed": 20
+          },
+          "snapshot": {
+            "attempts": 20,
+            "failed": 0,
+            "max_ms": 300.16,
+            "p50_ms": 13.646,
+            "p95_ms": 244.549,
+            "passed": 20
+          }
+        },
+        "state_file_bytes": 1189254
+      },
+      "restarted": {
+        "daemon_peak_rss_kib": {
+          "gateway": 17100,
+          "mailbox": 14236,
+          "relay": 19784,
+          "validator": 4608
+        },
+        "seconds": 5.933,
+        "services": {
+          "directory": {
+            "attempts": 40,
+            "failed": 0,
+            "max_ms": 449.277,
+            "p50_ms": 60.035,
+            "p95_ms": 389.692,
+            "passed": 40
+          },
+          "mailbox": {
+            "attempts": 40,
+            "failed": 0,
+            "max_ms": 116.032,
+            "p50_ms": 68.778,
+            "p95_ms": 100.309,
+            "passed": 40
+          },
+          "relay_quic": {
+            "attempts": 20,
+            "failed": 0,
+            "max_ms": 554.336,
+            "p50_ms": 258.536,
+            "p95_ms": 460.656,
+            "passed": 20
+          },
+          "relay_tcp": {
+            "attempts": 20,
+            "failed": 0,
+            "max_ms": 170.046,
+            "p50_ms": 133.837,
+            "p95_ms": 165.06,
+            "passed": 20
+          },
+          "snapshot": {
+            "attempts": 20,
+            "failed": 0,
+            "max_ms": 205.288,
+            "p50_ms": 13.202,
+            "p95_ms": 178.571,
+            "passed": 20
+          }
+        },
+        "state_file_bytes": 2285044
+      }
+    },
+    "production_ready": false,
+    "restart_to_verified_wave_ms": 1496.34,
+    "rounds_per_phase": 20,
+    "schema": "spyder-pilot-load-v1",
+    "scope": "loopback",
+    "services": {
+      "directory": {
+        "attempts": 80,
+        "failed": 0,
+        "max_ms": 573.351,
+        "p50_ms": 60.618,
+        "p95_ms": 387.17,
+        "passed": 80
+      },
+      "mailbox": {
+        "attempts": 80,
+        "failed": 0,
+        "max_ms": 164.689,
+        "p50_ms": 73.721,
+        "p95_ms": 123.965,
+        "passed": 80
+      },
+      "relay_quic": {
+        "attempts": 40,
+        "failed": 0,
+        "max_ms": 554.336,
+        "p50_ms": 269.333,
+        "p95_ms": 366.544,
+        "passed": 40
+      },
+      "relay_tcp": {
+        "attempts": 40,
+        "failed": 0,
+        "max_ms": 212.217,
+        "p50_ms": 136.693,
+        "p95_ms": 201.584,
+        "passed": 40
+      },
+      "snapshot": {
+        "attempts": 40,
+        "failed": 0,
+        "max_ms": 300.16,
+        "p50_ms": 13.646,
+        "p95_ms": 205.288,
+        "passed": 40
+      }
+    },
+    "step": "complete",
+    "timing": "monotonic elapsed per transaction incl. probe startup, circuit and checks where applicable",
+    "warmup_waves_per_phase": 1
+  },
+  "test_source_sha256": {
+    "deploy/messenger/pilot_load.py": "5c60d07b3ab9da929cbf67e7281242ade9b2b96dd40ef51ba7b84b4826a2ecc6",
+    "modules/spyder-communication/tests/fixtures/load_validation.rs": "a5f7fdb426f96132829c1e91e288e8cd435cfda1f1d3da277296e8073fcc8107"
+  }
+}

@@ -139,6 +139,30 @@ def verified_height(port):
         conn.close()
 
 
+PROBE_ERRORS = frozenset("""
+    timeout randomness transport invalid_address missing_peer relay_pin relay_closed
+    relay_connection relay_listener relay_frame relay_reply direct_bypass relay_ack
+    relay_delivery mailbox_frame mailbox_unavailable mailbox_rejected mailbox_store
+    mailbox_fetch mailbox_delete invalid_capability invalid_probe invalid_journal
+    journal_cleanup unexpected_packet private_directory private_file probe_in_use
+    create_private_file write_private_file
+""".split())
+
+
+def probe_failure(output, service):
+    # Do not persist command lines, pins, mailbox paths or arbitrary stdout.
+    if not isinstance(output, bytes) or not 0 < len(output) <= 1024:
+        return "probe_failed"
+    try:
+        result = json.loads(output)
+        if (type(result) is dict and result.get("service") == service and result.get("ok") is False
+                and result.get("error") in PROBE_ERRORS):
+            return result["error"]
+    except (ValueError, TypeError, RecursionError):
+        pass
+    return "probe_failed"
+
+
 def monitor(state, bins, *, live=True):
     with (state / "check.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -167,10 +191,17 @@ def monitor(state, bins, *, live=True):
             checks[name] = False
             try:
                 data = json.loads(run(bins / "spyder-probe", *args))
-                checks[name] = data["ok"] is True and data["service"] == args[0]
-                status[name + "_ms"] = int(data["elapsed_ms"])
-            except (OSError, ValueError, subprocess.SubprocessError, KeyError, TypeError):
-                pass
+                require(type(data) is dict and set(data) == {"ok", "service", "elapsed_ms"}
+                        and data["ok"] is True and data["service"] == args[0]
+                        and type(data["elapsed_ms"]) is int and 0 <= data["elapsed_ms"] <= 20_000)
+                status[name + "_ms"] = data["elapsed_ms"]
+                checks[name] = True
+            except subprocess.CalledProcessError as error:
+                status[name + "_error"] = probe_failure(error.output, args[0])
+            except subprocess.TimeoutExpired:
+                status[name + "_error"] = "timeout"
+            except (OSError, ValueError, subprocess.SubprocessError, TypeError, RecursionError):
+                status[name + "_error"] = "probe_invalid"
         if live and config["push"]:
             # Only process liveness, not evidence of delivery to a phone.
             units = ("spyder-subscriptions", "spyder-push", "spyder-cases")

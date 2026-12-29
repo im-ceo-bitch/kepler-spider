@@ -1308,3 +1308,6 @@ fn journal_refuses_other_transport_or_storage_key_before_serving_local_history()
     let mut restored = Host::open(&registry, &a);
     assert_eq!(restored.call(json!({"op":"local_chat_state","handle":handle}))["pinned"], true);
 }
+
+#[path = "load_validation.rs"]
+mod load_validation;

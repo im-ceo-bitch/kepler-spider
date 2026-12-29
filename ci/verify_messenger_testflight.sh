@@ -30,6 +30,9 @@ python3 "$module/tools/test_mailbox_plan.py"
 python3 "$module/tools/verify_mailbox_sql.py"
 python3 deploy/messenger/test_inventory.py
 python3 deploy/messenger/test_provision_batch.py
+python3 -B deploy/messenger/test_pilot_load.py
+python3 -B -m unittest discover -s ci/tests -p test_spyder_device_quality.py
+python3 -B -m unittest discover -s ci/tests -p test_spyder_testflight07.py
 python3 -m unittest discover -s ci/tests -p test_spider_genesis.py
 python3 -m unittest discover -s ci/tests -p test_universal_identity_block01.py
 python3 -m unittest discover -s ci/tests -p test_universal_auth_block02.py

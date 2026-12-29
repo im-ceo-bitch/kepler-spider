@@ -14,6 +14,7 @@ import shlex
 import shutil
 import subprocess
 import struct
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -112,7 +113,7 @@ def validate_xcframework(path, selected):
             raise RuntimeError('Missing library or module map: ' + name)
 
 
-def network_preflight(path):
+def network_preflight(path, *, testflight=False):
     # Bound the input before reading it. Compile the exact app-side policy,
     # rather than duplicating it in Python or accepting any JSON object.
     if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 128 * 1024:
@@ -121,6 +122,17 @@ def network_preflight(path):
     raw = path.read_bytes()
     if not 0 < len(raw) <= 128 * 1024:
         raise RuntimeError('Network configuration missing or too large')
+    if testflight:
+        # Protect the direct archive path too, even when the staging helper was skipped.
+        sys.path.insert(0, str(ROOT / "ci"))
+        try:
+            from spyder_testflight07 import Blocked, guard_bundle
+            try:
+                guard_bundle(raw)
+            except Blocked as error:
+                raise SystemExit("BLOCKED: " + str(error)) from None
+        finally:
+            sys.path.pop(0)
     with tempfile.TemporaryDirectory(prefix='spyder-network-preflight-') as tmp:
         config = Path(tmp) / 'network.json'
         config.write_bytes(raw)
@@ -132,6 +144,8 @@ def network_preflight(path):
         run([executable, config])
         verify_validator_commitment(config)
         print("PASS pinned validator-set commitment; not proof of network availability or trust")
+    # Bind the packaged resource to the precise bytes consumed by both checks.
+    return hashlib.sha256(raw).hexdigest()
 
 
 def verify_validator_commitment(path):
@@ -175,9 +189,9 @@ def main():
     if args.network_config:
         if not args.network_config.is_file() or not 0 < args.network_config.stat().st_size <= 128 * 1024:
             raise RuntimeError('Network configuration missing or too large')
-        config_digest = sha(args.network_config)
-        network_preflight(args.network_config)
-        if sha(args.network_config) != config_digest: raise RuntimeError('Network configuration changed during preflight')
+        config_digest = network_preflight(args.network_config, testflight=args.prepare_testflight)
+        if args.network_config.is_symlink() or sha(args.network_config) != config_digest:
+            raise RuntimeError('Network configuration changed during preflight')
     if platform.system() != 'Darwin':
         raise SystemExit('BLOCKED: Apple candidate requires macOS/Xcode; no build was performed')
     for tool in ('cargo', 'rustup', 'rustc', 'ruby', 'xcodegen', 'xcodebuild', 'xcrun', 'protoc', 'cmake', 'ninja'):
