@@ -57,7 +57,33 @@ fn attempt(c:&Config,token:&str)->R<u16>{
     let mut child=Command::new("/usr/bin/curl").args(["--disable","--http2","--proto","=https","--tlsv1.2","--noproxy","*","--silent","--connect-timeout","5","--max-time","15","--output","/dev/null","--write-out","%{http_code} %{http_version}","--cert"]).arg(&c.certificate).args(["--config","-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
     let write=child.stdin.take().ok_or("missing curl stdin")?.write_all(config.as_bytes());let result=child.wait_with_output()?;write?;if !result.status.success(){return Err("APNs transport failed".into())}let out=std::str::from_utf8(&result.stdout)?;let (status,version)=out.split_once(' ').ok_or("invalid APNs result")?;if version!="2"&&version!="2.0"{return Err("APNs HTTP/2 required".into())}Ok(status.parse()?)
 }
+// The Linux erasure executor uses flock(2) on this same private inode.
+// Keep the lock across the full route snapshot, curl calls and marker writes.
+// Never block erasure during the poll sleep. Dry runs remain strictly read-only.
+fn dispatch_lock(c: &Config, dry: bool) -> R<Option<std::fs::File>> {
+    if dry || c.subscriptions_db.is_none() {
+        return Ok(None);
+    }
+    let path = c.state_db.with_file_name("worker.lock");
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    match options.create_new(true).open(&path) {
+        Ok(file) => Ok(Some(file)),
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+            private_file(&path)?;
+            Ok(Some(options.create_new(false).open(&path)?))
+        }
+        Err(err) => Err(err.into()),
+    }
+}
 fn run(c:&Config, dry:bool)->R<()> {
+    let dispatch = dispatch_lock(c, dry)?;
+    if let Some(lock) = &dispatch { lock.lock()?; }
     let mail=Connection::open_with_flags(&c.mailbox_db,OpenFlags::SQLITE_OPEN_READ_ONLY)?;mail.busy_timeout(Duration::from_secs(2))?;
     // A dry run is read-only with respect to persistent state, including when
     // no state database exists yet. No APNs calls or cooldown reservations.
@@ -135,10 +161,13 @@ fn run(c:&Config, dry:bool)->R<()> {
                 } else { eprintln!("APNs retry scheduled"); }
             }
         }
+        drop(routes);
+        if let Some(lock) = &dispatch { lock.unlock()?; }
         std::thread::sleep(POLL_INTERVAL);
+        if let Some(lock) = &dispatch { lock.lock()?; }
     }
 }
-fn main()->R<()> {let args:Vec<_>=std::env::args_os().collect();if args.len()!=2&&args.len()!=3{return Err("usage: spyder-push PRIVATE_CONFIG_JSON [--dry-run]".into())}let dry=args.len()==3;if dry&&args[2]!="--dry-run"{return Err("invalid option".into())}let path=Path::new(&args[1]);private_file(path)?;if std::fs::metadata(path)?.len()>512*1024{return Err("configuration too large".into())}let data=Zeroizing::new(std::fs::read(path)?);let c:Config=serde_json::from_slice(&data).map_err(|_|"invalid push config")?;validate(&c)?;
+fn main()->R<()> {let args:Vec<_>=std::env::args_os().collect();if args.len()==2 && args[1]=="--erasure-protocol" { println!("dispatch-lock-v1"); return Ok(()); }if args.len()!=2&&args.len()!=3{return Err("usage: spyder-push PRIVATE_CONFIG_JSON [--dry-run]".into())}let dry=args.len()==3;if dry&&args[2]!="--dry-run"{return Err("invalid option".into())}let path=Path::new(&args[1]);private_file(path)?;if std::fs::metadata(path)?.len()>512*1024{return Err("configuration too large".into())}let data=Zeroizing::new(std::fs::read(path)?);let c:Config=serde_json::from_slice(&data).map_err(|_|"invalid push config")?;validate(&c)?;
     if let Some(db) = &c.subscriptions_db {
         private_dir(db.parent().ok_or("missing private subscription parent")?)?;
         private_file(db)?;

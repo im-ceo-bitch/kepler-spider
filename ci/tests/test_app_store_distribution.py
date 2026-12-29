@@ -84,7 +84,7 @@ class DistributionTests(unittest.TestCase):
             with self.subTest(value), self.assertRaises(store.Blocked):
                 store.services(json.dumps({**self.urls, "SpyderTermsURL": value}))
         for change in ({"SpyderCaseOrigin": "https://docs.spyder.ac/"}, {"token": "x"},
-                       *({"SpyderDeletionDays": days} for days in (0, 31, "1", True, 1.0))):
+                       *({"SpyderDeletionDays": days} for days in (-1, 31, "1", True, 1.0))):
             with self.subTest(change), self.assertRaises(store.Blocked):
                 store.services(json.dumps({**self.urls, **change}))
         with self.assertRaises(store.Blocked):
@@ -135,6 +135,14 @@ class DistributionTests(unittest.TestCase):
                            ("com.apple.developer.authentication-services.autofill-credential-provider", True)):
             with self.subTest(key), self.assertRaises(store.Blocked):
                 store.entitlements({**self.ent, key: value}, self.team, self.prefix)
+
+    def test_immediate_public_deletion(self):
+        immediate = dict(self.urls, SpyderDeletionDays=0)
+        self.assertEqual(store.services(json.dumps(immediate)), immediate)
+        self.assertEqual(store.services(json.dumps(immediate), public=True), immediate)
+        self.assertEqual(store.services(json.dumps(self.urls)), self.urls)
+        with self.assertRaises(store.Blocked):
+            store.services(json.dumps(self.urls), public=True)
 
     def test_review_bound_to_build_and_manual_records(self):
         inputs = dict(build_number="31", network_sha256="b" * 64, source_manifest_sha256="a" * 64)

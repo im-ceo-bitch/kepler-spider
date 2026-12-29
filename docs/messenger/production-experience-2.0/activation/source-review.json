@@ -1,0 +1,267 @@
+{
+  "base_commit_zip_comment": "12fe6e66e1789b667a8faa56a119e2f786ae63f3",
+  "base_zip_sha256": "6df1be0cd1d0769a80e032eb0e4062f2717e221c232318a7d40db66ffb4366b9",
+  "block": 5,
+  "changes_before_after": {
+    "Console/Features/Onboarding/SpiderLegalView.swift": [
+      "704a98713defa084b5ecb5c9f4f97f99c25c50b1fb8b8d87be4b6b22d8570d5d",
+      "964dbfb6025181fd77d7e154e7624ad8878b5a137842770cf81fe34650e83e0f"
+    ],
+    "Console/Features/Settings/SpyderAccountRequests.swift": [
+      "8f74007bc0743f5877e9eb9094f7b36b3c62c44de8e6f68e2e35218f6fe579f3",
+      "1b68d49c34521f8e75d2e44d6f19e4145c504112b0e8ede9e20d839cb24d2cd0"
+    ],
+    "Console/Security/SpyderCaseService.swift": [
+      "2639dacae4f713068dcfe464f8d11aab70f4cba5cd03a2927731abb680f192ec",
+      "f1a5c678563627b9f494a8201562286122ddb6b9e9000e1a6ae1e78bd69c889d"
+    ],
+    "Console/Security/SpyderOperator.swift": [
+      "fe1ec1e88e61c7ea529a9eac64a9b9b94f997e6568f26b18f4405d53a570bb1d",
+      "8beffabf222c0ca78fd543b8c325a61c96ce4a262b577dba3489a832cad5dae2"
+    ],
+    "ci/app_store_distribution.py": [
+      "130aa1cc768277aeeb2446e070d2fd946f82e89d471a119786e61ace5f81aef0",
+      "a9fb2b5d64fc51df0744e68b172b561ade494fb893871ee8d7514d210c8028d2"
+    ],
+    "ci/distribution_artworks.json": [
+      null,
+      "3618a73cb88e677e97a6f6ab535c67b548692b7fe8951f6f369ff17c7e877a17"
+    ],
+    "ci/license_audit.py": [
+      null,
+      "73b98c9d9ef02c3c08e96827fe9ac0aa9b6a9b97e613e7d257fa340da7bbaa8c"
+    ],
+    "ci/messenger_acceptance.py": [
+      "9f32ea5fecdb7765c9d18056856837975f823e17dc2cecb9a810a76bbfbb828f",
+      "c5346f6ab46e0fee23289e8b5ad1ba5afe39805149c7942997564a0ada857a3e"
+    ],
+    "ci/public_network.py": [
+      null,
+      "2ae1a03c764abd53876dcd11601c5cad9a18d48a984e3e630f8738798c90dfe1"
+    ],
+    "ci/release_artwork.py": [
+      null,
+      "ccd6e63687e55965de612a821306b6e02931837fccb77d1255178118380337cc"
+    ],
+    "ci/tests/spyder_case_ledger05_driver.swift": [
+      "d2a5ace09ec833600a7832c7dfee669bcd09bf2fc64d9a4344a3d06b8a03131b",
+      "3dc34d1599754533cb743a9f220e8d5f584493a19243ee59bd08d3b6cbe92a69"
+    ],
+    "ci/tests/spyder_immediate_delete_driver.swift": [
+      null,
+      "015187b6728fe70a423a3b987d766505e04d24ab00046356ef66a27b0109b2bd"
+    ],
+    "ci/tests/test_app_store_distribution.py": [
+      "409b3ee0f71d3f85268adc50efa291c6c4259d54412ba3601adfe02b967f0c6b",
+      "ec26e663257bea62ec2a9ac83f675372f7d683cfd1454672c9428796713a2b9e"
+    ],
+    "ci/tests/test_erase_mailbox.py": [
+      null,
+      "2fb1cb9eeed5f28ac2ad4e85358da7545d61f8ca09d87b84f63b60d67b98efdd"
+    ],
+    "ci/tests/test_license_audit.py": [
+      null,
+      "d91a8be4634de3e53973a5d0828150ecfa4d45deebed42d27ef91583adaec9dc"
+    ],
+    "ci/tests/test_release_artwork.py": [
+      null,
+      "2247795f3d7bd7ec4b445e00c2fddc8c3dd94ad183bf69349e7ec76ef3d41df5"
+    ],
+    "ci/tests/test_service_activation.py": [
+      null,
+      "3525fa425b2058a769621a386b48b4af9142556410d5ca6cfb0f1913e57cec81"
+    ],
+    "ci/tests/test_spyder_immediate_delete.py": [
+      null,
+      "20f4902e98e4d58361e70868c2e504b9d6382bb19bdac79c4a44607da8535a35"
+    ],
+    "ci/tests/test_spyder_public_network.py": [
+      null,
+      "59dd26cec206d141a4aeda8e7959bc0d915a41d5d303cb382331be455720903f"
+    ],
+    "ci/tests/test_support_desk.py": [
+      null,
+      "1a75da259b62642fd14e34a3b3c537fd337868cadeab4288e640419aff2cbd43"
+    ],
+    "deploy/messenger/ACTIVATION_RU.md": [
+      null,
+      "129b2230cf6840f461a85b7210e78443a06456599f1fab636a5a83718e560663"
+    ],
+    "deploy/messenger/CASES_RU.md": [
+      "80bc4932cc1d9d0a77a4a83e2dc528f1653427128206e2349fdb592fec1caa22",
+      "ef9df7e9ad314963c5c4f77b8edc9cab9a3c1555069be0bd36563d445083e241"
+    ],
+    "deploy/messenger/ERASE_MAILBOX_RU.md": [
+      null,
+      "5d30c66c126c3307f45a21ac4d5f7becf4053c4190e9f0e911041dd21c0d4c92"
+    ],
+    "deploy/messenger/ERASURE_RU.md": [
+      null,
+      "6cbc971441cda82e88658eceb38bb23344fab873aa80cf9ab4e6a030115da477"
+    ],
+    "deploy/messenger/SUBSCRIPTIONS_RU.md": [
+      "a10f56207053b9d243b6c564afbdf939f8c6cc91da531c10ad03d69a0a47ffa8",
+      "c7d2879800505dee42261ee9ef0aa402f92f40c2d70db1b14844b9f56f7c16de"
+    ],
+    "deploy/messenger/activate.py": [
+      null,
+      "0737c4aa423b9ee9c7517e43fa6aae1732f30a8fa38180367d1b1245802b8c13"
+    ],
+    "deploy/messenger/cases.py": [
+      "2e3347ee1ed80b4339456a8334293fcf37477fbb70825ef29cbc2e2037019fb9",
+      "be874ccad7f482d7f1eb948270b86d90680b281b57ebe6bb96e894b682614365"
+    ],
+    "deploy/messenger/erase_account.py": [
+      null,
+      "46f501a97c2afc594c8f1d7b31e3b51f7e5194c9aac43ac841ab1e1d6541ec7c"
+    ],
+    "deploy/messenger/erase_mailbox.py": [
+      null,
+      "6ea5982f93b7369274e78fbe1afe216d832c607572308b8068ac605d8adc09f0"
+    ],
+    "deploy/messenger/install-services.sh": [
+      null,
+      "2f230db2a83d62a64c12f025b5db07fcda030ae8c78edf4074a49f0b7e62a7fa"
+    ],
+    "deploy/messenger/remove_push.py": [
+      null,
+      "2c3e0d9f082ad321fbc48ccb0b72d26e40204fd06dc5b9a3b29e5a870807ea38"
+    ],
+    "deploy/messenger/subscriptions.py": [
+      "c1330ec04b59c5a30cca18db01b45b338dfd1bbc7fc40d4cf5b91865e00495d5",
+      "45731cedede997472f9e1aa0bff52078c08065d9c04ce69c325d7b2a757ad5db"
+    ],
+    "deploy/messenger/systemd/spyder-cases.service": [
+      null,
+      "ceb955aec86d05247c131027ec489467887bebc29a701b3d90c30f1ecfd0f1b8"
+    ],
+    "deploy/messenger/systemd/spyder-erasure.service": [
+      null,
+      "f0c948a6d8d8df5e8eba46e59aba3ed3ca34095637f0bde4bc9069125046a2c3"
+    ],
+    "deploy/messenger/systemd/spyder-push.service": [
+      null,
+      "d7025af120d62ef12fe800352932b7073396725e03e9d6959fcc42324ffe8b2c"
+    ],
+    "deploy/messenger/systemd/spyder-subscriptions.service": [
+      "c3b430da06746455712e6288457e5234b3653db28c66574341720aaf578cd274",
+      "5cf5818e6317d9db513d567644ac21bc93886b9ac6f28f52ab4029bdd6694c8d"
+    ],
+    "deploy/support/OPERATOR_RU.md": [
+      null,
+      "de66eea531e36d29a02f36ba47114055a092deb701c5f81e4cc7da6d2fcbef85"
+    ],
+    "deploy/support/copy.mjs": [
+      null,
+      "78e12f6ce6a4de89bbb8b96ed23a60cc76b4c64f2f0e5fcd1157f5a75e5f3b8d"
+    ],
+    "deploy/support/desk.py": [
+      null,
+      "e7a0471e8515f0d176542bd7d0561cc2fccef76eafeb405e31992191d7a9842c"
+    ],
+    "deploy/support/pages.mjs": [
+      null,
+      "d4d9ab8152e473858be311286ad74e53a0532e060f87f9f9ece7fa2403a57b90"
+    ],
+    "deploy/support/test.mjs": [
+      null,
+      "7fd1cb1d65cad62561100674d8a1dcc37acece77d70d6bef901f46e8304f9e9e"
+    ],
+    "deploy/support/worker.mjs": [
+      null,
+      "9eefe0454c6c4f7c824e160ef15805718af50d5de698aa76caa59f9fb3884aa7"
+    ],
+    "deploy/support/wrangler.toml": [
+      null,
+      "454f3fda1a847b6418fbabe005577591dce9870e52dfb707f24b27334fd2a90a"
+    ],
+    "docs/messenger/production-experience-2.0/activation/NETWORK_RU.md": [
+      null,
+      "9a3ec514db5669d74535d24d2c1f819b5aabd01a7685d1c66eac8d5a28de9489"
+    ],
+    "docs/messenger/production-experience-2.0/activation/README_RU.md": [
+      null,
+      "276b948e260eb6a4627829c6c543301cbf0750c99cf5c124c81577eb8351e0e6"
+    ],
+    "docs/messenger/production-experience-2.0/activation/licenses/NOTICES.txt": [
+      null,
+      "ed4b16974fc22a3aea2178a0c22f49607e4b66b2f6b0db9a61369a352f42c79f"
+    ],
+    "docs/messenger/production-experience-2.0/activation/licenses/README_RU.md": [
+      null,
+      "ca438150083152903546ec6dfd1c044123c77f4923fe98fc999d222aa56b9438"
+    ],
+    "docs/messenger/production-experience-2.0/activation/licenses/assets.json": [
+      null,
+      "53e80f01aeb310b3e0d9922847cd3d0632c97630621ccb4f08c682150de047fc"
+    ],
+    "docs/messenger/production-experience-2.0/activation/licenses/components.json": [
+      null,
+      "94c62d6a5fe29034033193e040e276b1ea5b9568948f7c8263a043f390d39882"
+    ],
+    "docs/messenger/production-experience-2.0/activation/licenses/distribution-artwork.svg": [
+      null,
+      "dce377fcb0440ddd10ae5663909656610bea019f5d48894cfc51819b3c706a4b"
+    ],
+    "docs/messenger/production-experience-2.0/activation/licenses/external.json": [
+      null,
+      "5f2b1a04e47d200e9a353f5c2e8af1c66b2b46e1ecb2b99ade3dac06b471324c"
+    ],
+    "docs/messenger/production-experience-2.0/activation/licenses/review.json": [
+      null,
+      "f6dde93dbc46bf59057c9b3b9f3f68fff2cf229fd31fda9a052ae3fe6ba983f5"
+    ],
+    "docs/messenger/production-experience-2.0/block05/DISTRIBUTION_RU.md": [
+      "83d46a1aaa1b53f6c3787d649d7eaad2b8cb2ab8192ca4a089229bd706d04539",
+      "d07c6fa13bd1491050c6cda2a1eadb12a699dd42233a940fff865d3a1ec8ed5a"
+    ],
+    "docs/messenger/production-experience-2.0/block05/README_RU.md": [
+      "a9dc7ea285649ed91fa9eb3afea175916056a0f1fb9848f4d483737fad55696a",
+      "3e84f5637f2e902352d008b4c79f79a13fa00a5b89b593f6ab5819f39dbfae26"
+    ],
+    "docs/universal-identity/block07-preserved-sha256.json": [
+      "58f78a1df5765d89a6f003c6ef635c32cd9de57c9ec5d3b2992a282780a2dfae",
+      "29e8a281aff362f1c2b6642e5cc7c0d2c54c4c9c5eb9de650e9dbff0c4d84f63"
+    ],
+    "modules/spyder-communication/apple/SpyderMessengerNetworkConfig.swift": [
+      "67dffbb885d7571440350d2b66df1a4a8fb73795c1c87fa9146c1cb61e1bf98d",
+      "2ed019d600a01e0f5ff249dce82ac8ecb66821322861fe136577e979a8419a53"
+    ],
+    "modules/spyder-communication/src/bin/spyder-push.rs": [
+      "c80a43bff24d9a02c3245803f5845439e88a2e955c81c9f6185d72242e262b38",
+      "d65d63c6fb483d4f9d75427c9946b7d33802d58cd8a85364f64e52df2bb044c1"
+    ]
+  },
+  "previous_review": "docs/messenger/production-experience-2.0/block05/source-review.json",
+  "previous_snapshot_sha256": "20cde7f8f5a20aeb3659049dea0be5ec990f0bf1130e433ba5ab3bd91e49acb9",
+  "production_ready": false,
+  "required_apple_validation": [
+    "Xcode build with rebuilt provider",
+    "XCUITest and accessibility",
+    "two signed physical devices",
+    "Face ID and screen capture",
+    "picker and scanner behavior",
+    "Instruments launch and scrolling",
+    "APNs staging, registration and cancellation",
+    "offline delivery across two networks",
+    "moderation destination and live delivery",
+    "operator deletion and recovery drill",
+    "public policies, data disclosures and license review",
+    "ten observed first-use sessions"
+  ],
+  "review_instructions": "qa/NativeExperience/README.md",
+  "reviewed_engine_pins_before_after": {
+    "modules/spyder-communication/apple/SpyderMessengerNetworkConfig.swift": [
+      "67dffbb885d7571440350d2b66df1a4a8fb73795c1c87fa9146c1cb61e1bf98d",
+      "2ed019d600a01e0f5ff249dce82ac8ecb66821322861fe136577e979a8419a53"
+    ],
+    "modules/spyder-communication/src/bin/spyder-push.rs": [
+      "c80a43bff24d9a02c3245803f5845439e88a2e955c81c9f6185d72242e262b38",
+      "d65d63c6fb483d4f9d75427c9946b7d33802d58cd8a85364f64e52df2bb044c1"
+    ]
+  },
+  "schema": 1,
+  "scope": "Network policy, Linux rollout, signed account erasure, push delivery lock, support portal, pilot disclosures, license inventory and iOS release verification",
+  "series": "Spyder Messenger Production Experience 2.0",
+  "stage": "activation"
+}

@@ -1,6 +1,6 @@
 # Сборка для App Store
 
-**Текущий статус — BLOCKED.** Клиент принимает только `spider-names-devnet-1`. Действующая проверка `ci/messenger_release_status.py` также закрывает выпуск. Ни параметры запуска, ни файл согласования эти ограничения не обходят. Для публичной сети нужна отдельная проверенная реализация и приёмка, включая независимую проверку доверенных узлов и восстановления доступа.
+**Текущий статус — BLOCKED.** Без отдельного разрешения клиент принимает только `spider-names-devnet-1`. Порядок подключения приведён в [инструкции](../activation/README_RU.md). Действующая проверка `ci/messenger_release_status.py` также закрывает выпуск. Ни параметры запуска, ни файл согласования эти ограничения не обходят. Для публичной сети нужны параметры оператора и приёмка, включая независимую проверку доверенных узлов и восстановления доступа.
 
 Существующий workflow TestFlight оставлен для внутренней группы. Apple [ограничивает использование Internal Only](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers). Для внешней проверки и App Review требуется отдельная сборка. Порядок [архивации и распространения в Xcode](https://developer.apple.com/documentation/xcode/distributing-your-app-for-beta-testing-and-releases/) описан у Apple.
 
@@ -29,7 +29,7 @@ python3 ci/messenger_release_status.py
 | `SpyderPrivacyURL` | Публичная политика конфиденциальности, совпадающая с адресом в App Store Connect |
 | `SpyderTermsURL` | Опубликованные условия и правила использования |
 | `SpyderCaseOrigin` | Доверенный HTTPS-адрес обработчика обращений без пути и завершающей косой черты |
-| `SpyderDeletionDays` | Целое число от 1 до 30, подтверждённый оператором срок обработки удаления в днях |
+| `SpyderDeletionDays` | Целое число 0 для немедленного удаления. Значения 1–30 сохранены только в подписанных пилотных профилях |
 
 Используйте строчное имя узла, схему HTTPS и обычный ASCII-путь для страниц. Порты, данные для входа, параметры и фрагменты исключены. Проверьте открытие ссылок, а также реальное исполнение срока до подтверждения. Корректный синтаксис URL не гарантирует доступность сервиса.
 
@@ -40,7 +40,7 @@ python3 ci/messenger_release_status.py
 `$EVIDENCE` — новый внешний каталог, а `$OPENAPI` — текущий контракт развернутого сервиса.
 
 ```sh
-python3 ci/messenger_acceptance.py --rust --network-config "$NETWORK" \
+python3 ci/messenger_acceptance.py --rust --network-config "$NETWORK" --network-approval "$NETWORK_APPROVAL" \
   --web-openapi "$OPENAPI" --output "$EVIDENCE"
 ```
 
@@ -58,7 +58,7 @@ python3 ci/messenger_acceptance.py --rust --network-config "$NETWORK" \
 
 ```bash
 args=(--team-id "$APPLE_TEAM_ID" --profile "$PROFILE" --build-number "$BUILD_NUMBER"
-      --network-config "$NETWORK" --services "$SERVICES" --evidence "$EVIDENCE")
+      --network-config "$NETWORK" --network-approval "$NETWORK_APPROVAL" --services "$SERVICES" --evidence "$EVIDENCE")
 python3 ci/app_store_distribution.py check "${args[@]}"
 ```
 

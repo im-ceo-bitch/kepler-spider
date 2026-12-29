@@ -1,0 +1,22 @@
+{
+  "external_sha256": "5f2b1a04e47d200e9a353f5c2e8af1c66b2b46e1ecb2b99ade3dac06b471324c",
+  "files": {
+    "NOTICES.txt": "ed4b16974fc22a3aea2178a0c22f49607e4b66b2f6b0db9a61369a352f42c79f",
+    "assets.json": "53e80f01aeb310b3e0d9922847cd3d0632c97630621ccb4f08c682150de047fc",
+    "components.json": "94c62d6a5fe29034033193e040e276b1ea5b9568948f7c8263a043f390d39882"
+  },
+  "inputs": {
+    "Packages/NativeComposerKit/Package.swift": "b5737aa451fad039b9daf5d8b976c551d9cfc826b41c8d1eea32dc8e21378823",
+    "Packages/NativeSplashKit/Package.swift": "b3a9bcaf91446f0bb75976cedb2d9739b280bb9ff6ef8d58a16f364b39195fcd",
+    "Packages/NavigationOverlayKit/Package.swift": "a9d9f09ced7bd2932fe38c472900054d7cbc6826613803484baaf43f288eae3b",
+    "Packages/SpyderCore/Package.swift": "85ec0055e737e9e652e65fc36ca1c87be30f08551373e5f42e664922f0bc3cc6",
+    "Packages/SpyderNativeCollection/NOTICE.md": "61f4d576c0e2c83c93669962d9953fd3e3c116922f2c7b8cd755a17e58a9bf65",
+    "Packages/SpyderNativeCollection/Package.swift": "386383f00c3adc8fdc75d3f991de4da368f41c4045f8477dc5198acc5a9e3755",
+    "build_apple_candidate.py:rustc": "5783291e4bf5b822139ee081380f64679c646efa601655d268a743230b63faba",
+    "deploy/messenger/build-nodes.sh": "43272433e489012752734c187e3249e46a5ad0be1a30b10ffb36f8dbb97ace4a",
+    "modules/spyder-communication/Cargo.lock": "b9cf1ea39f2c6ed74a3a78631546e827cee5ca8dbe941664a8db12d3a64b0b6d",
+    "modules/spyder-communication/Cargo.toml": "c30dda3b4a52ba6cf984d78df98d1492bf20c31ec90b8350d5f02c5c01f17418",
+    "modules/spyder-light-node/chain/Cargo.toml": "6a56c4178fcc7ad184ac0ad0fda5dddd27e9c6d0a9135acc733e323a2dfef822",
+    "project.yml": "0fd105ca693dc21e6336a211f34256e99f6571a5d075e699d90ea13bb60e08f6"
+  }
+}

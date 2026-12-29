@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Signed safety / erasure inbox. Run behind TLS. Decisions are local and attested."""
+"""Signed abuse inbox and verified erasure. Run behind TLS."""
 import argparse
 import hashlib
 import hmac
+import http.client
+import socket
+import struct
 from http.server import HTTPServer
 import importlib.util
 import json
@@ -109,7 +112,8 @@ def read(path, limit=16384):
         return data
 
 
-def initialize(path, origin, public_pem):
+def initialize(path, origin, public_pem, *, immediate=False):
+    require(type(immediate) is bool)
     require(valid_origin(origin))
     key = serialization.load_pem_public_key(read(public_pem))
     require(isinstance(key, Ed25519PublicKey))
@@ -117,8 +121,9 @@ def initialize(path, origin, public_pem):
     require(any(public))
     gateway.create_private(private(path, True), b'')
     with gateway.write_db(path) as db:
-        db.execute('CREATE TABLE config (id INTEGER PRIMARY KEY CHECK(id=1),origin TEXT,review_key BLOB,salt BLOB)')
-        db.execute('INSERT INTO config VALUES (1,?,?,?)', (origin, public, secrets.token_bytes(32)))
+        db.execute("""CREATE TABLE config (id INTEGER PRIMARY KEY CHECK(id=1),origin TEXT,review_key BLOB,
+                      salt BLOB, immediate INTEGER NOT NULL CHECK(immediate IN (0,1)))""")
+        db.execute('INSERT INTO config VALUES (1,?,?,?,?)', (origin, public, secrets.token_bytes(32), int(immediate)))
         db.execute("""CREATE TABLE cases (
             seq INTEGER PRIMARY KEY, ref TEXT UNIQUE NOT NULL, subject BLOB NOT NULL, client TEXT NOT NULL,
             intent BLOB NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('report','delete')),
@@ -130,6 +135,14 @@ def initialize(path, origin, public_pem):
         db.execute('CREATE INDEX limits_by_owner ON cases(subject,kind,created)')
         db.execute('CREATE INDEX retention ON cases(updated) WHERE packet IS NULL')
         db.execute('CREATE INDEX pending ON cases(seq) WHERE packet IS NOT NULL')
+        if immediate:
+            db.execute("""CREATE TABLE erasures(
+                ref TEXT PRIMARY KEY, subject BLOB NOT NULL UNIQUE, client TEXT NOT NULL,
+                updated INTEGER NOT NULL, packet BLOB, lease BLOB, due INTEGER,
+                attempt INTEGER NOT NULL DEFAULT 0, proof BLOB,
+                CHECK (proof IS NULL OR (packet IS NULL AND lease IS NULL AND due IS NULL)))""")
+            db.execute('CREATE INDEX erasures_by_due ON erasures(due) WHERE packet IS NOT NULL')
+            db.execute('CREATE INDEX erasure_retention ON erasures(updated) WHERE proof IS NOT NULL')
 
 
 def settings(db):
@@ -140,6 +153,189 @@ def settings(db):
 
 def prune(db, t):
     db.execute('DELETE FROM cases WHERE packet IS NULL AND updated<=?', (t - RETENTION,))
+    if automatic(db):
+        db.execute('DELETE FROM erasures WHERE proof IS NOT NULL AND updated<=?', (t - RETENTION,))
+
+
+ERASURE_SOCKET = '/run/spyder-erasure/execute.sock'
+ERASURE_TIMEOUT = 16
+MAX_REPLY = 16384
+
+
+def automatic(db):
+    # A database deployed before either mode existed is a reviewed pilot.
+    # A missing job table for an immediate database must never downgrade it.
+    if not any(col[1] == 'immediate' for col in db.execute('PRAGMA table_info(config)')):
+        require(not db.execute("SELECT 1 FROM sqlite_master WHERE name='erasures'").fetchone())
+        return False
+    mode, = db.execute('SELECT immediate FROM config WHERE id=1').fetchone()
+    require(mode in (0, 1))
+    return bool(mode)
+
+
+def connect_broker():
+    # The Unix socket does not trust other local processes or network peers.
+    from pwd import getpwnam
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        sock.settimeout(ERASURE_TIMEOUT)
+        sock.connect(ERASURE_SOCKET)
+        peer = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i'))
+        require(struct.unpack('3i', peer)[1] == getpwnam('spyder-mailbox').pw_uid)
+        return sock
+    except BaseException:
+        sock.close()
+        raise
+
+
+def broker(packet=None):
+    ready = packet is None
+    payload = b'' if ready else encoded(dict(version=1, **packet))
+    route = 'GET /v1/ready' if ready else 'POST /v1/erase'
+    header = (route + ' HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n'
+              'Content-Type: application/json\r\nContent-Length: ' + str(len(payload)) + '\r\n\r\n')
+    with connect_broker() as sock:
+        sock.sendall(header.encode('ascii') + payload)
+        with http.client.HTTPResponse(sock) as response:
+            response.begin()
+            size = response.getheader('Content-Length', '')
+            require(response.status == 200 and not response.getheader('Transfer-Encoding')
+                    and re.fullmatch('[1-9][0-9]{0,4}', size) and int(size) <= MAX_REPLY)
+            raw = response.read(int(size))
+            require(len(raw) == int(size))
+    return gateway.object_only(raw)
+
+
+def validated_proof(result, ref):
+    require(isinstance(result, dict) and set(result) == {'version','ref','receipts'}
+            and type(result['version']) is int and result['version'] == 1 and result['ref'] == ref
+            and isinstance(result['receipts'], list) and len(result['receipts']) == len(SCOPES['deleted']))
+    hashes = {}
+    for item in result['receipts']:
+        require(isinstance(item, dict) and set(item) == {'ref','scope','decision','evidence'}
+                and item['ref'] == ref and item['decision'] == 'deleted'
+                and item['scope'] in SCOPES['deleted'] and item['scope'] not in hashes
+                and isinstance(item['evidence'], str) and item['evidence'].strip())
+        hashes[item['scope']] = digest(encoded(item))
+    require(set(hashes) == set(SCOPES['deleted']))
+    return encoded(hashes)
+
+
+def deletion_status(row):
+    ref, client, updated, proof = row
+    return 200, dict(id=client, kind='delete', state='deleted' if proof else 'reviewing', updated=updated)
+
+
+def deletion_for(db, subject):
+    return db.execute('SELECT ref,client,updated,proof FROM erasures WHERE subject=?', (subject,)).fetchone()
+
+
+def perform(path, ref, lease, obj):
+    # No inbox lock is held over the network. A crashed process loses its
+    # lease, and a retry always carries the same operation reference.
+    proof = None
+    try:
+        verify_request(obj)
+        require(obj['action'] == 'delete' and abs(now() - int(obj['time'])) <= 300)
+        proof = validated_proof(broker(dict(ref=ref, request=obj)), ref)
+    except ERRORS + (KeyError, http.client.HTTPException):
+        pass
+    with gateway.write_db(private(path)) as db:
+        if proof is None:
+            db.execute("""UPDATE erasures SET lease=NULL, attempt=min(attempt+1,6),
+                          due=? + min(60, 2 << attempt) WHERE ref=? AND lease=?""", (now(), ref, lease))
+            return 503, {}
+        t = now()
+        require(db.execute("""UPDATE erasures SET packet=NULL, proof=?, updated=?, lease=NULL, due=NULL
+                              WHERE ref=? AND lease=? AND proof IS NULL""", (proof, t, ref, lease)).rowcount == 1)
+        return 200, dict(id=obj['id'], kind='delete', state='deleted', updated=t)
+
+
+def require_ready():
+    ready = broker()
+    require(isinstance(ready, dict) and set(ready) == {'version','ready'} and type(ready['version']) is int
+            and ready['version'] == 1 and ready['ready'] is True)
+
+
+def check_ready(path):
+    with gateway.write_db(private(path)) as db:
+        require(automatic(db))
+        settings(db)
+        db.execute('SELECT ref,subject,packet,due,proof FROM erasures LIMIT 0')
+    require_ready()
+
+
+def begin_deletion(path, obj):
+    try:
+        require_ready()
+    except ERRORS + (KeyError, http.client.HTTPException):
+        return 503, {}
+    with gateway.write_db(private(path)) as db:
+        origin, _, salt = settings(db)
+        t = now()
+        require(automatic(db) and obj['origin'] == origin and abs(t - int(obj['time'])) <= 300)
+        subject = hmac.digest(salt, bytes.fromhex(obj['owner']), 'sha256')
+        client = obj['id']
+        row = deletion_for(db, subject)
+        if row:
+            if row[1] != client:
+                return 409, {}
+            if row[3]:
+                return deletion_status(row)
+            ref = row[0]
+        else:
+            if db.execute('SELECT 1 FROM cases WHERE subject=? AND client=?', (subject,client)).fetchone():
+                return 409, {}
+            if db.execute('SELECT count(*) FROM erasures').fetchone()[0] >= 100000:
+                return 503, {}
+            ref = secrets.token_hex(16)
+            db.execute('INSERT INTO erasures(ref,subject,client,updated) VALUES(?,?,?,?)',
+                       (ref, subject, client, t))
+            # Remove authored reports atomically with the durable request.
+            # Reports filed by others must remain available for moderation.
+            db.execute("DELETE FROM cases WHERE subject=? AND kind='report'", (subject,))
+        lease = secrets.token_bytes(16)
+        count = db.execute("""UPDATE erasures SET packet=?,lease=?,due=?,attempt=0 WHERE ref=?
+                              AND proof IS NULL AND (lease IS NULL OR due<=?)""",
+                           (encoded(obj), lease, t + 2*ERASURE_TIMEOUT, ref, t)).rowcount
+        if not count:
+            return 503, {}
+    return perform(path, ref, lease, obj)
+
+
+def retry_due(path):
+    with gateway.write_db(private(path)) as db:
+        if not automatic(db):
+            return False
+        t = now()
+        row = db.execute("""SELECT ref,packet,subject,client FROM erasures
+                          WHERE packet IS NOT NULL AND due<=? ORDER BY due LIMIT 1""", (t,)).fetchone()
+        if row is None:
+            return False
+        ref, raw, subject, client = row
+        obj = gateway.object_only(raw)
+        origin, _, salt = settings(db)
+        require(obj['origin'] == origin and obj['id'] == client
+                and hmac.compare_digest(hmac.digest(salt, bytes.fromhex(obj['owner']), 'sha256'), subject))
+        if abs(t - int(obj['time'])) > 300:
+            # No extension of authority. Only a new owner signature for this
+            # same client ID can resume an expired request.
+            db.execute('UPDATE erasures SET packet=NULL,lease=NULL,due=NULL WHERE ref=?', (ref,))
+            return True
+        lease = secrets.token_bytes(16)
+        db.execute('UPDATE erasures SET lease=?,due=? WHERE ref=?', (lease, t + 2*ERASURE_TIMEOUT, ref))
+    perform(path, ref, lease, obj)
+    return True
+
+
+def retry_batch(path):
+    try:
+        for _ in range(8):
+            if not retry_due(path):
+                break
+    except ERRORS + (KeyError, http.client.HTTPException):
+        # Do not print signed requests, database paths or service evidence.
+        pass
 
 
 def apply(path, body):
@@ -162,31 +358,45 @@ def apply(path, body):
         subject = hmac.digest(salt, bytes.fromhex(obj['owner']), 'sha256')
         intent = hmac.digest(salt, encoded([obj[k] for k in ('owner','id','action','target','reason')]), 'sha256')
         prune(db, t)
-        query = 'SELECT client,kind,state,updated,intent FROM cases WHERE subject=? AND '
-        if client == LATEST_DELETE:
-            row = db.execute(query + "kind='delete' ORDER BY seq DESC LIMIT 1", (subject,)).fetchone()
-        else:
-            row = db.execute(query + 'client=?', (subject, client)).fetchone()
-        if row:
-            if action != 'status' and not hmac.compare_digest(row[4], intent):
+        instant = automatic(db)
+        if instant:
+            job = deletion_for(db, subject)
+            if job and action == 'report':
+                return 403, {}
+            if job and action == 'status' and client in (LATEST_DELETE, job[1]):
+                return deletion_status(job)
+            if job and action == 'delete':
+                if client != job[1]:
+                    return 409, {}
+                if job[3]:
+                    return deletion_status(job)
+        if not (instant and action == 'delete'):
+            query = 'SELECT client,kind,state,updated,intent FROM cases WHERE subject=? AND '
+            if client == LATEST_DELETE:
+                row = db.execute(query + "kind='delete' ORDER BY seq DESC LIMIT 1", (subject,)).fetchone()
+            else:
+                row = db.execute(query + 'client=?', (subject, client)).fetchone()
+            if row:
+                if action != 'status' and not hmac.compare_digest(row[4], intent):
+                    return 409, {}
+                return 200, dict(id=row[0], kind=row[1], state=row[2], updated=row[3])
+            if action == 'status':
+                return 404, {}
+            if action == 'delete' and db.execute(
+                    "SELECT 1 FROM cases WHERE subject=? AND kind='delete' AND packet IS NOT NULL", (subject,)).fetchone():
                 return 409, {}
-            return 200, dict(id=row[0], kind=row[1], state=row[2], updated=row[3])
-        if action == 'status':
-            return 404, {}
-        if action == 'delete' and db.execute(
-                "SELECT 1 FROM cases WHERE subject=? AND kind='delete' AND packet IS NOT NULL", (subject,)).fetchone():
-            return 409, {}
-        daily = db.execute('SELECT count(*) FROM cases WHERE subject=? AND kind=? AND created>?',
-                           (subject, action, t - DAY)).fetchone()[0]
-        if daily >= (10 if action == 'report' else 3):
-            return 429, {}
-        # Reserve room for erasure even if the report inbox is overwhelmed.
-        if db.execute('SELECT count(*) FROM cases').fetchone()[0] >= (90000 if action == 'report' else 100000):
-            return 503, {}
-        db.execute("""INSERT INTO cases(ref,subject,client,intent,kind,state,created,updated,packet)
-                      VALUES (?,?,?,?,?,'received',?,?,?)""",
-                   (secrets.token_hex(16), subject, client, intent, action, t, t, encoded(obj)))
-        return 200, dict(id=client, kind=action, state='received', updated=t)
+            daily = db.execute('SELECT count(*) FROM cases WHERE subject=? AND kind=? AND created>?',
+                               (subject, action, t - DAY)).fetchone()[0]
+            if daily >= (10 if action == 'report' else 3):
+                return 429, {}
+            # Reserve room for erasure even if the report inbox is overwhelmed.
+            if db.execute('SELECT count(*) FROM cases').fetchone()[0] >= (90000 if action == 'report' else 100000):
+                return 503, {}
+            db.execute("""INSERT INTO cases(ref,subject,client,intent,kind,state,created,updated,packet)
+                          VALUES (?,?,?,?,?,'received',?,?,?)""",
+                       (secrets.token_hex(16), subject, client, intent, action, t, t, encoded(obj)))
+            return 200, dict(id=client, kind=action, state='received', updated=t)
+    return begin_deletion(path, obj)
 
 
 def pending(path, after=0):
@@ -302,9 +512,17 @@ class LocalServer(gateway.LocalServer):
         self.next_cleanup = 0
         with gateway.write_db(self.db_path) as db:
             self.expected_host = settings(db)[0][8:]
+            self.immediate = automatic(db)
+        self.retry_thread = None
+        self.next_retry = 0
         HTTPServer.__init__(self, ('127.0.0.1', port), Endpoint)
 
     def service_actions(self):
+        if self.immediate and time.monotonic() >= self.next_retry:
+            self.next_retry = time.monotonic() + 1
+            if self.retry_thread is None or not self.retry_thread.is_alive():
+                self.retry_thread = threading.Thread(target=retry_batch, args=(self.db_path,), daemon=True)
+                self.retry_thread.start()
         if time.monotonic() >= self.next_cleanup:
             with gateway.write_db(self.db_path) as db:
                 prune(db, now())
@@ -318,6 +536,7 @@ def main():
     for name, fields in (
         ('init', ('db', 'origin', 'reviewer_public_pem')),
         ('serve', ('db',)),
+        ('ready', ('db',)),
         ('pending', ('db',)),
         ('review', ('db', 'ref', 'output')),
         ('attest', ('review_file', 'decision', 'receipts', 'key_file', 'output')),
@@ -326,6 +545,8 @@ def main():
         sub = commands.add_parser(name)
         for field in fields:
             sub.add_argument(field)
+        if name == 'init':
+            sub.add_argument('--immediate', action='store_true')
         if name == 'pending':
             sub.add_argument('--after', type=int, default=0)
         if name == 'serve':
@@ -333,11 +554,14 @@ def main():
     a = p.parse_args()
     try:
         if a.command == 'init':
-            initialize(a.db, a.origin, a.reviewer_public_pem)
+            initialize(a.db, a.origin, a.reviewer_public_pem, immediate=a.immediate)
         elif a.command == 'serve':
             require(1024 <= a.port <= 65535)
             with LocalServer(a.db, a.port) as server:
                 server.serve_forever()
+        elif a.command == 'ready':
+            check_ready(a.db)
+            print('OK immediate erasure')
         elif a.command == 'pending':
             print(encoded(pending(a.db, a.after)).decode('ascii'))
         elif a.command == 'review':
@@ -346,7 +570,7 @@ def main():
             attest(a.review_file, a.decision, a.receipts, a.key_file, a.output)
         elif a.command == 'close':
             close_case(a.db, a.sealed)
-    except ERRORS:
+    except ERRORS + (KeyError, http.client.HTTPException):
         p.exit(1, 'Case operation failed. Check access, signature, state and required evidence.\n')
 
 

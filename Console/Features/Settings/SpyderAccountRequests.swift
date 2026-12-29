@@ -6,6 +6,8 @@ extension SpyderCaseReceipt {
     var localizedState: String {
         switch state {
         case "received": return sidText("Обращение принято", "Request received", "Murojaat qabul qilindi")
+        case "reviewing" where kind == "delete" && SpyderOperator.immediate:
+            return sidText("Удаление пока не подтверждено", "Deletion not yet confirmed", "O‘chirish hali tasdiqlanmadi")
         case "reviewing": return sidText("На рассмотрении", "Under review", "Ko‘rib chiqilmoqda")
         case "declined": return sidText("Отклонено", "Declined", "Rad etildi")
         case "resolved": return sidText("Жалоба рассмотрена", "Report reviewed", "Shikoyat ko‘rib chiqildi")
@@ -19,15 +21,17 @@ extension SpyderCaseReceipt {
     var body: some View {
         List {
             Section {
-                if let url = SpyderOperator.link("SpyderSupportURL") {
+                if let url = SpiderLegalDocument.supportAddress {
                     Link(destination: url) {
                         Label(sidText("Связаться с поддержкой", "Contact support", "Yordamga murojaat qilish"),
-                              systemImage: "arrow.up.right.square")
+                              systemImage: "arrow.up.right.square").frame(minHeight: 44)
                     }.accessibilityIdentifier("support.contact")
-                } else {
-                    Text(sidText("Участникам теста доступна связь с разработчиком в TestFlight. Открой Spider Messenger в TestFlight и выбери отправку отзыва.",
-                                 "For this pilot, open Spider Messenger in TestFlight and select Send Beta Feedback to contact the developer.",
-                                 "Sinov bo‘yicha dasturchiga yozish uchun TestFlight’da Spider Messenger’ni ochib, fikr yuborishni tanlang."))
+                    if url.host == "messenger.spyder.ac" {
+                        Text(sidText("Оператор сайта — Азиз Кадыров, Узбекистан.",
+                                     "The site is operated by Aziz Kadyrov, Uzbekistan.",
+                                     "Sayt operatori — Aziz Qodirov, O‘zbekiston."))
+                            .font(.footnote).foregroundStyle(WalletTheme.secondary)
+                    }
                 }
             } footer: {
                 Text(sidText("Не отправляй пароли, 24 слова, ключи или снимки личных сообщений.",
@@ -46,8 +50,10 @@ extension SpyderCaseReceipt {
                 NavigationLink { SpyderStorageStatusView() } label: {
                     Text(sidText("Хранение и восстановление", "Storage and recovery", "Saqlash va tiklash"))
                 }
-                NavigationLink { SpiderLegalView(document: .privacy) } label: {
-                    Text(SpiderLegalDocument.privacy.title)
+                ForEach([SpiderLegalDocument.terms, .privacy]) { document in
+                    NavigationLink { SpiderLegalView(document: document) } label: {
+                        Text(document.title)
+                    }
                 }
             }
         }.navigationTitle(sidText("Помощь", "Help", "Yordam")).navigationBarTitleDisplayMode(.inline)
@@ -62,6 +68,8 @@ extension SpyderCaseReceipt {
     @State private var owner: SpyderIdentitySessionTicket?
     @State private var job: Task<Void, Never>?
     @State private var notice: String?
+    @State private var submittingDeletion = false
+    @State private var needsSupport = false
     @State private var confirmation: SpyderIdentitySessionTicket?
     @State private var captured = UIScreen.main.isCaptured
     @State private var generation = UUID()
@@ -83,18 +91,18 @@ extension SpyderCaseReceipt {
 
     var body: some View {
         List {
-            if deletion { consequences }
+            if deletion, latest?.receipt?.state != "deleted" { consequences }
             if !SpyderCaseService.configured || (deletion && SpyderOperator.deadline == nil) {
                 Section {
-                    Text(sidText("К этой тестовой сборке не подключена служба удаления аккаунта. Запрос не отправлен.",
-                                 "This test build has no account deletion service configured. No request has been sent.",
-                                 "Sinov versiyasida akkauntni o‘chirish xizmati ulanmagan. So‘rov yuborilmadi."))
-                    NavigationLink { SpyderSupportView() } label: { Text(sidText("Помощь", "Help", "Yordam")) }
+                    Text(sidText("Служба обращений в этой сборке не подключена. Запрос не отправлен.",
+                                 "This build has no request service connected. No request has been sent.",
+                                 "Bu versiyada murojaatlar xizmati ulanmagan. So‘rov yuborilmadi."))
+                    help
                 }
             } else if let owner, current {
                 if deletion {
                     if let latest { row(latest) }
-                    controls(owner)
+                    if latest?.receipt?.state != "deleted" { controls(owner) }
                 } else if entries.isEmpty {
                     Text(sidText("Здесь появятся жалобы и запросы на удаление, отправленные сервису с этого устройства.",
                                  "Reports and deletion requests sent to the service from this device will appear here.",
@@ -119,17 +127,30 @@ extension SpyderCaseReceipt {
         .safeAreaInset(edge: .bottom) {
             if job != nil || notice != nil {
                 VStack(alignment: .leading, spacing: 8) {
-                    if job != nil { ProgressView(sidText("Проверяем…", "Checking…", "Tekshirilmoqda…")) }
-                    else if let notice {
+                    if job != nil {
+                        if submittingDeletion {
+                            Text(sidText("Подтверждаем удаление аккаунта", "Confirming account deletion", "Akkauntni o‘chirish tasdiqlanmoqda"))
+                                .font(.headline).accessibilityAddTraits(.isHeader)
+                        }
+                        ProgressView(submittingDeletion
+                            ? sidText("Ждём ответ сервиса…", "Waiting for the service…", "Xizmat javobi kutilmoqda…")
+                            : sidText("Проверяем статус…", "Checking status…", "Holat tekshirilmoqda…"))
+                            .accessibilityIdentifier("account.request.progress")
+                    } else if let notice {
                         Text(notice).font(.subheadline).accessibilityFocused($focus)
-                        Button(sidText("Закрыть", "Close", "Yopish")) { self.notice = nil }.frame(minHeight: 44)
+                        HStack(spacing: 24) {
+                            if needsSupport { help }
+                            Button(sidText("Закрыть", "Close", "Yopish")) { self.notice = nil }.frame(minHeight: 44)
+                        }
                     }
                 }.padding(.horizontal, WalletTheme.pageInset).padding(.vertical, 8)
                     .frame(maxWidth: .infinity, alignment: .leading).background(WalletTheme.canvas)
             }
         }
         .navigationTitle(Self.title(deletion)).navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog(sidText("Запросить удаление аккаунта?", "Request account deletion?", "Akkauntni o‘chirish so‘ralsinmi?"),
+        .confirmationDialog(SpyderOperator.immediate
+            ? sidText("Удалить аккаунт сейчас?", "Delete account now?", "Akkaunt hozir o‘chirilsinmi?")
+            : sidText("Запросить удаление аккаунта?", "Request account deletion?", "Akkauntni o‘chirish so‘ralsinmi?"),
             isPresented: Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }),
             titleVisibility: .visible, presenting: confirmation) { ticket in
                 Button(Self.title(true), role: .destructive) {
@@ -137,10 +158,8 @@ extension SpyderCaseReceipt {
                     run(ticket, submit: true)
                 }.accessibilityIdentifier("account.delete.confirm")
                 Button(sidText("Отмена", "Cancel", "Bekor qilish"), role: .cancel) {}
-            } message: { _ in
-                Text(sidText("После подтверждения владельца запрос будет подписан и отправлен. Удалённые сервисом данные вернуть нельзя.",
-                             "After owner authentication, the request will be signed and sent. Data erased by the service cannot be restored.",
-                             "Egasi tasdiqlagach, so‘rov imzolanadi va yuboriladi. Xizmat o‘chirgan ma’lumotlar tiklanmaydi."))
+            } message: { ticket in
+                Text(confirmationMessage(ticket))
             }
         .privacySensitive().modifier(SIDPrivacyShield())
         .accessibilityHidden(phase != .active || captured)
@@ -160,29 +179,48 @@ extension SpyderCaseReceipt {
         }
     }
 
+    private var help: some View {
+        NavigationLink { SpyderSupportView() } label: {
+            Text(sidText("Помощь", "Help", "Yordam")).frame(minHeight: 44)
+        }.accessibilityIdentifier("account.request.help")
+    }
+
+    private func confirmationMessage(_ ticket: SpyderIdentitySessionTicket) -> String {
+        let id = String(ticket.identityID.prefix(8)) + "…" + String(ticket.identityID.suffix(8))
+        if SpyderOperator.immediate {
+            return sidText("После проверки владельца сервис сразу начнёт удаление аккаунта \(id). Это действие нельзя отменить.",
+                           "Once you authenticate, the service starts deleting account \(id) immediately. This cannot be undone.",
+                           "Egasi tasdiqlagach, xizmat \(id) akkauntini darhol o‘chira boshlaydi. Buni bekor qilib bo‘lmaydi.")
+        }
+        return sidText("После проверки владельца отправим запрос для аккаунта \(id). Удалённые данные вернуть нельзя.",
+                       "After authentication, we’ll request deletion of account \(id). Erased data cannot be restored.",
+                       "Tasdiqlashdan keyin \(id) akkauntini o‘chirish so‘rovi yuboriladi. O‘chirilgan ma’lumotlarni tiklab bo‘lmaydi.")
+    }
+
     private var consequences: some View {
         Section {
-            Text(sidText("Сервису будет отправлен запрос на полное удаление аккаунта, связанных с ним данных и размещённых у оператора материалов.",
-                         "This requests permanent deletion of your service account, associated data and content held by the operator.",
-                         "Xizmatga akkaunt, unga bog‘liq ma’lumotlar va operatorda saqlanadigan kontentni butunlay o‘chirish so‘rovi yuboriladi."))
-            Text(sidText("Ключи, история на этом iPhone, файлы и Spider Pass останутся на устройстве. Сохрани резервные копии до удаления приложения.",
-                         "Local keys, chat history, files and Spider Pass remain on this iPhone. Back up your data before removing the app.",
-                         "Kalitlar, tarix, fayllar va Spider Pass ushbu iPhone’da qoladi. Ilovani o‘chirishdan oldin zaxira nusxa yarating."))
-            Text(sidText("У собеседников могут остаться копии сообщений. Публичные записи реестра, включая историю имени .spyder, могут сохраниться.",
-                         "Recipients may keep copies of messages. Public registry records, including .spyder name history, may remain.",
-                         "Suhbatdoshlarda xabarlar nusxalari qolishi mumkin. Ochiq reyestr yozuvlari, jumladan .spyder nomi tarixi saqlanishi mumkin."))
-            if SpyderCaseService.configured, let days = SpyderOperator.deadline {
+            if SpyderOperator.immediate {
+                Text(sidText("После подтверждения сервис сразу начнёт удаление аккаунта, сеансов, подписки на уведомления и данных на серверах оператора. Восстановить аккаунт нельзя.",
+                             "Once you confirm, the service immediately starts deleting your account, sessions, notification subscription and data on the operator’s servers. The account cannot be restored.",
+                             "Tasdiqlaganingizdan so‘ng xizmat akkaunt, seanslar, bildirishnoma obunasi va operator serverlaridagi ma’lumotlarni darhol o‘chira boshlaydi. Akkauntni tiklab bo‘lmaydi."))
+                Text(sidText("Сервис оставит защитную метку, чтобы этот аккаунт нельзя было восстановить. Жалобы других пользователей могут сохраниться.",
+                             "The service retains a tag to prevent account restoration. Reports filed by other users may remain.",
+                             "Xizmat akkaunt qayta tiklanmasligi uchun himoya belgisini saqlaydi. Boshqa foydalanuvchilarning shikoyatlari saqlanishi mumkin."))
+            } else if let days = SpyderOperator.deadline, days > 0 {
                 let unit = days % 10 == 1 && days != 11 ? "дня" : "дней"
-                Text(sidText("Обработка займёт до \(days) \(unit). Проверь результат здесь или в разделе «Мои обращения».",
-                             "Allow up to \(days) \(days == 1 ? "day" : "days"). Check here or in My requests.",
-                             "Ko‘rib chiqish muddati — \(days) kun. Natijani shu yerda yoki Murojaatlarim bo‘limida tekshiring."))
+                Text(sidText("Пилотная служба рассмотрит запрос на удаление аккаунта и связанных данных на серверах. Обработка займёт до \(days) \(unit).",
+                             "The pilot service reviews requests to delete your account and associated server data. Allow up to \(days) \(days == 1 ? "day" : "days").",
+                             "Sinov xizmati akkaunt va serverdagi tegishli ma’lumotlarni o‘chirish so‘rovini ko‘rib chiqadi. Ko‘rib chiqish muddati — \(days) kun."))
             }
+            Text(sidText("Ключи, история чатов, файлы и Spider Pass останутся на этом устройстве. Копии у собеседников и история публичного реестра, включая имя .spyder, не удалятся.",
+                         "Keys, chat history, files and Spider Pass stay on this device. Recipients’ copies and public registry history, including .spyder name records, are unaffected.",
+                         "Kalitlar, chat tarixi, fayllar va Spider Pass shu qurilmada qoladi. Suhbatdoshlardagi nusxalar va ochiq reyestr tarixi, jumladan .spyder nomi yozuvlari o‘chirilmaydi."))
         } header: { Text(sidText("Что произойдёт", "What happens", "Nima bo‘ladi")) }
     }
 
     private func controls(_ ticket: SpyderIdentitySessionTicket) -> some View {
         Section {
-            if latest == nil || latest?.receipt == nil || latest?.receipt?.state == "declined" {
+            if SpyderDeletionPolicy.canSubmit(latest, immediate: SpyderOperator.immediate) {
                 DisclosureGroup(sidText("Какие данные уйдут", "What is sent", "Nima yuboriladi")) {
                     if let host = SpyderCaseService.host { Text(verbatim: host) }
                     Text(verbatim: ticket.identityID).font(.footnote.monospaced())
@@ -191,7 +229,7 @@ extension SpyderCaseReceipt {
                                  "Operator ushbu ochiq ID, so‘rov raqami, vaqt va imzoni oladi. Maxfiy kalitlar qurilmada qoladi."))
                 }
                 Button(role: .destructive) { confirmation = ticket } label: {
-                    Text(latest != nil && latest?.receipt == nil
+                    Text(latest != nil && latest?.receipt?.closed != true
                          ? sidText("Повторить тот же запрос", "Retry the same request", "Shu so‘rovni qaytarish")
                          : Self.title(true)).frame(minHeight: 44)
                 }.accessibilityIdentifier("account.delete.submit")
@@ -235,6 +273,8 @@ extension SpyderCaseReceipt {
         owner = nil
         confirmation = nil
         notice = nil
+        submittingDeletion = false
+        needsSupport = false
     }
 
     private func run(_ ticket: SpyderIdentitySessionTicket, submit: Bool = false, entry: SpyderCaseLedger.Entry? = nil) {
@@ -242,10 +282,13 @@ extension SpyderCaseReceipt {
         let attempt = generation
         let allowed: @MainActor () -> Bool = { current && owner == ticket && generation == attempt }
         notice = nil
+        submittingDeletion = submit
+        needsSupport = false
         job = Task { @MainActor in
             defer {
                 if generation == attempt {
                     job = nil
+                    submittingDeletion = false
                     load()
                     focus = true
                 }
@@ -263,11 +306,19 @@ extension SpyderCaseReceipt {
                 guard !Task.isCancelled, generation == attempt, access.identityTicket == ticket else { return }
                 if error is LAError || error is CancellationError {
                     notice = sidText("Подтверждение прервано. Проверь статус перед повтором.", "Confirmation interrupted. Check the status before retrying.", "Tasdiqlash to‘xtadi. Takrorlashdan oldin holatni tekshiring.")
+                } else if case SpyderCaseError.unavailable = error {
+                    needsSupport = true
+                    notice = sidText("Служба недоступна. Подтверждения нет. Обнови статус или открой «Помощь».",
+                                     "Service unavailable. No confirmation received. Refresh the status or open Help.",
+                                     "Xizmat ishlamayapti. Tasdiq kelmadi. Holatni yangilang yoki Yordamni oching.")
+                } else if case SpyderCaseError.busy = error {
+                    notice = sidText("Сервис занят. Повтори запрос чуть позже.", "The service is busy. Please retry shortly.", "Xizmat band. Birozdan so‘ng qayta urining.")
                 } else if case SpyderCaseError.missing = error {
                     notice = sidText("Запрос не найден или срок хранения истёк.", "No request found or the retention period expired.", "So‘rov topilmadi yoki saqlash muddati tugadi.")
                 } else if case SpyderCaseError.conflict = error {
                     notice = sidText("Возможно, уже есть запрос. Нажми «Найти последний запрос».", "A request may already exist. Tap Find latest request.", "So‘rov mavjud bo‘lishi mumkin. Oxirgi so‘rovni topishni tanlang.")
                 } else {
+                    needsSupport = true
                     notice = sidText("Нет подтверждения. Проверь подключение и обнови статус.", "No confirmation. Check your connection and refresh the status.", "Tasdiq yo‘q. Ulanishni tekshirib, holatni yangilang.")
                 }
             }

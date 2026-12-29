@@ -1,0 +1,24 @@
+name = "spyder-messenger-support"
+main = "worker.mjs"
+compatibility_date = "2025-06-01"
+workers_dev = false
+preview_urls = false
+no_bundle = true
+find_additional_modules = true
+routes = [{ pattern = "messenger.spyder.ac", custom_domain = true }]
+
+[[rules]]
+type = "ESModule"
+globs = ["copy.mjs", "pages.mjs"]
+fallthrough = false
+
+[[durable_objects.bindings]]
+name = "SUPPORT"
+class_name = "SupportInbox"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SupportInbox"]
+
+[observability]
+enabled = false

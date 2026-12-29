@@ -1,10 +1,30 @@
 import Foundation
+
+/// Shared by presentation and submission. A failed attempt stays attached to
+/// its original operation ID. A closed deletion can never be resubmitted.
+enum SpyderDeletionPolicy {
+    static func canSubmit(_ latest: SpyderCaseLedger.Entry?, immediate: Bool) -> Bool {
+        guard let latest else { return true }
+        guard latest.kind == "delete" else { return false }
+        guard let receipt = latest.receipt else { return true }
+        return receipt.state == "declined" || (immediate && receipt.state == "reviewing")
+    }
+
+    static func validate(_ reply: SpyderCaseReceipt, action: String, immediate: Bool) throws {
+        // Status may be reviewing after an interrupted request. Only a final
+        // receipt is valid for the synchronous delete endpoint itself.
+        if immediate && action == "delete" && (reply.kind != "delete" || reply.state != "deleted") {
+            throw SpyderCaseError.invalidReceipt
+        }
+    }
+}
+
+#if SPYDER_MESSENGER_V2
 import CryptoKit
 import SpyderCore
 import LocalAuthentication
 import UIKit
 
-#if SPYDER_MESSENGER_V2
 private final class SpyderCaseTransport: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
@@ -25,8 +45,8 @@ private final class SpyderCaseTransport: NSObject, URLSessionTaskDelegate {
         c.httpCookieStorage = nil
         c.urlCache = nil
         c.requestCachePolicy = .reloadIgnoringLocalCacheData
-        c.timeoutIntervalForRequest = 15
-        c.timeoutIntervalForResource = 25
+        c.timeoutIntervalForRequest = 38
+        c.timeoutIntervalForResource = 42
         let session = URLSession(configuration: c, delegate: SpyderCaseTransport(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         let (bytes, response) = try await session.bytes(for: request)
@@ -35,6 +55,7 @@ private final class SpyderCaseTransport: NSObject, URLSessionTaskDelegate {
         case 404 where packet["action"] == "status": throw SpyderCaseError.missing
         case 409: throw SpyderCaseError.conflict
         case 429: throw SpyderCaseError.busy
+        case 503: throw SpyderCaseError.unavailable
         case 200: break
         default: throw SpyderCaseError.failed
         }
@@ -44,7 +65,9 @@ private final class SpyderCaseTransport: NSObject, URLSessionTaskDelegate {
             guard data.count < 1024 else { throw SpyderCaseError.invalidReceipt }
             data.append(byte)
         }
-        return try SpyderCaseReceipt.decode(data, expectedID: id, kind: kind)
+        let receipt = try SpyderCaseReceipt.decode(data, expectedID: id, kind: kind)
+        try SpyderDeletionPolicy.validate(receipt, action: packet["action"] ?? "", immediate: SpyderOperator.immediate)
+        return receipt
     }
 }
 
@@ -114,6 +137,12 @@ private final class SpyderCaseTransport: NSObject, URLSessionTaskDelegate {
         defer { inProgress.remove(ticket.identityID) }
         let match = kind == "delete" ? "delete" : hash(origin + "/" + ticket.identityID + "/" + target + "/" + reason)
         let previous = try history(ticket)
+        if kind == "delete", lookup == nil {
+            let latest = previous.entries.first { $0.kind == "delete" }
+            guard SpyderDeletionPolicy.canSubmit(latest, immediate: SpyderOperator.immediate) else {
+                throw SpyderCaseError.conflict
+            }
+        }
         let reuse = previous.openID(kind: kind, match: match)
         let id = lookup ?? reuse ?? UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
         let action = lookup == nil ? kind : "status"
@@ -121,11 +150,16 @@ private final class SpyderCaseTransport: NSObject, URLSessionTaskDelegate {
                                             id: id, target: target, reason: reason)
         let prompt: String
         switch action {
-        case "delete": prompt = sidText("Подтверди запрос на удаление аккаунта", "Confirm account deletion request", "Akkauntni o‘chirish so‘rovini tasdiqlang")
+        case "delete":
+            prompt = SpyderOperator.immediate
+                ? sidText("Подтверди безвозвратное удаление аккаунта", "Confirm permanent account deletion", "Akkauntni butunlay o‘chirishni tasdiqlang")
+                : sidText("Подтверди запрос на удаление аккаунта", "Confirm account deletion request", "Akkauntni o‘chirish so‘rovini tasdiqlang")
         case "report": prompt = sidText("Подтверди отправку жалобы", "Confirm report", "Shikoyatni tasdiqlang")
         default: prompt = sidText("Проверь статус обращения", "Check request status", "Murojaat holatini tekshiring")
         }
 
+        // Always ask the device owner again, regardless of the app unlock
+        // preference. iOS offers Face ID or Touch ID first when available.
         let context = LAContext()
         defer { context.invalidate() }
         guard try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: prompt) else { throw CancellationError() }

@@ -1,8 +1,28 @@
 import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 
-/// Candidate-only, independently reviewed configuration bundled by the build
+/// Independently reviewed configuration bundled by the build
 /// operator. Never load an anchor from a remote directory or a writable file.
 struct SpyderMessengerNetworkConfig: Codable, Sendable {
+    // Generated only in a private staging tree after network approval.
+    // Neither the bundled JSON itself nor an environment variable may select
+    // a production trust root. The pilot still accepts only its own chain.
+    private struct PublicProfile: Sendable {
+        let chain: String
+        let genesis: String
+        let validators: String
+        let resource: String
+    }
+    private static let publicProfile: PublicProfile? = nil
+
+    private var expectedNetwork: Bool {
+        guard let pin = Self.publicProfile else { return anchor.chain_id == "spider-names-devnet-1" }
+        return anchor.chain_id == pin.chain && anchor.genesis_hash == pin.genesis &&
+            anchor.validator_set_hash == pin.validators
+    }
+
     struct Validator: Codable, Sendable { let public_key: String; let power: UInt64 }
     struct Validators: Codable, Sendable { let chain_id: String; let genesis_hash: String; let members: [Validator] }
     let version: Int
@@ -37,11 +57,21 @@ struct SpyderMessengerNetworkConfig: Codable, Sendable {
     }
     static func decode(_ data: Data) throws -> Self {
         guard !data.isEmpty, data.count <= 128 * 1024 else { throw Failure.invalid }
+        #if canImport(CryptoKit)
+        if let pin = publicProfile {
+            // Bind endpoints, mailbox authority and push environment as well as consensus.
+            let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            guard hash == pin.resource else { throw Failure.invalid }
+        }
+        #elseif !os(Linux)
+        // Linux preflight verifies the entire file on the build host.
+        guard publicProfile == nil else { throw Failure.invalid }
+        #endif
         let config = try JSONDecoder().decode(Self.self, from: data)
         try config.validate(); return config
     }
     func validate() throws {
-        guard version == 1, anchor.chain_id == "spider-names-devnet-1",
+        guard version == 1, expectedNetwork,
               Self.hash(anchor.genesis_hash), Self.hash(anchor.validator_set_hash),
               validators.chain_id == anchor.chain_id, validators.genesis_hash == anchor.genesis_hash,
               (1...128).contains(validators.members.count),

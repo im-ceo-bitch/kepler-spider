@@ -44,9 +44,12 @@ def main():
     parser.add_argument('--output', type=Path, required=True, help='new report directory outside the repository')
     parser.add_argument('--rust', action='store_true', help='also run locked production Rust tests and unsigned Apple compile on macOS')
     parser.add_argument('--network-config', type=Path, help='reviewed public configuration, not credentials')
+    parser.add_argument('--network-approval', type=Path, help='Detached approval for the public network. Omit for internal TestFlight.')
     parser.add_argument('--web-openapi', type=Path, help='current Web gateway OpenAPI; offline contract comparison only')
     parser.add_argument('--timeout', type=int, default=3600, help='seconds per check')
     a = parser.parse_args()
+    if a.network_approval and not a.network_config:
+        parser.error('--network-approval requires --network-config')
     if not 1 <= a.timeout <= 14400:
         parser.error('timeout must be 1–14400 seconds')
     out = a.output.resolve()
@@ -89,13 +92,20 @@ def main():
             checks['local_candidate'] = {'state':'unavailable', 'reason':'Swift/Clang/Ruby toolchain incomplete'}
         if a.web_openapi:
             check('web_contract', [sys.executable, 'ci/verify_spyder_web_contract.py', '--web-openapi', str(a.web_openapi.resolve())])
-        if a.network_config:
-            check('network_preflight', [sys.executable,'modules/spyder-communication/tools/build_apple_candidate.py','--network-preflight','--network-config',str(a.network_config.resolve())])
+        if a.network_approval:
+            verifier = [sys.executable, 'ci/public_network.py', '--network-config', str(a.network_config.absolute()),
+                        '--network-approval', str(a.network_approval.absolute())]
+            check('network_preflight', verifier)
+        elif a.network_config:
+            check('network_preflight', [sys.executable,'modules/spyder-communication/tools/build_apple_candidate.py','--network-preflight','--network-config',str(a.network_config.absolute())])
         if a.rust and report['tools']['cargo']:
             check('rust_feature_matrix', ['bash','ci/verify_messenger_testflight.sh','rust'])
             # No signing or TestFlight upload. Actual SDK build is separate.
             if platform.system() == 'Darwin' and report['tools']['xcodebuild']:
-                check('apple_compile_link', [sys.executable,'modules/spyder-communication/tools/build_apple_candidate.py','--platform','device'])
+                if a.network_approval:
+                    check('apple_compile_link', [*verifier, '--apple'])
+                else:
+                    check('apple_compile_link', [sys.executable,'modules/spyder-communication/tools/build_apple_candidate.py','--platform','device'])
     for name in ('local_candidate','network_preflight','rust_feature_matrix','apple_compile_link','web_contract'):
         checks.setdefault(name, {'state':'not_run'})
     report['source_manifest_unchanged'] = hashlib.sha256((ROOT/MANIFEST).read_bytes()).hexdigest() == manifest_digest

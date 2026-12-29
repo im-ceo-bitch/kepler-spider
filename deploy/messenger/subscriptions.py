@@ -6,6 +6,7 @@ Only the local CLI reads lease metadata. It never reads message bodies.
 import argparse
 from contextlib import contextmanager, closing
 import hashlib
+import hmac
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
@@ -120,6 +121,63 @@ def initialize(path, mailbox, origin, environment):
         db.executescript(Path(__file__).with_suffix('.sql').read_text())
         with db:
             db.execute('INSERT INTO settings VALUES(1,1,?,?,?,?)', (environment, TOPIC, origin, str(boxes)))
+            enable_erasure(db)
+
+
+def enable_erasure(db):
+    # Independent domain and per-store salt. No plaintext ID or grant secret.
+    # An interrupted migration rolls back with its transaction. Never treat an
+    # old, unattributed grant as belonging to nobody.
+    present = set(row[0] for row in db.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' "
+        "AND name IN ('owner_salt','grant_subjects','erased_subjects')"))
+    if present:
+        require(len(present) == 3 and db.execute('SELECT length(key) FROM owner_salt WHERE id=1').fetchone() == (32,))
+        return
+    db.execute('CREATE TABLE IF NOT EXISTS owner_salt (id INTEGER PRIMARY KEY CHECK(id=1), key BLOB NOT NULL CHECK(length(key)=32))')
+    db.execute('INSERT OR IGNORE INTO owner_salt VALUES(1,?)', (secrets.token_bytes(32),))
+    db.execute('''CREATE TABLE IF NOT EXISTS grant_subjects (
+        grant_id INTEGER PRIMARY KEY REFERENCES grants(id) ON DELETE CASCADE,
+        subject BLOB NOT NULL CHECK(length(subject)=32))''')
+    db.execute('CREATE INDEX IF NOT EXISTS grants_by_subject ON grant_subjects(subject)')
+    db.execute('''CREATE TABLE IF NOT EXISTS erased_subjects (
+        subject BLOB PRIMARY KEY NOT NULL CHECK(length(subject)=32))''')
+
+
+def subject(db, owner):
+    require(valid_id(owner))
+    salt, = db.execute('SELECT key FROM owner_salt WHERE id=1').fetchone()
+    return hmac.digest(salt, b'SPYDER-PUSH-OWNER-V1\x00' + bytes.fromhex(owner), 'sha256')
+
+
+def allowed_subject(db, owner):
+    key = subject(db, owner)
+    require(not db.execute('SELECT 1 FROM erased_subjects WHERE subject=?', (key,)).fetchone())
+    return key
+
+
+def unattributed(db):
+    return db.execute('''SELECT count(*) FROM grants g LEFT JOIN grant_subjects s
+                         ON s.grant_id=g.id WHERE s.subject IS NULL''').fetchone()[0]
+
+
+def migrate(path, enrollment=None):
+    with write_db(path) as db:
+        environment, origin, _ = settings(db)
+        enable_erasure(db)
+        if enrollment is not None:
+            item = read_private(enrollment)
+            require(set(item) == {'owner','secret','version','origin','environment'}
+                    and type(item['version']) is int and item['version'] == 1
+                    and item['origin'] == origin and item['environment'] == environment
+                    and valid_id(item['secret']) and valid_id(item['owner']))
+            key = allowed_subject(db, item['owner'])
+            row = db.execute('SELECT id FROM grants WHERE credential=?',
+                             (credential(item['secret'], item['owner']),)).fetchone()
+            require(row)
+            db.execute('INSERT OR IGNORE INTO grant_subjects VALUES(?,?)', (row[0], key))
+            require(db.execute('SELECT subject FROM grant_subjects WHERE grant_id=?', row).fetchone() == (key,))
+        return unattributed(db)
 
 
 def lease_deadline(db, boxes, t):
@@ -151,9 +209,11 @@ def issue(path, assignment, output):
         with write_db(path) as db:
             environment, origin, _ = settings(db)
             require(db.execute('SELECT COUNT(*) FROM assignments').fetchone()[0] + len(ids) <= 1024)
+            key = allowed_subject(db, assignment['owner'])
             deadline = lease_deadline(db, ids, now_ms())
             grant = db.execute('INSERT INTO grants(credential,lease) VALUES(?,?)',
                                (credential(secret, assignment['owner']), deadline)).lastrowid
+            db.execute('INSERT INTO grant_subjects VALUES(?,?)', (grant, key))
             db.executemany('INSERT INTO assignments VALUES(?,?)', [(box, grant) for box in ids])
             result = dict(version=1, owner=assignment['owner'], secret=secret,
                           environment=environment, origin=origin)
@@ -299,6 +359,7 @@ class LocalServer(ThreadingMixIn, HTTPServer):
         self.slots = threading.BoundedSemaphore(16)
         self.next_cleanup = 0
         with write_db(path) as db:
+            require(unattributed(db) == 0)
             self.expected_host = settings(db)[1][8:]
         super().__init__(('127.0.0.1', port), Endpoint)
 
@@ -338,6 +399,9 @@ def main():
     init.add_argument('mailbox')
     init.add_argument('origin')
     init.add_argument('environment', choices=ENVIRONMENTS)
+    migration = ops.add_parser('migrate')
+    migration.add_argument('db')
+    migration.add_argument('--enrollment')
     register = ops.add_parser('issue')
     register.add_argument('db')
     register.add_argument('assignment')
@@ -353,6 +417,8 @@ def main():
     try:
         if a.command == 'init':
             initialize(a.db, a.mailbox, a.origin, a.environment)
+        elif a.command == 'migrate':
+            print('Unattributed grants remaining:', migrate(a.db, a.enrollment))
         elif a.command == 'issue':
             reference = issue(a.db, read_private(a.assignment), a.output)
             print('Private file issued. Retain this operator reference for renewal or revocation.', reference)

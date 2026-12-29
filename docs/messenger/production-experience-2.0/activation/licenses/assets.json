@@ -1,0 +1,303 @@
+[
+  {
+    "path": "Console/Resources/Assets.xcassets/AppIcon.appiconset/Icon-1024.png",
+    "review": "brand",
+    "sha256": "d2bae62057ed195a0fbf74cf7ac59d574597fce72ff1696d971bfcc4607adc0e"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/AppIcon.appiconset/Icon-20@2x.png",
+    "review": "brand",
+    "sha256": "6ef2e6c0c5de502d7aab12ee98ddd958307a24732da00ce3ba63d4613476ed58"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/AppIcon.appiconset/Icon-20@3x.png",
+    "review": "brand",
+    "sha256": "ebd0dceac6d37ecb69d3c05da85e9a0564f6287e4d2afd8be91d1e7e4c23c357"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/AppIcon.appiconset/Icon-29@2x.png",
+    "review": "brand",
+    "sha256": "2acc3f53cb71e86af00ba3f0e4db7b6e7904b90454ca4613315cec04f0eaade2"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/AppIcon.appiconset/Icon-29@3x.png",
+    "review": "brand",
+    "sha256": "7fca6aa532c8e945b64449e392b7cb678fb2ef3f8bdccfd957deff19b8c0f1ed"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/AppIcon.appiconset/Icon-40@2x.png",
+    "review": "brand",
+    "sha256": "4c695eb1a351a0b3bb170e5ed72ed5aa987c5462181173301ac4fb5e79529d87"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/AppIcon.appiconset/Icon-40@3x.png",
+    "review": "brand",
+    "sha256": "e4ba892f7167c511f19461a908315017ddb7d98e23b4ab87f23e0272562d5b6f"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/AppIcon.appiconset/Icon-60@2x.png",
+    "review": "brand",
+    "sha256": "e4ba892f7167c511f19461a908315017ddb7d98e23b4ab87f23e0272562d5b6f"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/AppIcon.appiconset/Icon-60@3x.png",
+    "review": "brand",
+    "sha256": "79940e25f15d19cce895fd9519310075155e099c481b489d17708c0798130cad"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/AppIcon.appiconset/Icon-Mac-128.png",
+    "review": "brand",
+    "sha256": "f6ac48d3d9e4517e719dc6880676fee63b32aa9d0faa2d0047b0098f466d232b"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/AppIcon.appiconset/Icon-Mac-128@2x.png",
+    "review": "brand",
+    "sha256": "0f704da7efa3f2539f3c300dca071178358091b133fc271ebffe03407e4d0c2f"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/AppIcon.appiconset/Icon-Mac-16.png",
+    "review": "brand",
+    "sha256": "7c564215f3a5f0f4ffcafac059ecbbd86696c2c901561668143bbec2ec8211f8"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/AppIcon.appiconset/Icon-Mac-16@2x.png",
+    "review": "brand",
+    "sha256": "e1e313b3b304259626b4febb94f8ccf26106547a48164e71581ba5e16142df10"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/AppIcon.appiconset/Icon-Mac-256.png",
+    "review": "brand",
+    "sha256": "0f704da7efa3f2539f3c300dca071178358091b133fc271ebffe03407e4d0c2f"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/AppIcon.appiconset/Icon-Mac-256@2x.png",
+    "review": "brand",
+    "sha256": "3c47c5c31b3b68b5f8bca3092c5edf42751cc6f8ddac1e66da7c728cd9a7de19"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/AppIcon.appiconset/Icon-Mac-32.png",
+    "review": "brand",
+    "sha256": "e1e313b3b304259626b4febb94f8ccf26106547a48164e71581ba5e16142df10"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/AppIcon.appiconset/Icon-Mac-32@2x.png",
+    "review": "brand",
+    "sha256": "6b5fe781016a17151036116c65420226f8852947f7d368bd41e22604812836c7"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/AppIcon.appiconset/Icon-Mac-512.png",
+    "review": "brand",
+    "sha256": "3c47c5c31b3b68b5f8bca3092c5edf42751cc6f8ddac1e66da7c728cd9a7de19"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/AppIcon.appiconset/Icon-Mac-512@2x.png",
+    "review": "brand",
+    "sha256": "d2bae62057ed195a0fbf74cf7ac59d574597fce72ff1696d971bfcc4607adc0e"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/AppIcon.appiconset/Icon-iPad-20.png",
+    "review": "brand",
+    "sha256": "d3f16f29053c026e45b7995ac37a863b47729b6a2b3836e57395a0be8a404931"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/AppIcon.appiconset/Icon-iPad-20@2x.png",
+    "review": "brand",
+    "sha256": "6ef2e6c0c5de502d7aab12ee98ddd958307a24732da00ce3ba63d4613476ed58"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/AppIcon.appiconset/Icon-iPad-29.png",
+    "review": "brand",
+    "sha256": "af3f3f9fdb5b9838df3e585697c373cdb0fd13a2a8382f9aab39f3a97ea9ba4a"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/AppIcon.appiconset/Icon-iPad-29@2x.png",
+    "review": "brand",
+    "sha256": "2acc3f53cb71e86af00ba3f0e4db7b6e7904b90454ca4613315cec04f0eaade2"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/AppIcon.appiconset/Icon-iPad-40.png",
+    "review": "brand",
+    "sha256": "6ef2e6c0c5de502d7aab12ee98ddd958307a24732da00ce3ba63d4613476ed58"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/AppIcon.appiconset/Icon-iPad-40@2x.png",
+    "review": "brand",
+    "sha256": "4c695eb1a351a0b3bb170e5ed72ed5aa987c5462181173301ac4fb5e79529d87"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/AppIcon.appiconset/Icon-iPad-76.png",
+    "review": "brand",
+    "sha256": "6d2e5659a01fa9b2ec5162b566a296da9fe026fa811c929af5c3a79b8e4aad22"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/AppIcon.appiconset/Icon-iPad-76@2x.png",
+    "review": "brand",
+    "sha256": "d1b6c4d9da723c6642787750be797b6c0c49983fe5361e43c1cbd0fd05be80e6"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/AppIcon.appiconset/Icon-iPad-83.5@2x.png",
+    "review": "brand",
+    "sha256": "415d30bda985608cf7b88f5b628f2808769ea5e91cf16ffaab78ae47bb89e264"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/PassChatGPTMark.imageset/mark-1x.png",
+    "review": "provider",
+    "sha256": "3deb0f2cd60f483d284b9922c5ecd1f819f9572218c36442af3dcff996cbb136"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/PassChatGPTMark.imageset/mark-2x.png",
+    "review": "provider",
+    "sha256": "61ba42cb7a74f3ae0e9d2387d7f649b00a503cccc853d2f6e903b910c372d061"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/PassChatGPTMark.imageset/mark-3x.png",
+    "review": "provider",
+    "sha256": "41618ee6f65269bf7a9d01e8544f9da71e29e7824cc05029b63e33ffbdbfea70"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/SpyderBrandText.imageset/SpyderBrandText-dark-1x.png",
+    "review": "brand",
+    "sha256": "adeb5dea4948584e4d4d039ed17832e56245439687fe3be1893e57e0674d4555"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/SpyderBrandText.imageset/SpyderBrandText-dark-2x.png",
+    "review": "brand",
+    "sha256": "3d6cabdf7ceccd8968cc086d109debd32273542f1e37dfdd90f0f3f8260fde23"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/SpyderBrandText.imageset/SpyderBrandText-dark-3x.png",
+    "review": "brand",
+    "sha256": "127ee446f0ddc67d0315d93f6b7e4e99df637e19c98ef574b2e6ba90d95ff7ab"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/SpyderBrandText.imageset/SpyderBrandText-light-1x.png",
+    "review": "brand",
+    "sha256": "7751225ba496cb7628d7eb0e90929577dbc5854acc57eecbf7fa7a8be18e0938"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/SpyderBrandText.imageset/SpyderBrandText-light-2x.png",
+    "review": "brand",
+    "sha256": "bf8614bb8f9f48ef32bc31daf4a11543437796b4cf062eac763404911bfcd159"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/SpyderBrandText.imageset/SpyderBrandText-light-3x.png",
+    "review": "brand",
+    "sha256": "b7ff6ec4a316466bed0e5c415d5d5e757fa069da971e422ed0e04cc97e8f8305"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/SpyderEyeGlyph.imageset/SpiderEyeGlyph.png",
+    "review": "brand",
+    "sha256": "0703d5f701215d7e8b87429803763209a72455e360b9164c0069beab75d045ef"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/SpyderLaunchLogo.imageset/SpyderLaunchLogo-dark-1x.png",
+    "review": "brand",
+    "sha256": "c892fb0ffd8fcaf8843c033525d9ea6054770124d96beaf3a15ad55e17763ed6"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/SpyderLaunchLogo.imageset/SpyderLaunchLogo-dark-2x.png",
+    "review": "brand",
+    "sha256": "03feae0b19687f6016c73cde53825b26984b40a3205742b9264a8c83ad201add"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/SpyderLaunchLogo.imageset/SpyderLaunchLogo-dark-3x.png",
+    "review": "brand",
+    "sha256": "ecec815b0ea034fe5c589691c36cc505524a45d968bb4a70732df568b59d30de"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/SpyderLaunchLogo.imageset/SpyderLaunchLogo-light-1x.png",
+    "review": "brand",
+    "sha256": "730de67be7449a4f084eef56218717e5e4581456101db43cf414f34bb0e63c8f"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/SpyderLaunchLogo.imageset/SpyderLaunchLogo-light-2x.png",
+    "review": "brand",
+    "sha256": "3e875436960ce2d49fcc00a548bd2661bc099d8d5320549d9f39d06ed6e396d0"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/SpyderLaunchLogo.imageset/SpyderLaunchLogo-light-3x.png",
+    "review": "brand",
+    "sha256": "edd0b70f056124864a072bf88df9ad97110b1b7595c0d6330b0fe041ea50b477"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/SpyderWordmark.imageset/SpyderWordmark-dark-1x.png",
+    "review": "brand",
+    "sha256": "9f0239884db85b10013db1c3f9824c27390c609c5f90beb1d2d4ee1febab91a6"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/SpyderWordmark.imageset/SpyderWordmark-dark-2x.png",
+    "review": "brand",
+    "sha256": "54261812435bdd800456fce1fff5e37fde0e0673c3168a9df71748261f91912d"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/SpyderWordmark.imageset/SpyderWordmark-dark-3x.png",
+    "review": "brand",
+    "sha256": "fdcf6564f35bf9a86433a1ee5551fb559a1a93ecd7aaf24a553e184b2a433de8"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/SpyderWordmark.imageset/SpyderWordmark-light-1x.png",
+    "review": "brand",
+    "sha256": "43c14d8d72b4ec469c1be3fb703cdcea3808060e71ac367631c80bb5690788de"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/SpyderWordmark.imageset/SpyderWordmark-light-2x.png",
+    "review": "brand",
+    "sha256": "aa7478f60b63ebb02874ebac874ecc51ea9038ccd24d920c5c38bb5a7a6b9ce7"
+  },
+  {
+    "path": "Console/Resources/Assets.xcassets/SpyderWordmark.imageset/SpyderWordmark-light-3x.png",
+    "review": "brand",
+    "sha256": "9c8bd99299fdabc1545da937b32f2a8c5cae7f78193f96c905a98323726dd06d"
+  },
+  {
+    "path": "Console/Resources/spyder_connect.caf",
+    "review": "sound",
+    "sha256": "70e4c6982338e4a6ac3e840d905aa266d085b8e3df8d0c210524d746fc3f2d0f"
+  },
+  {
+    "path": "Console/Resources/spyder_receive.caf",
+    "review": "sound",
+    "sha256": "80f9c5a9b658e910c9f2af485691434b562e6216874438f581c3058a4443432f"
+  },
+  {
+    "path": "Console/Resources/spyder_sent.caf",
+    "review": "sound",
+    "sha256": "74ab27df5cc251150a713ba0d2c27084a11d63b55f483172f518df84d9a54993"
+  },
+  {
+    "path": "Packages/NativeSplashKit/Sources/NativeSplashKit/Resources/BusinessLaunch.xcassets/BusinessLaunchLayer0.imageset/layer.png",
+    "review": "brand",
+    "sha256": "c07cf7a2e91e222d0ab21b4f0ebe5f176da02bc941fec85c4a03b8af95b216ae"
+  },
+  {
+    "path": "Packages/NativeSplashKit/Sources/NativeSplashKit/Resources/BusinessLaunch.xcassets/BusinessLaunchLayer1.imageset/layer.png",
+    "review": "brand",
+    "sha256": "1369eed425003eb4d30ef02fffe2b19b84ad4d22c1ca96e74c508617961b60de"
+  },
+  {
+    "path": "Packages/NativeSplashKit/Sources/NativeSplashKit/Resources/BusinessLaunch.xcassets/BusinessLaunchLayer2.imageset/layer.png",
+    "review": "brand",
+    "sha256": "eaeb0ba904a96aba82eebff1edca5870f547281ca85702697e9c4cc53f5d3c40"
+  },
+  {
+    "path": "Packages/NativeSplashKit/Sources/NativeSplashKit/Resources/BusinessLaunch.xcassets/BusinessLaunchLayer3.imageset/layer.png",
+    "review": "brand",
+    "sha256": "83814d265ca75d3bb634b84d4acd25e704d82fc7be6ca57cbee68a5caef5bf53"
+  },
+  {
+    "path": "Packages/NativeSplashKit/Sources/NativeSplashKit/Resources/BusinessLaunch.xcassets/BusinessLaunchLayer4.imageset/layer.png",
+    "review": "brand",
+    "sha256": "9f2decf2bcb1f58c1baad5635f624fcdabf18efafcca6bc4908cce2a787a145c"
+  },
+  {
+    "path": "Packages/NativeSplashKit/Sources/NativeSplashKit/Resources/BusinessLaunch.xcassets/BusinessLaunchLayer5.imageset/layer.png",
+    "review": "brand",
+    "sha256": "070372f7dce8cb43da0d513c65e4827d7c4a2e940208e0f5ff7923b501b09c8b"
+  },
+  {
+    "distribution_sha256": "3618a73cb88e677e97a6f6ab535c67b548692b7fe8951f6f369ff17c7e877a17",
+    "path": "Packages/SpyderNativeCollection/Sources/SpyderNativeCollection/Resources/artworks.json",
+    "review": "collection",
+    "sha256": "f0e5ad2a311a3840e22e451aa524f8b3df98f7d2210d79d5573b908122b00324"
+  }
+]

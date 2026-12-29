@@ -15,6 +15,9 @@ import sys
 import tempfile
 from xml.parsers.expat import ExpatError
 
+import license_audit
+import release_artwork
+import public_network
 from signing import verify_profile
 from verify_production_snapshot import MANIFEST, ROOT, verify
 
@@ -76,17 +79,18 @@ def public_url(value, *, origin=False):
             "Invalid or reserved host")
 
 
-def services(raw):
+def services(raw, *, public=False):
     settings = decode(raw)
     require(settings.keys() == SERVICES | {"SpyderDeletionDays"}, "Supply the four service URLs and deletion term")
     days = settings["SpyderDeletionDays"]
-    require(type(days) is int and 1 <= days <= 30, "Deletion term must be an integer from 1 to 30 days")
+    require(type(days) is int and 0 <= days <= 30, "Deletion term must be an integer from 0 to 30 days")
+    require(not public or days == 0, "Public release requires immediate erasure")
     for name in SERVICES:
         public_url(settings[name], origin=name == "SpyderCaseOrigin")
     return settings
 
 
-def network(raw):
+def validate_settings(raw, *, public):
     settings = decode(raw)
     chain = settings["anchor"]["chain_id"]
     require(isinstance(chain, str) and chain == settings["validators"]["chain_id"]
@@ -110,11 +114,29 @@ def network(raw):
         require(len(key) == 32 and any(key), "Invalid mailbox authority")
     for value in [*settings["proof_origins"], *settings["directory_origins"], settings["identity_submit_origin"]]:
         public_url(value.removesuffix("/"), origin=True)
+    if public:
+        require(optional <= settings.keys(), "This release requires APNs and a mailbox authority")
+
+
+def network(raw, approved=None, *, apple=False):
+    validate_settings(raw, public=approved is not None)
     with tempfile.TemporaryDirectory() as d:
         config = Path(d) / NETWORK
         config.write_bytes(raw)
         # Executes the Swift policy used by the app, including enrollment and relay checks.
-        run([sys.executable, BUILDER, "--network-preflight", "--network-config", config])
+        if approved is None:
+            # Default builder is pilot-only and cannot approve a public network.
+            run([sys.executable, BUILDER, "--network-preflight", "--network-config", config])
+            raise Blocked("An independent public network approval is required")
+        source = Path(d) / "src"
+        public_network.verified_copy(source, approved.manifest)
+        changed = public_network.activate(source, approved, raw)
+        run([sys.executable, BUILDER, "--network-preflight", "--network-config", config], cwd=source)
+        if apple:
+            run([sys.executable, BUILDER, "--platform", "device", "--network-config", config],
+                cwd=source, quiet=False)
+        public_network.check_staged(source, changed, approved)
+        return changed
 
 
 def review(directory, expected):
@@ -130,6 +152,15 @@ def review(directory, expected):
         require(result["state"] == "passed" and result["exit_code"] == 0
                 and result["log"] == log.name and not log.is_symlink() and log.is_file(),
                 f"Acceptance check absent or incomplete: {name}")
+        if name in ("network_preflight", "apple_compile_link") and "network_approval_sha256" in expected:
+            # Both logs must terminate with the exact approved network, not an
+            # earlier pilot build which also happened to pass preflight.
+            with log.open("rb") as stream:
+                stream.seek(max(0, log.stat().st_size - 65536))
+                lines = stream.read().splitlines()
+            require(lines and decode(lines[-1]) == {
+                k: expected[k] for k in ("network_sha256", "network_approval_sha256", "network_sources")
+            }, "Acceptance is for a different network or generated policy")
     approval = decode(read(directory / "review.json"))
     require(approval["schema"] == 1 and approval["inputs"] == dict(expected, report_sha256=digest(report_raw))
             and approval["decision"] == "approved" and isinstance(approval["reviewer"], str)
@@ -211,6 +242,8 @@ def validate_app(directory, signer, inputs, urls):
             and info["CFBundleVersion"] == inputs["build_number"]
             and info["CFBundleShortVersionString"] == inputs["version"]
             and all(type(info.get(k)) is type(v) and info[k] == v for k, v in urls.items()), "Unexpected signed product or service URLs")
+    if "artwork_sha256" in inputs:
+        require(release_artwork.verify_app(app) == inputs["artwork_sha256"], "Unapproved artwork in signed app")
     require(digest(read(app / NETWORK)) == inputs["network_sha256"], "Bundled network changed")
     require(plistlib.loads(read(app / "PrivacyInfo.xcprivacy")) ==
             plistlib.loads(read(ROOT / "Console/Resources/PrivacyInfo.xcprivacy")), "Privacy manifest mismatch")
@@ -237,7 +270,7 @@ def stage(root, manifest, urls, signer):
     spec.write_text(source.replace(anchor, "\n".join("        " + line for line in manual)))
 
 
-def build(output, manifest, signer, inputs, urls, network_bytes):
+def build(output, manifest, signer, inputs, urls, network_bytes, approved=None):
     require(output and not output.is_symlink() and output.resolve() != ROOT and ROOT not in output.resolve().parents,
             "Use a new output directory outside the repository")
     out = output.resolve()
@@ -246,6 +279,12 @@ def build(output, manifest, signer, inputs, urls, network_bytes):
         work = Path(temp)
         root = work / "src"
         stage(root, manifest, urls, signer)
+        if approved is not None:
+            require(release_artwork.stage_artwork(root) == inputs["artwork_sha256"], "Staged artwork mismatch")
+            generated = public_network.activate(root, approved, network_bytes)
+            require(generated == inputs["network_sources"], "Staged network differs from reviewed policy")
+        elif (root / public_network.CONFIG).is_file():
+            raise Blocked("Public network approval missing")
         config = work / NETWORK
         config.write_bytes(network_bytes)
         archive = work / "Console.xcarchive"
@@ -278,6 +317,8 @@ def build(output, manifest, signer, inputs, urls, network_bytes):
         with packages[0].open("rb") as package:
             for block in iter(lambda: package.read(1024 * 1024), b""):
                 sha.update(block)
+        if approved is not None:
+            public_network.check_staged(root, inputs["network_sources"], approved)
         record = dict(inputs, ipa_sha256=sha.hexdigest(), uploaded=False)
         archive.rename(out / archive.name)
         packages[0].rename(out / "Console.ipa")
@@ -287,7 +328,7 @@ def build(output, manifest, signer, inputs, urls, network_bytes):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", nargs="?", choices=["check", "build"], default="check")
-    for name in ("services", "network-config", "evidence", "profile", "output"):
+    for name in ("services", "network-config", "network-approval", "evidence", "profile", "output"):
         parser.add_argument("--" + name, type=Path)
     parser.add_argument("--team-id", default="")
     parser.add_argument("--build-number", default="")
@@ -298,7 +339,7 @@ def main():
     def check(key, operation):
         try:
             return operation()
-        except Blocked as error:
+        except (Blocked, public_network.Refused) as error:
             failures[key] = str(error)
         except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError,
                 RecursionError, ExpatError, plistlib.InvalidFileException) as error:
@@ -316,9 +357,17 @@ def main():
         return manifest
 
     def policy():
-        swift = (ROOT / "modules/spyder-communication/apple/SpyderMessengerNetworkConfig.swift").read_text()
-        require('anchor.chain_id == "spider-names-devnet-1"' not in swift,
-                "Runtime permits only spider-names-devnet-1")
+        require(manifest is not None, "Source validation required before network approval")
+        pin = public_network.load_authority(ROOT, manifest)
+        require(args.network_approval, "Missing signed operator approval")
+        return pin
+
+    def rights():
+        reports = license_audit.verify()
+        inputs["license_inventory_sha256"] = digest(read(license_audit.DOCS / "review.json"))
+        unresolved = sorted({name for info in reports.values()
+                             for key in ("copyleft", "missing") for name in info[key]})
+        require(not unresolved, "Review distribution terms and notices before release: " + ", ".join(unresolved))
 
     def public_documents():
         onboarding = ROOT / "Console/Features/Onboarding"
@@ -331,13 +380,17 @@ def main():
     def config():
         raw = read(args.network_config, 128 * 1024)
         inputs["network_sha256"] = digest(raw)
-        network(raw)
-        return raw
+        require(authority is not None, "Independently pinned network authority missing")
+        proof = read(args.network_approval, 4096)
+        approved = public_network.authorize(manifest, authority, raw, proof, inputs["source_manifest_sha256"])
+        inputs["network_approval_sha256"] = digest(proof)
+        inputs["network_sources"] = network(raw, approved)
+        return raw, approved
 
     def service_urls():
         raw = read(args.services, 16 * 1024)
         inputs["services_sha256"] = digest(raw)
-        return services(raw)
+        return services(raw, public=True)
 
     def apple():
         require(platform.system() == "Darwin" and all(shutil.which(t) for t in TOOLS.split()),
@@ -349,17 +402,19 @@ def main():
     check("release", lambda: require(subprocess.run([sys.executable, "ci/messenger_release_status.py"],
                                                     cwd=ROOT, capture_output=True).returncode == 0,
                                      "ci/messenger_release_status.py still blocks release"))
-    check("network_policy", policy)
+    authority = check("network_policy", policy)
+    inputs["artwork_sha256"] = check("artwork", release_artwork.verify_source)
+    check("licenses", rights)
     check("documents", public_documents)
     check("apple", apple)
     check("build_number", lambda: require(re.fullmatch("[1-9][0-9]*", args.build_number),
                                          "Supply a new numeric build number"))
-    network_bytes = check("network", config)
+    network_result = check("network", config)
     urls = check("services", service_urls)
     signer = check("signing", lambda: signing(args.profile, args.team_id))
     check("evidence", lambda: review(args.evidence, inputs))
     if args.action == "build" and not failures:
-        check("archive_export", lambda: build(args.output, manifest, signer, inputs, urls, network_bytes))
+        check("archive_export", lambda: build(args.output, manifest, signer, inputs, urls, *network_result))
     status = "BLOCKED" if failures else ("EXPORTED" if args.action == "build" else "CHECKS_PASSED")
     print(json.dumps(dict(status=status, failed=failures, inputs=inputs, uploaded=False), indent=2))
     return 2 if failures else 0

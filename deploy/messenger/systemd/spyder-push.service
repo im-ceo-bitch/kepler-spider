@@ -1,0 +1,41 @@
+[Unit]
+Description=Spyder dynamic APNs mailbox notifications
+Wants=network-online.target
+After=network-online.target spyder-mailbox.service spyder-subscriptions.service
+
+[Service]
+Type=simple
+User=spyder-mailbox
+Group=spyder-mailbox
+StateDirectory=spyder-push
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/spyder-push
+ReadWritePaths=/var/lib/spyder-subscriptions
+ReadOnlyPaths=/var/lib/spyder-mailbox
+InaccessiblePaths=-/var/lib/spyder-cases -/etc/spyder -/var/lib/spyder-mailbox/key.protobuf -/var/lib/spyder-mailbox/admission.hex
+UMask=0077
+ExecStartPre=/usr/bin/python3 -I -B /usr/local/lib/spyder/activate.py check-worker /var/lib/spyder-push/worker.json /var/lib/spyder-push/apple-trust.pem /usr/local/bin/spyder-push
+ExecStart=/usr/bin/flock --exclusive --nonblock --no-fork /var/lib/spyder-push/instance.lock /usr/local/bin/spyder-push /var/lib/spyder-push/worker.json
+Restart=on-failure
+RestartSec=15
+KillMode=control-group
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectProc=invisible
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+TasksMax=40
+MemoryMax=256M
+LimitNOFILE=512
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

@@ -21,12 +21,19 @@ import Foundation
         var profile: [String:Any] = ["SpyderCaseOrigin": origin, "SpyderDeletionDays": 10,
             "SpyderSupportURL": origin + "/help", "SpyderTermsURL": origin + "/terms",
             "SpyderPrivacyURL": origin + "/privacy"]
-        precondition(SpyderOperator.parse(profile)?.days == 10)
-        for value: Any in [true as Any, "10" as Any, 31 as Any, 0 as Any, 1.5 as Any] {
-            profile["SpyderDeletionDays"] = value
+        for days in [1, 10, 30] {
+            profile["SpyderDeletionDays"] = days
+            precondition(SpyderOperator.parse(profile, source: .signedPilot)?.days == days)
             precondition(SpyderOperator.parse(profile) == nil)
         }
-        profile["SpyderDeletionDays"] = 7
+        for value: Any in [true as Any, "0" as Any, 31 as Any, -1 as Any, 0.0 as Any, 1.5 as Any] {
+            profile["SpyderDeletionDays"] = value
+            precondition(SpyderOperator.parse(profile) == nil)
+            precondition(SpyderOperator.parse(profile, source: .signedPilot) == nil)
+        }
+        profile["SpyderDeletionDays"] = 0
+        precondition(SpyderOperator.parse(profile)?.days == 0)
+        precondition(SpyderOperator.parse(profile, source: .signedPilot)?.days == 0)
         profile["secret"] = "reject"
         precondition(SpyderOperator.parse(profile) == nil)
         profile.removeValue(forKey: "secret")
