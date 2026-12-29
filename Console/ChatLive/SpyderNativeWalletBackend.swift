@@ -118,6 +118,8 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
     private var restoration: Task<Void, Never>?
     private var restorationDelay: Task<Void, Never>?
     private var restorationWakeRequested = false
+    // A missing path suspends automatic work, never access to local chats or drafts.
+    private var pathGeneration: UUID? = UUID()
     private static let restorationDelays: [Duration] = [.seconds(1), .seconds(5), .seconds(20)]
     private var closed = false
     private var watchers: [UUID: AsyncStream<Void>.Continuation] = [:]
@@ -222,9 +224,21 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
         guard let obj = try JSONSerialization.jsonObject(with: bytes) as? [String: Any], obj["ok"] as? Bool == true,
               obj["value"] is NSNull else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
     }
+    func updateNetworkPath(offline: Bool) {
+        guard !closed, offline != (pathGeneration == nil) else { return }
+        if !offline { pathGeneration = UUID(); return }
+        pathGeneration = nil
+        restorationDelay?.cancel()
+        restorationDelay = nil
+        restorationWakeRequested = false
+        // The old pass owns its connecting set until its child lookups exit.
+        restoration?.cancel()
+    }
     func recoverNetwork() async throws {
+        guard let generation = pathGeneration else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
         try await ack(["op":"network_reconnected"])
         try check()
+        guard generation == pathGeneration else { throw CancellationError() }
         retryKnownContacts(immediately: true)
         notify()
     }
@@ -243,7 +257,7 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
         return restoration != nil ? .loading(count) : .partial(count)
     }
     private func startRestoringContacts(attempt: Int = 0) {
-        guard !closed, restoration == nil, restorationDelay == nil,
+        guard !closed, pathGeneration != nil, restoration == nil, restorationDelay == nil,
               ContinuousClock.now >= restorationRetryAfter else { return }
         let hints = known.filter { peers[$0.identity] == nil && !connecting.contains($0.identity) }
         guard !hints.isEmpty else { return }
@@ -269,17 +283,19 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
                 await withTaskCancellationHandler(operation: {
                     for task in batch { await task.value }
                 }, onCancel: { for task in batch { task.cancel() } })
+                guard !self.closed, !Task.isCancelled else { return }
                 self.notify()
             }
         }
         notify()
     }
     private func finishRestoration(attempt: Int) {
-        guard !closed, !Task.isCancelled else { return }
+        guard !closed else { return }
         restoration = nil
         let wake = restorationWakeRequested
         restorationWakeRequested = false
-        guard known.contains(where: { peers[$0.identity] == nil }) else {
+        guard pathGeneration != nil, !Task.isCancelled || wake,
+              known.contains(where: { peers[$0.identity] == nil }) else {
             notify()
             return
         }
@@ -309,7 +325,7 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
         notify()
     }
     func retryKnownContacts(immediately: Bool = false) {
-        guard !closed, !Task.isCancelled else { return }
+        guard !closed, pathGeneration != nil, !Task.isCancelled else { return }
         if immediately {
             if restoration != nil {
                 restorationWakeRequested = true

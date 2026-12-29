@@ -10,7 +10,7 @@ use spyder_communication::native_host::{
 };
 use std::{
     ffi::c_void,
-    net::UdpSocket,
+    net::{TcpListener, UdpSocket},
     sync::{mpsc, Arc, Mutex},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -685,8 +685,103 @@ fn offline_commit_reopens_and_redials_after_a_failed_endpoint_once() {
     assert_eq!(boris.call(incoming)["items"].as_array().unwrap().len(),2);
 }
 
+fn tcp_hint(listener: &TcpListener) -> String {
+    format!("/ip4/127.0.0.1/tcp/{}", listener.local_addr().unwrap().port())
+}
+
+#[test]
+fn prekey_uses_second_hint_while_first_tcp_handshake_is_stalled() {
+    stalled_prekey(false);
+}
+
+#[test]
+fn new_hint_supersedes_a_stalled_prekey_without_rejecting_the_user() {
+    stalled_prekey(true);
+}
+
+fn stalled_prekey(late: bool) {
+    let a = Device::new("alice", 51);
+    let b = Device::new("boris", 61);
+    let registry = Names::new(&a, &b);
+    let mut alice = Host::open(&registry, &a);
+    let mut boris = Host::open(&registry, &b);
+    let peer = alice.call(
+        json!({"op":"install_peer","name":b.name,"identity":b.id(),"signed":b.signed(&registry)}),
+    );
+    // Keep both hints on TCP so transport preferences cannot skip the first.
+    // The kernel completes its TCP handshake, but nobody speaks libp2p there.
+    let stalled = TcpListener::bind("127.0.0.1:0").unwrap();
+    stalled.set_nonblocking(true).unwrap();
+    let live = tcp_hint(&TcpListener::bind("127.0.0.1:0").unwrap());
+    boris.call(json!({"op":"listen","address":live}));
+    alice.call(json!({"op":"address","peer":peer,"address":tcp_hint(&stalled)}));
+    let started = Instant::now();
+    let _old = if late {
+        assert_eq!(alice.call(json!({"op":"ensure_session","peer":peer,"local_name":a.name})), "pending");
+        Some(loop {
+            if let Ok((connection, _)) = stalled.accept() { break connection; }
+            assert!(started.elapsed() < Duration::from_secs(4));
+            thread::sleep(Duration::from_millis(5));
+        })
+    } else { None };
+    alice.call(json!({"op":"address","peer":peer,"address":live}));
+    alice.wait(
+        json!({"op":"ensure_session","peer":peer,"local_name":a.name}),
+        |state| {
+            // Polling a pending request never starts a second one. A rejected
+            // result would allow the next poll to retry, so fail immediately.
+            assert!(state == "pending" || state == "ready", "{state}");
+            state == "ready"
+        },
+    );
+    let elapsed = started.elapsed();
+    eprintln!("loopback prekey with stalled first TCP hint: {elapsed:?}");
+    assert!(elapsed < Duration::from_secs(6), "waited for the stale dial: {elapsed:?}");
+    if !late { stalled.accept().expect("the stalled hint was never dialed"); }
+    assert_eq!(boris.call(json!({"op":"message_requests"})), json!([]));
+}
+
+#[derive(Clone, Copy, Debug)]
+enum DirectHint {
+    Absent,
+    Refused,
+    Stalled,
+    SilentStream,
+    BlockDuringStream,
+    AcceptedStream,
+}
+
 #[tokio::test(flavor="multi_thread",worker_threads=2)]
 async fn mailbox_wake_fetches_committed_ciphertext_without_faking_a_receipt() {
+    mailbox_roundtrip(DirectHint::Absent).await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn mailbox_falls_back_after_a_refused_tcp_dial() {
+    mailbox_roundtrip(DirectHint::Refused).await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn mailbox_stores_before_a_stalled_tcp_handshake_times_out() {
+    mailbox_roundtrip(DirectHint::Stalled).await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn silent_live_stream_falls_back_with_identical_ciphertext() {
+    mailbox_roundtrip(DirectHint::SilentStream).await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn blocking_during_live_stream_prevents_mailbox_copy() {
+    mailbox_roundtrip(DirectHint::BlockDuringStream).await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn accepted_live_stream_cancels_mailbox_without_faking_delivery() {
+    mailbox_roundtrip(DirectHint::AcceptedStream).await;
+}
+
+async fn mailbox_roundtrip(hint: DirectHint) {
     use futures::StreamExt;
     use libp2p::{
         request_response::{Event, Message, ProtocolSupport},
@@ -718,6 +813,7 @@ async fn mailbox_wake_fetches_committed_ciphertext_without_faking_a_receipt() {
     let caps = Capabilities::generate().unwrap();
     store.register_batch_local(&[(*caps.read,mailbox::write_hash(&caps.write))], &[9;32],100).unwrap();
     let (events, rx) = std::sync::mpsc::channel();
+    let (stored, packets) = std::sync::mpsc::channel();
     let service = tokio::spawn(async move {
         while let Some(event) = node.next().await {
             if let SwarmEvent::Behaviour(Event::Message {
@@ -725,18 +821,18 @@ async fn mailbox_wake_fetches_committed_ciphertext_without_faking_a_receipt() {
             }) = event {
                 let response = store.handle_network(request, 101).unwrap();
                 let stage = match &response {
-                    Response::Stored{..} => "stored",
+                    Response::Stored{packet} => { stored.send(*packet).unwrap(); "stored" },
                     Response::Packets{items} if items.is_empty() => "empty",
                     Response::Packets{items} if items.len()==1 => "fetched",
                     Response::Deleted => "deleted",
                     _ => panic!("unexpected mailbox response")
                 };
                 node.behaviour_mut().send_response(channel,response).unwrap();
-                if events.send(stage).is_err() { break; }
+                if events.send((stage, Instant::now())).is_err() { break; }
             }
         }
     });
-    let next = || rx.recv_timeout(Duration::from_secs(12)).unwrap();
+    let next = || rx.recv_timeout(Duration::from_secs(12)).unwrap().0;
 
     let a = Device::new("alice", 51);
     let b = Device::new("boris", 61);
@@ -762,9 +858,101 @@ async fn mailbox_wake_fetches_committed_ciphertext_without_faking_a_receipt() {
         "owner":a.peer(),"peer":b.peer(),"addresses":routes,"read":[],
         "write":[{"relay":relay,"mailbox":hex::encode(caps.id()),"write":hex::encode(*caps.write)}]
     }}));
+    let mut stream = None;
+    let stalled = match hint {
+        DirectHint::SilentStream | DirectHint::BlockDuringStream | DirectHint::AcceptedStream => {
+            // This local node owns B's test transport key only. Keep the
+            // authenticated stream open without running the recipient journal.
+            let mut direct = spyder_communication::transport::build(b.transport.clone()).unwrap();
+            direct.listen_on("/ip4/127.0.0.1/udp/0/quic-v1".parse().unwrap()).unwrap();
+            let address = tokio::time::timeout(Duration::from_secs(4), async {
+                loop {
+                    if let SwarmEvent::NewListenAddr { address, .. } = direct.select_next_some().await {
+                        break address.to_string();
+                    }
+                }
+            }).await.unwrap();
+            alice.call(json!({"op":"address","peer":b.peer(),"address":address}));
+            stream = Some(direct);
+            None
+        }
+        DirectHint::Absent => None,
+        DirectHint::Refused | DirectHint::Stalled => {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let address = tcp_hint(&listener);
+            // Drop the bound socket before advertising a refused endpoint,
+            // or retain the listener without completing protocol negotiation.
+            let retained = matches!(hint, DirectHint::Stalled).then_some(listener);
+            alice.call(json!({"op":"address","peer":b.peer(),"address":address}));
+            retained
+        }
+    };
     let send = json!({"op":"send","peer":b.peer(),"text":"offline relay","client_id":"ee".repeat(16)});
+    // Bound the first send through the operator's actual store transaction.
+    // The stalled case must finish well before the 10s transport timeout.
+    let limit = Duration::from_secs(if stalled.is_some() { 6 } else { 4 });
+    let started = Instant::now();
     let committed = alice.call(send);
-    assert_eq!(next(),"stored");
+    assert_eq!(committed["committed"], true);
+    let mut held = None;
+    if let Some(direct) = stream.as_mut() {
+        use spyder_communication::{transport::BehaviourEvent, wire::TransportAck};
+        let (channel, frame) = tokio::time::timeout(Duration::from_secs(4), async {
+            loop {
+                if let SwarmEvent::Behaviour(BehaviourEvent::Messages(Event::Message {
+                    peer, message: Message::Request { request, channel, .. }, ..
+                })) = direct.select_next_some().await {
+                    assert_eq!(peer.to_string(), a.peer());
+                    break (channel, request);
+                }
+            }
+        }).await.unwrap();
+        if matches!(hint, DirectHint::AcceptedStream) {
+            direct.behaviour_mut().messages.send_response(channel, TransportAck {
+                accepted_for_processing: true,
+            }).unwrap();
+            tokio::time::timeout(Duration::from_secs(4), async {
+                while !matches!(direct.select_next_some().await,
+                    SwarmEvent::Behaviour(BehaviourEvent::Messages(Event::ResponseSent { .. }))) {}
+            }).await.unwrap();
+            alice.wait(outgoing.clone(), |page| page["items"][0]["status"] == "sent");
+        } else {
+            held = Some((channel, mailbox::packet_id(&caps.id(), &frame)));
+        }
+        if matches!(hint, DirectHint::BlockDuringStream) {
+            let handle = alice.call(json!({"op":"conversation","peer":b.peer()}));
+            let state = alice.call(json!({"op":"change_local_chat","handle":handle,
+                "change":{"kind":"block_contact","value":true}}));
+            assert_eq!(state["privacy"]["blocked"], true);
+        }
+        if !matches!(hint, DirectHint::SilentStream) {
+            // Longer than the 750 ms live grace period. A receipt from this
+            // stand-in must never mark the event delivered or read.
+            assert!(matches!(rx.recv_timeout(Duration::from_millis(1300)), Err(mpsc::RecvTimeoutError::Timeout)));
+            let expected = if held.is_some() { "queued" } else { "sent" };
+            assert_eq!(alice.call(outgoing)["items"][0]["status"], expected);
+            service.abort();
+            return;
+        }
+    }
+    let (stage, stored_at) = rx.recv_timeout(limit.saturating_sub(started.elapsed()))
+        .unwrap_or_else(|error| panic!("{hint:?}: no mailbox store within {limit:?}: {error}"));
+    assert_eq!(stage, "stored");
+    if let Some((_, expected)) = &held {
+        assert_eq!(packets.try_recv().unwrap(), *expected, "different ciphertext stored");
+    }
+    let elapsed = stored_at.duration_since(started);
+    eprintln!("loopback send to mailbox store with {hint:?} direct hint: {elapsed:?}");
+    assert!(elapsed < limit, "{hint:?}: mailbox fallback took {elapsed:?}");
+    let _connection = stalled.as_ref().map(|listener| {
+        let (stream, _) = listener.accept().expect("sender skipped the stalled TCP route");
+        stream.set_nonblocking(false).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let mut first_byte = [0u8; 1];
+        assert_eq!(stream.peek(&mut first_byte).unwrap(), 1, "missing handshake bytes");
+        stream
+    });
     let sender_history=alice.call(outgoing.clone());
     assert_eq!(sender_history["items"][0]["id"],committed["id"]);
     assert_eq!(sender_history["items"][0]["status"],"queued");

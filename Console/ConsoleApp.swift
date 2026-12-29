@@ -168,8 +168,10 @@ import SwiftUI
             .task(id: "native-presence-\(genesisPending.isEmpty)-\(scenePhase == .active)-\(spyderChat.candidateMessageEpoch ?? -1)-\(walletAccess.identitySessionEpoch)") {
                 guard scenePhase == .active, genesisPending.isEmpty, !SpiderGenesisPolicy.registrationPending(), let ticket = walletAccess.identityTicket, spyderChat.isCandidateReady(for: ticket) else { return }
                 while !Task.isCancelled, genesisPending.isEmpty, !SpiderGenesisPolicy.registrationPending(), walletAccess.isCurrentIdentity(ticket, active: scenePhase == .active), spyderChat.isCandidateReady(for: ticket) {
-                    (SpyderMessengerCandidateRegistry.provider as? SpyderNativeWalletBackend)?.retryKnownContacts()
-                    await spyderChat.updatePresence(active: true)
+                    if !spyderChat.pathUnavailable {
+                        (SpyderMessengerCandidateRegistry.provider as? SpyderNativeWalletBackend)?.retryKnownContacts()
+                        await spyderChat.updatePresence(active: true)
+                    }
                     do { try await Task.sleep(for: .seconds(20)) } catch { return }
                 }
             }
@@ -180,9 +182,10 @@ import SwiftUI
                     do { try await Task.sleep(for: .seconds(30)) } catch { return }
                     guard !Task.isCancelled, genesisPending.isEmpty, !SpiderGenesisPolicy.registrationPending(),
                           walletAccess.isCurrentIdentity(ticket, active: scenePhase == .active) else { return }
+                    if spyderChat.pathUnavailable { continue }
                     if !spyderChat.isCandidateReady(for: ticket) { spyderChat.requestCandidateRestart() }
-                    else if spyderChat.recoveryFailed && !spyderChat.pathUnavailable {
-                        await spyderChat.recoverConnection(for: ticket)
+                    else if spyderChat.recoveryFailed {
+                        spyderChat.requestNetworkRecovery(for: ticket)
                     }
                 }
             }
@@ -201,24 +204,22 @@ import SwiftUI
                     }
                 }
             }
-            .task(id: "connectivity-\(scenePhase == .active)-\(walletAccess.identitySessionEpoch)-\(spyderChat.candidateMessageEpoch ?? -1)-\(genesisPending.isEmpty)") {
+            .task(id: "connectivity-\(scenePhase == .active)-\(walletAccess.identitySessionEpoch)-\(spyderChat.candidateMessageEpoch ?? -1)-\(genesisPending.isEmpty)-\(spyderChat.pathCheck)") {
                 guard scenePhase == .active, let ticket = desiredCandidateTicket else { return }
                 var changes = SpyderPathChanges()
                 for await path in SpyderPathChanges.events() {
                     guard !Task.isCancelled, walletAccess.isCurrentIdentity(ticket, active: scenePhase == .active),
                           desiredCandidateTicket == ticket else { return }
-                    spyderChat.updateNetworkPath(offline: path == .offline)
+                    spyderChat.updateNetworkPath(offline: path == .offline, for: ticket)
                     let ready = spyderChat.isCandidateReady(for: ticket)
                     if changes.observe(path, running: ready) {
-                        await spyderChat.recoverConnection(for: ticket)
-                        guard !Task.isCancelled, walletAccess.isCurrentIdentity(ticket, active: scenePhase == .active) else { return }
-                        await spyderChat.syncDelivery()
+                        spyderChat.requestNetworkRecovery(for: ticket, syncPush: true)
                     }
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .spyderChatWakeRequested)) { _ in
                 guard scenePhase == .active, let ticket = desiredCandidateTicket, spyderChat.canOpenNotification(ticket) else { return }
-                Task { await spyderChat.recoverConnection(for: ticket) }
+                spyderChat.requestNetworkRecovery(for: ticket)
             }
 #endif
             .onChange(of: walletAccess.unlocked) { _, unlocked in
@@ -234,6 +235,7 @@ import SwiftUI
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { walletAccess.resumeAfterBackground() }
+                else if spyderChat.usesCandidateEvents { spyderChat.cancelNetworkRecovery() }
                 if phase == .background {
                     launchMark.end()
                     enrollment?.cancel(); enrollment = nil

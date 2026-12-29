@@ -75,6 +75,16 @@ pub struct Message {pub id:String,pub outgoing:bool,pub text:String,#[serde(defa
 struct Pending {event:Event,frame:CipherFrame,crypto_context:String}
 #[derive(Clone,Debug,Serialize,Deserialize)]
 struct QueueEntry {id:String,attempts:u32,next_ms:u64,last_attempt_ms:Option<u64>,receipt:bool,read_receipt:bool,#[serde(default)] direct_accepted:bool}
+impl QueueEntry {
+    fn due(&self, now: u64, wake: u64, share_read: bool) -> bool {
+        if self.read_receipt && !share_read { return false; }
+        // A backwards clock adjustment must not postpone a committed message.
+        match self.last_attempt_ms {
+            None => true,
+            Some(last) => last > now || self.next_ms <= now || (last < wake && wake <= now),
+        }
+    }
+}
 #[derive(Clone,Debug)]
 pub struct Dispatch {pub event_id:String,pub frame:CipherFrame,pub attempt:u32,pub direct_accepted:bool,pub created_ms:u64}
 #[derive(Clone,Debug,Serialize,Deserialize)]
@@ -550,11 +560,53 @@ impl Messenger {
     pub fn due(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,limit:usize)->R<Vec<Dispatch>>{
         self.due_excluding(local,peer,now,limit,&HashSet::new())
     }
+    /// A dial is not a send. Inspect the eligible work without changing the
+    /// journal, advancing retry counters or exposing an encrypted frame to a task.
+    #[cfg(feature="transport")]
+    pub(crate) fn needs_connection(&self, local: &VerifiedBinding, peer: &VerifiedBinding, now: u64) -> R<bool> {
+        let c = Scope::verified(local, peer, now)?;
+        let prefs = self.prefs(&c)?;
+        if prefs.blocked { return Ok(false); }
+        let entries = queue(&self.store, &Batch::new(), &c)?;
+        if entries.is_empty() { return Ok(false); }
+        let wake = load(&self.store, NS, &c.key("wake", ""))?.unwrap_or(0);
+        Ok(entries.iter().any(|e| e.due(now, wake, prefs.share_read)))
+    }
+
+    /// A slow live request may race a cancellation, block, read preference
+    /// change or authenticated receipt. Re-read the committed journal at the
+    /// deadline and never seal the same logical event twice.
+    #[cfg(feature="transport")]
+    pub(crate) fn mailbox_copy(&self, local: &VerifiedBinding, peer: &VerifiedBinding,
+                               now: u64, scope: &str, id: &str) -> R<Option<CipherFrame>> {
+        let c = Scope::verified(local, peer, now)?;
+        if c.conversation != scope { return Err("fallback scope changed".into()); }
+        let prefs = self.prefs(&c)?;
+        if prefs.blocked { return Ok(None); }
+        let b = Batch::new();
+        let entries = queue(&self.store, &b, &c)?;
+        if !entries.iter().any(|e| e.id == id && e.attempts > 0 && !e.direct_accepted
+            && (!e.read_receipt || prefs.share_read)) { return Ok(None); }
+        let p: Pending = b.get(&self.store, &c.key("packet", id))?.ok_or("missing queued packet")?;
+        if p.crypto_context != c.crypto_context || p.event.id != id {
+            return Err("invalid fallback context".into());
+        }
+        if now >= p.event.created_ms.saturating_add(crate::mailbox::TTL_MS) { return Ok(None); }
+        p.frame.validate()?;
+        Ok(Some(p.frame))
+    }
+
     /// Exclude outstanding network requests BEFORE mutating the durable queue.
     /// A timer tick is not a new attempt; only selected frames advance backoff.
     pub fn due_excluding(
         &mut self, local: &VerifiedBinding, peer: &VerifiedBinding, now: u64,
         limit: usize, inflight: &HashSet<String>,
+    ) -> R<Vec<Dispatch>> {
+        self.due_for_transport(local, peer, now, limit, inflight, true)
+    }
+    pub(crate) fn due_for_transport(
+        &mut self, local: &VerifiedBinding, peer: &VerifiedBinding, now: u64,
+        limit: usize, inflight: &HashSet<String>, allow_direct: bool,
     ) -> R<Vec<Dispatch>> {
         let c = Scope::verified(local, peer, now)?;
         if limit == 0 || limit > 16 { return Err("invalid dispatch limit".into()); }
@@ -575,16 +627,8 @@ impl Messenger {
             }
         }
         let mut order: Vec<_> = entries.iter().enumerate().filter_map(|(i, e)| {
-            if (!prefs.share_read && e.read_receipt) || inflight.contains(&e.id) {
-                return None;
-            }
-            // A backwards clock adjustment cannot postpone a committed
-            // message indefinitely. A new attempt establishes a fresh deadline.
-            let due = match e.last_attempt_ms {
-                None => true,
-                Some(last) => last > now || e.next_ms <= now || (last < wake && wake <= now),
-            };
-            due.then_some(i)
+            (e.due(now, wake, prefs.share_read) && !inflight.contains(&e.id)
+                && (allow_direct || !e.direct_accepted)).then_some(i)
         }).collect();
         // Never let a reconnect keep selecting the same oldest four packets.
         // First attempts lead. Among retries the least recently tried goes

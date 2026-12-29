@@ -219,9 +219,10 @@ final class SpyderChatStore: ObservableObject {
     private var candidateRefreshToken: UUID?
     private var refreshRequested = false
     @Published private(set) var pathUnavailable = false
+    @Published private(set) var pathCheck = UUID()
     @Published private(set) var recoveryFailed = false
-    private var recoveryID: UUID?
-    private var recoveryRequested = false
+    private var recovery = SpyderRecoveryWorker()
+    private var pushRecovery = SpyderRecoveryWorker()
     @Published private(set) var subscriptionState: SpyderPushState = .unconfigured
     private lazy var delivery: SpyderPushDelivery = {
         let client = SpyderPushDelivery(build: .bundled(), storage: SpyderPushKeychain())
@@ -255,6 +256,7 @@ final class SpyderChatStore: ObservableObject {
     /// Idempotent: SwiftUI's change handler and startup task can run in either order.
     func synchronizeCandidateSession(_ ticket: SpyderIdentitySessionTicket?) {
         guard usesCandidateEvents, candidateLease.synchronize(ticket) else { return }
+        if pathUnavailable { pathUnavailable = false }
         candidateAuthorization = nil
         pushPermissionGeneration = UUID()
         lastPushToken = nil
@@ -296,6 +298,7 @@ final class SpyderChatStore: ObservableObject {
     func resumeCandidateStartup(ticket: SpyderIdentitySessionTicket, attempt: UUID) -> Bool {
         guard ownsCandidateStartup(ticket, attempt: attempt), !Task.isCancelled,
               SpyderMessengerCandidateRegistry.provider != nil else { return false }
+        (SpyderMessengerCandidateRegistry.provider as? SpyderNativeWalletBackend)?.updateNetworkPath(offline: pathUnavailable)
         decryptionAllowed = true
         return true
     }
@@ -1059,7 +1062,10 @@ final class SpyderChatStore: ObservableObject {
         searchResults = []
         if SpyderMessengerCutoverPolicy.candidate {
             candidateRefreshToken = nil; refreshing = false; candidateStarting = false
-            recoveryID = nil; recoveryRequested = false; recoveryFailed = false; refreshRequested = false
+            cancelNetworkRecovery()
+            recovery = SpyderRecoveryWorker()
+            pushRecovery = SpyderRecoveryWorker()
+            recoveryFailed = false; refreshRequested = false
             requestGeneration = UUID(); messageRequests = []; requestRefreshFailed = false
             requestsInFlight.removeAll(); contactRecovery = .complete
             inboxReadFailed = false
@@ -1933,37 +1939,47 @@ final class SpyderChatStore: ObservableObject {
         guard candidateCurrent(cacheEpoch, activePersonaID), let backend = try? SpyderMessengerCandidateRegistry.require() else { return AsyncStream { $0.finish() } }
         return backend.changes()
     }
-    func updateNetworkPath(offline: Bool) {
-        if pathUnavailable != offline { pathUnavailable = offline }
-    }
-    func recoverConnection(for ticket: SpyderIdentitySessionTicket) async {
+    func updateNetworkPath(offline: Bool, for ticket: SpyderIdentitySessionTicket) {
         guard !Task.isCancelled, candidateLease.ticket == ticket else { return }
+        if pathUnavailable != offline { pathUnavailable = offline }
+        if offline { cancelNetworkRecovery() }
+        (SpyderMessengerCandidateRegistry.provider as? SpyderNativeWalletBackend)?.updateNetworkPath(offline: offline)
+    }
+    func cancelNetworkRecovery() {
+        recovery.cancel()
+        pushRecovery.cancel()
+    }
+    private func canRecover(_ provider: SpyderNativeWalletBackend, for ticket: SpyderIdentitySessionTicket) -> Bool {
+        !Task.isCancelled && !pathUnavailable && isCandidateReady(for: ticket) &&
+        SpyderMessengerCandidateRegistry.provider === provider
+    }
+    /// Manual retry from the inbox. If offline, restart the existing foreground
+    /// observation and wait for a real path instead of guessing connectivity.
+    func recoverConnection(for ticket: SpyderIdentitySessionTicket) async {
+        guard !Task.isCancelled, isCandidateReady(for: ticket) else { return }
+        if pathUnavailable { pathCheck = UUID(); return }
+        requestNetworkRecovery(for: ticket)
+    }
+    func requestNetworkRecovery(for ticket: SpyderIdentitySessionTicket, syncPush: Bool = false) {
+        guard !Task.isCancelled, !pathUnavailable, candidateLease.ticket == ticket else { return }
         guard isCandidateReady(for: ticket) else { requestCandidateRestart(); return }
         guard let provider = SpyderMessengerCandidateRegistry.provider as? SpyderNativeWalletBackend else { return }
-        if recoveryID != nil { recoveryRequested = true; return }
-        let id = UUID()
-        recoveryID = id
-        defer {
-            if recoveryID == id {
-                recoveryID = nil
-                // A new active scene can have queued a wake as the previous task was cancelled.
-                if recoveryRequested && isCandidateReady(for: ticket) {
-                    recoveryRequested = false
-                    Task { [weak self] in await self?.recoverConnection(for: ticket) }
-                }
+        recovery.submit { [weak self, weak provider] in
+            guard let self, let provider, self.canRecover(provider, for: ticket) else { return }
+            let failed: Bool
+            do { try await provider.recoverNetwork(); failed = false }
+            catch { failed = true }
+            guard self.canRecover(provider, for: ticket) else { return }
+            if self.recoveryFailed != failed { self.recoveryFailed = failed }
+        }
+        // APNs registration can take longer than a direct transport handoff.
+        // It must never hold the next network_reconnected command in the queue.
+        if syncPush {
+            pushRecovery.submit { [weak self, weak provider] in
+                guard let self, let provider, self.canRecover(provider, for: ticket) else { return }
+                await self.syncDelivery()
             }
         }
-        repeat {
-            recoveryRequested = false
-            do {
-                try await provider.recoverNetwork()
-                guard recoveryID == id, isCandidateReady(for: ticket), !Task.isCancelled else { return }
-                if recoveryFailed { recoveryFailed = false }
-            } catch {
-                guard recoveryID == id, isCandidateReady(for: ticket), !Task.isCancelled else { return }
-                recoveryFailed = true
-            }
-        } while recoveryRequested
     }
     private func refreshCandidate() async {
         // Coalesce bursts rather than dropping the last event while a read is in progress.

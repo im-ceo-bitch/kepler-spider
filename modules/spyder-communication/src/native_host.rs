@@ -1,8 +1,8 @@
 //! Experimental native host. One OS thread owns the runtime and SQLite writer.
 //! Only the trusted application may call this interface. Never feed arbitrary
 //! network JSON directly into commands. No payment or recovery keys accepted.
-use crate::{binding::SignedBinding, messaging::{Action,Incoming,Messenger}, runtime::{CheckpointStore,Runtime}, signal_durable::DurableSignal, storage::Store, transport};
-use libp2p::{identity, PeerId, request_response::{Event as NetworkEvent,Message as NetworkMessage,OutboundRequestId},swarm::SwarmEvent};
+use crate::{binding::SignedBinding, messaging::{Action,Incoming,Messenger}, runtime::{CheckpointStore,PrekeyStart,Runtime}, signal_durable::DurableSignal, storage::Store, transport};
+use libp2p::{identity, PeerId, request_response::{Event as NetworkEvent,Message as NetworkMessage,OutboundRequestId},swarm::{ConnectionId,SwarmEvent}};
 use crate::{prekey,transport::BehaviourEvent,call_host, calls::EndReason};
 use serde::{Deserialize,Serialize};
 use libsignal_protocol as sig;
@@ -97,16 +97,27 @@ fn history_json(items:Vec<crate::messaging::Message>,next:Option<u64>)->Value{
     let items:Vec<_>=items.into_iter().map(|m|json!({"id":m.id,"outgoing":m.outgoing,"text":m.text,"created_ms":m.created_ms,"status":m.status,"local_read":m.local_read,"has_attachment":m.attachment.is_some(),"attachment_info":m.attachment.as_ref().map(|a|json!({"kind":a.kind,"filename":a.filename,"mime":a.mime,"bytes":a.bytes})),"reply_to":m.reply_to,"edit_revision":m.edit_revision,"local_reaction":m.local_reaction,"remote_reaction":m.remote_reaction,"local_reaction_revision":m.local_reaction_revision})).collect();json!({"items":items,"next":next})
 }
 fn peer(s:&str)->R<PeerId>{s.parse().map_err(|_|"invalid peer id".into())}
-/// Coalesce foreground, path and notification signals. A change inside
-/// the cooldown still gets one trailing pass on the regular timer.
+/// Coalesce foreground, path and notification signals. A burst gets one
+/// trailing pass at an absolute deadline, even if new hints keep arriving.
 #[derive(Default)]
 struct NetworkWake {
     last: Option<Instant>,
     pending: bool,
 }
 impl NetworkWake {
+    const COOLDOWN: Duration = Duration::from_millis(500);
+
+    fn signal(&mut self, now: Instant) -> bool {
+        self.pending = true;
+        self.take(now)
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        self.last.filter(|_| self.pending).map(|last| last + Self::COOLDOWN)
+    }
+
     fn take(&mut self, now: Instant) -> bool {
-        if !self.pending || self.last.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_secs(5)) {
+        if !self.pending || self.deadline().is_some_and(|deadline| now < deadline) {
             return false;
         }
         self.pending = false;
@@ -115,8 +126,20 @@ impl NetworkWake {
     }
 }
 
+// During a dial, retain only the requested name. Resolve it and use the
+// currently installed, authorized binding at the time of transmission.
+type Opening = HashMap<PeerId, (ConnectionId, String)>;
+
+fn take_failed_opening(opening: &mut Opening, id: ConnectionId) -> Option<PeerId> {
+    // Peer ID may be absent on dial failure. The exact connection ID is
+    // unique, including when multiple protocols are dialing the same peer.
+    let peer = opening.iter().find_map(|(p, (dial, _))| (*dial == id).then_some(*p))?;
+    opening.remove(&peer);
+    Some(peer)
+}
+
 struct Host { activity:HashMap<PeerId,((u64,u64),(u64,u64))>, engine:Engine, peers:HashSet<PeerId>, max_age_ms:u64,max_future_ms:u64,min_height:u64, revisions:Revisions, local_signed:Option<SignedBinding>, pending_prekeys:HashMap<OutboundRequestId,PeerId>, failed_prekeys:HashSet<PeerId>, calls:call_host::HostCalls, call_clock:Instant, dispatch_cursor:usize,
-    wake: NetworkWake, work: std::collections::VecDeque<(PeerId, bool)>,
+    opening: Opening, wake: NetworkWake, work: std::collections::VecDeque<(PeerId, bool)>,
 }
 impl Host {
     fn policy(&self)->FreshnessPolicy{FreshnessPolicy{now_ms:now(),max_age_ms:self.max_age_ms,max_future_ms:self.max_future_ms,min_height:self.min_height}}
@@ -128,6 +151,35 @@ impl Host {
             // Leave time for addresses to arrive before the first timer pass.
             let _ = self.engine.wake_pending(peer, now_ms);
         }
+    }
+
+    fn start_prekey(&mut self, peer: PeerId, local_name: String, policy: FreshnessPolicy) -> R<()> {
+        if self.opening.len() + self.pending_prekeys.len() >= 16 {
+            return Err("prekey request limit".into());
+        }
+        self.engine.check_network_owner(policy)?;
+        let signed = self.local_signed.clone().ok_or("local binding missing")?;
+        if self.engine.resolve(&local_name, policy)? != signed.binding.identity_id {
+            return Err("local name mismatch".into());
+        }
+        let request = prekey::Request { name: local_name.clone(), signed };
+        match self.engine.request_prekey(peer, request, policy.now_ms)? {
+            PrekeyStart::Sent(id) => { self.pending_prekeys.insert(id, peer); }
+            PrekeyStart::Dialing(id) => { self.opening.insert(peer, (id, local_name)); }
+        }
+        Ok(())
+    }
+
+    fn connected_prekey(&mut self, peer: PeerId, policy: FreshnessPolicy) {
+        // A competing authenticated connection (including an incoming one)
+        // may win. Consume this slot once and ignore a later failed dial.
+        let Some((_, name)) = self.opening.remove(&peer) else { return; };
+        let result = match self.engine.signal_ready(peer, policy.now_ms) {
+            Ok(true) => Ok(()),
+            Ok(false) => self.start_prekey(peer, name, policy),
+            Err(error) => Err(error),
+        };
+        if result.is_err() { self.failed_prekeys.insert(peer); }
     }
 
     fn schedule_delivery(&mut self, wake: bool) {
@@ -188,8 +240,7 @@ impl Host {
             Command::ChainHeight {}=>json!(self.engine.chain_height()),
             Command::NetworkReconnected {} => {
                 self.engine.check_network_owner(policy)?;
-                self.wake.pending = true;
-                if self.wake.take(Instant::now()) { self.schedule_delivery(true); }
+                if self.wake.signal(Instant::now()) { self.schedule_delivery(true); }
                 json!(null)
             },
             Command::InstallLocal{signed,identity}=>{self.engine.install_local(&signed,&identity,DeviceRole::Wallet,policy)?;self.local_signed=Some(signed);
@@ -198,15 +249,19 @@ impl Host {
             Command::PrepareSignal{identity_key}=>{let secret=Zeroizing::new(identity_key);let raw=Zeroizing::new(unhex(&secret,512)?);let key=sig::IdentityKeyPair::try_from(raw.as_slice()).map_err(signal_err)?;self.engine.prepare_signal(t,&key)?;json!(null)},
             Command::EnsureSession{peer:p,local_name}=>{
                 let p=peer(&p)?;
-                if self.engine.signal_ready(p,t)?{self.failed_prekeys.remove(&p);json!("ready")}
-                else if self.pending_prekeys.values().any(|id|*id==p){json!("pending")}
-                else if self.failed_prekeys.remove(&p){json!("rejected")}
-                else {
-                    if self.pending_prekeys.len()>=16{return Err("prekey request limit".into())}
-                    let signed=self.local_signed.clone().ok_or("local binding missing")?;
-                    if self.engine.resolve(&local_name,policy)?!=signed.binding.identity_id{return Err("local name mismatch".into())}
-                    let id=self.engine.request_prekey(p,prekey::Request{name:local_name,signed},t)?;
-                    self.pending_prekeys.insert(id,p);json!("pending")
+                if self.engine.signal_ready(p,t)? {
+                    self.opening.remove(&p);
+                    self.failed_prekeys.remove(&p);
+                    json!("ready")
+                } else if self.opening.contains_key(&p) || self.pending_prekeys.values().any(|id| *id == p) {
+                    json!("pending")
+                } else if self.failed_prekeys.remove(&p) {
+                    json!("rejected")
+                } else if self.engine.prekey_cooling(p) {
+                    json!("pending")
+                } else {
+                    self.start_prekey(p, local_name, policy)?;
+                    json!("pending")
                 }
             },
             Command::Search{prefix,limit}=>json!(self.engine.search(&prefix,limit,policy)?),
@@ -355,11 +410,34 @@ impl Host {
                 if let Some(p)=self.pending_prekeys.remove(&request_id){self.failed_prekeys.insert(p);}
             },
             other => {
+                // Observe these events by reference so the runtime still sees
+                // every connection, relay reservation and delivery failure.
+                let mut restart = None;
+                match &other {
+                    SwarmEvent::ConnectionEstablished { peer_id, .. } => {
+                        self.connected_prekey(*peer_id, policy);
+                    }
+                    SwarmEvent::OutgoingConnectionError { connection_id, .. } => {
+                        if let Some(peer) = self.engine.replacing_dial(*connection_id) {
+                            if self.opening.get(&peer).is_some_and(|(id, _)| id == connection_id) {
+                                restart = Some(peer);
+                            }
+                        } else if let Some(peer) = take_failed_opening(&mut self.opening, *connection_id) {
+                            self.failed_prekeys.insert(peer);
+                        }
+                    }
+                    _ => {}
+                }
                 // A direct ACK may advance Sent without yielding Incoming.
                 // Empty mailbox polls, keepalives and ACKs of control frames
                 // do not change history and must not wake every open chat.
                 let before = self.engine.history_sequence();
                 let result = self.engine.process_network(other, t).await;
+                if let Some(peer) = restart {
+                    // The cancelled dial is gone. Re-check current ownership,
+                    // privacy and name before rejoining a replacement dial.
+                    self.connected_prekey(peer, self.policy());
+                }
                 if let Ok(Some((p, incoming))) = result {
                     self.incoming(p, incoming, now());
                 } else if self.engine.history_sequence() != before {
@@ -375,7 +453,20 @@ impl Host {
                 self.incoming(p, incoming, now());
             }
             self.revisions.flush();
+            // Cancel and recompute this single sleep after an event. When
+            // idle there is no short polling interval or redundant timer.
+            let deadline = self.engine.network_deadline().into_iter().chain(self.wake.deadline()).min();
             tokio::select! {
+            _ = async {
+                if let Some(when) = deadline {
+                    tokio::time::sleep_until(when.into()).await;
+                }
+            }, if deadline.is_some() => {
+                self.engine.drive_network_deadlines(now());
+                if self.wake.take(Instant::now()) && self.engine.check_network_owner(self.policy()).is_ok() {
+                    self.schedule_delivery(true);
+                }
+            },
             job=rx.recv()=>{let Some(job)=job else {break};let out=match serde_json::from_slice::<Command>(&job.input){Ok(cmd)=>match self.command(cmd).await {Ok(v)=>json!({"ok":true,"value":v}),Err(_)=>json!({"ok":false,"error":"command rejected"})},Err(_)=>json!({"ok":false,"error":"invalid command"})};let _=job.reply.send(serde_json::to_vec(&out).unwrap_or_else(|_|b"{\"ok\":false}".to_vec()));},
             _=tick.tick()=>{let t=now();self.check_calls(t);let mut expired=false;self.activity.retain(|_,entry|{if entry.0.1!=0&&entry.0.1<=t{entry.0.1=0;expired=true;}if entry.1.1!=0&&entry.1.1<=t{entry.1.1=0;expired=true;}entry.0.0.saturating_add(30_000)>t||entry.1.0.saturating_add(30_000)>t});if expired{self.changed();}
                 let wake = self.wake.take(Instant::now()) && self.engine.check_network_owner(self.policy()).is_ok();
@@ -407,7 +498,7 @@ impl NativeHost {
                     let store=Store::open(&_lease.0,key)?;
                     let mut engine=Runtime::new(node,Saver{callback,context},swarm,Messenger::new(store),DurableSignal);
                     engine.configure_direct_network(&config.relay_addresses)?;
-                    Ok::<_,String>(Host{activity:HashMap::new(),engine,peers:HashSet::new(),max_age_ms:config.max_age_ms,max_future_ms:config.max_future_ms,min_height:config.min_height,revisions,local_signed:None,pending_prekeys:HashMap::new(),failed_prekeys:HashSet::new(),calls:call_host::HostCalls::default(),call_clock:Instant::now(),dispatch_cursor:0,wake:NetworkWake::default(),work:Default::default()})
+                    Ok::<_,String>(Host{activity:HashMap::new(),engine,peers:HashSet::new(),max_age_ms:config.max_age_ms,max_future_ms:config.max_future_ms,min_height:config.min_height,revisions,local_signed:None,opening:Opening::new(),pending_prekeys:HashMap::new(),failed_prekeys:HashSet::new(),calls:call_host::HostCalls::default(),call_clock:Instant::now(),dispatch_cursor:0,wake:NetworkWake::default(),work:Default::default()})
                 })?;Ok((rt,host))})();
             match result {Ok((rt,host))=>{if ready.send(Ok(())).is_ok(){rt.block_on(host.run(rx));}},Err(e)=>{let _=ready.send(Err(e));}}
         }).map_err(|_|"worker unavailable")?;
@@ -524,17 +615,55 @@ pub unsafe extern "C" fn spyder_comm_host_close_v1(h:*mut NativeHost){if !h.is_n
     fn foreground_wakes_have_a_single_trailing_pass() {
         let start = Instant::now();
         let mut wake = NetworkWake::default();
+        assert_eq!(wake.deadline(), None);
         assert!(!wake.take(start));
-        wake.pending = true;
-        assert!(wake.take(start));
-        for ms in [0, 1, 1100, 4999] {
-            wake.pending = true;
-            assert!(!wake.take(start + Duration::from_millis(ms)));
+        assert!(wake.signal(start));
+        assert_eq!(wake.deadline(), None);
+        let end = start + Duration::from_millis(500);
+        for ms in 0..500 {
+            let at = start + Duration::from_millis(ms);
+            assert!(!wake.signal(at));
+            assert!(!wake.take(at));
+            assert_eq!(wake.deadline(), Some(end));
         }
-        assert!(wake.take(start + Duration::from_secs(5)));
+        assert!(wake.take(end));
+        assert_eq!(wake.deadline(), None);
+        assert!(!wake.take(end));
         assert!(!wake.take(start + Duration::from_secs(10)));
-        wake.pending = true;
-        assert!(wake.take(start + Duration::from_secs(300)));
+        assert!(wake.signal(start + Duration::from_secs(300)));
+    }
+
+    #[test]
+    fn overdue_wake_coalesces_missed_deadlines_without_catch_up() {
+        let start = Instant::now();
+        let mut wake = NetworkWake::default();
+        assert!(wake.signal(start));
+        assert!(!wake.signal(start + Duration::from_millis(250)));
+        let resumed = start + Duration::from_secs(120);
+        assert!(wake.signal(resumed));
+        assert!(!wake.take(resumed));
+        assert_eq!(wake.deadline(), None);
+        assert!(!wake.signal(resumed));
+        assert_eq!(wake.deadline(), Some(resumed + Duration::from_millis(500)));
+    }
+
+    #[test]
+    fn failed_prekey_dials_only_consume_the_matching_slot_once() {
+        let peer = identity::Keypair::generate_ed25519().public().to_peer_id();
+        let other = identity::Keypair::generate_ed25519().public().to_peer_id();
+        let first = ConnectionId::new_unchecked(1);
+        let second = ConnectionId::new_unchecked(2);
+        let mut opening = Opening::from([
+            (peer, (first, "local".to_owned())),
+            (other, (second, "local".to_owned())),
+        ]);
+        assert_eq!(take_failed_opening(&mut opening, ConnectionId::new_unchecked(3)), None);
+        assert_eq!(take_failed_opening(&mut opening, second), Some(other));
+        assert_eq!(take_failed_opening(&mut opening, second), None);
+        assert_eq!(opening.len(), 1);
+        // An incoming connection already opened the session.
+        assert!(opening.remove(&peer).is_some());
+        assert_eq!(take_failed_opening(&mut opening, first), None);
     }
 
     #[test] fn invalid_ffi_does_not_dereference(){unsafe{assert_eq!(spyder_comm_host_command_v1(std::ptr::null_mut(),std::ptr::null(),0,std::ptr::null_mut(),0),-1);spyder_comm_host_close_v1(std::ptr::null_mut());}}

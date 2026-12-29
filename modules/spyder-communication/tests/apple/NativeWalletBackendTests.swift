@@ -26,6 +26,15 @@ private actor HostDouble {
     var mediaFetches = 0; var mediaHistory = false; var badMediaExport = false
     var badPage = false
     func corruptPage(_ value: Bool) { badPage = value }
+    private var holdRecovery = false
+    func suspendRecovery(_ value: Bool) { holdRecovery = value }
+    func waitForRecovery() async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while !commands.contains("network_reconnected") {
+            precondition(ContinuousClock.now < deadline, "Missing recovery command")
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
 
     func enableMediaHistory() { mediaHistory = true }
     func corruptMediaExport() { badMediaExport = true }
@@ -200,7 +209,10 @@ private actor HostDouble {
             precondition((p["plan"] as? [String: Any])?["peer"] as? String == "transport-remote"); value = NSNull()
         case "mark_read": precondition(p["id"] as? String == "in"); value = NSNull()
         case "changes": preconditionFailure("Backend polled the native journal")
-        case "network_reconnected", "update_chain", "prepare_signal", "install_local", "address", "establish", "presence", "typing": value = NSNull()
+        case "network_reconnected":
+            while holdRecovery { try await Task.sleep(for: .milliseconds(5)) }
+            value = NSNull()
+        case "update_chain", "prepare_signal", "install_local", "address", "establish", "presence", "typing": value = NSNull()
         default: throw SpyderMessengerCutoverPolicy.Failure.unsupported
         }
         return try JSONSerialization.data(withJSONObject: ["ok":true, "value":value])
@@ -590,6 +602,8 @@ private actor HostDouble {
     @MainActor private final class RestoreProbe {
         var calls = 0
         var paused = false
+        var suspendFirstLookup = false
+        var releaseLookup: CheckedContinuation<Void, Never>?
         var journal: Data?
         func open(_ host: HostDouble) async throws -> SpyderNativeWalletBackend {
             journal = try JSONEncoder().encode([SpyderKnownPeer(identity: host.remote, name: "alex")])
@@ -598,7 +612,9 @@ private actor HostDouble {
                 identity: host.own, evidence: [], snapshot: "fixture", signedLocal: Data("{}".utf8), peerStore: store) { name, identity in
                 precondition(name == "alex" && identity == host.remote)
                 self.calls += 1
-                if self.calls == 1 {
+                if self.calls == 1 && self.suspendFirstLookup {
+                    await withCheckedContinuation { self.releaseLookup = $0 }
+                } else if self.calls == 1 {
                     while self.paused { try await Task.sleep(for: .milliseconds(5)) }
                     throw SpyderMessengerCutoverPolicy.Failure.unavailable
                 }
@@ -607,14 +623,55 @@ private actor HostDouble {
         }
     }
 
-    @MainActor private static func restoreAfterInterruption() async throws {
-        func wait(_ limit: Duration = .seconds(5), until ready: () -> Bool) async throws {
-            let deadline = ContinuousClock.now.advanced(by: limit)
-            while !ready() {
-                precondition(ContinuousClock.now < deadline, "Restore stalled")
-                try await Task.sleep(for: .milliseconds(5))
-            }
+    @MainActor private static func wait(_ limit: Duration = .seconds(5), until ready: () -> Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: limit)
+        while !ready() {
+            precondition(ContinuousClock.now < deadline, "Restore stalled")
+            try await Task.sleep(for: .milliseconds(5))
         }
+    }
+
+    @MainActor private static func pathHandoff() async throws {
+        // No speculative network work while offline. An acknowledgement from
+        // before a loss of connectivity cannot restart an old directory pass.
+        let radio = HostDouble(), handoff = RestoreProbe()
+        handoff.suspendFirstLookup = true
+        let moving = try await handoff.open(radio)
+        defer { moving.lock() }
+        moving.updateNetworkPath(offline: true)
+        _ = try await moving.contacts()
+        moving.retryKnownContacts(immediately: true)
+        do { try await moving.recoverNetwork(); preconditionFailure("Offline recovery") }
+        catch SpyderMessengerCutoverPolicy.Failure.unavailable {}
+        let offlineTrace = await radio.commands
+        precondition(!offlineTrace.contains("network_reconnected") && !offlineTrace.contains("message_requests"))
+        moving.updateNetworkPath(offline: false)
+        await radio.suspendRecovery(true)
+        let oldWake = Task { try await moving.recoverNetwork() }
+        try await radio.waitForRecovery()
+        moving.updateNetworkPath(offline: true)
+        moving.updateNetworkPath(offline: false)
+        await radio.suspendRecovery(false)
+        do { try await oldWake.value; preconditionFailure("Accepted stale wake") }
+        catch is CancellationError {}
+        precondition(handoff.calls == 0 && moving.restorationStatus == .partial(1))
+        try await moving.recoverNetwork()
+        try await wait { handoff.releaseLookup != nil }
+        moving.updateNetworkPath(offline: true)
+        moving.updateNetworkPath(offline: false)
+        try await moving.recoverNetwork()
+        precondition(handoff.calls == 1)
+        handoff.releaseLookup?.resume()
+        handoff.releaseLookup = nil
+        try await wait { moving.restorationStatus == .complete }
+        let handoffTrace = await radio.commands
+        precondition(handoff.calls == 2 && handoffTrace.filter { $0 == "install_peer" }.count == 1)
+        precondition(handoffTrace.filter { $0 == "network_reconnected" }.count == 3)
+        precondition(!handoffTrace.contains("ensure_session") && !handoffTrace.contains(where: { $0.hasPrefix("send") }))
+        print("PASS offline suppression, stale wake, interrupted directory lookup and single fresh route")
+    }
+
+    @MainActor private static func restoreAfterInterruption() async throws {
         // A network wake during a suspended lookup must survive the failure.
         let host = HostDouble(), probe = RestoreProbe()
         probe.paused = true
@@ -734,6 +791,7 @@ private actor HostDouble {
     }
 
     @MainActor static func main() async throws {
+        try await pathHandoff()
         try await restoreAfterInterruption()
         try await revisionEvents()
         try await inboxInvalidation()

@@ -4,10 +4,19 @@
 use crate::{binding::VerifiedBinding,messaging::{Incoming,Messenger,TransactionalSession},transport::{self,Behaviour},wire::{CipherFrame,TransportAck}};
 use libp2p::{request_response::OutboundRequestId,PeerId,Swarm};
 use std::collections::{HashMap,HashSet};
+use std::time::{Duration, Instant};
+
+/// A budget for starting a second route, not a transport timeout or an ACK.
+pub(crate) const MAILBOX_DELAY: Duration = Duration::from_millis(750);
+type PendingRequest = (PeerId, String, String);
 const MAX_INFLIGHT:usize=32;
 const MAX_PER_PEER:usize=4;
 #[derive(Default)]
-pub struct DirectRequests {inflight:HashMap<OutboundRequestId,(PeerId,String,String)>}
+pub struct DirectRequests {
+    inflight: HashMap<OutboundRequestId, PendingRequest>,
+    // Metadata only, bounded by inflight. The journal owns every ciphertext.
+    mailbox: HashMap<OutboundRequestId, Instant>,
+}
 impl DirectRequests {
     /// Drive on connect, new local event, retry deadline, or network wakeup.
     /// The host must remove request IDs on OutboundFailure; libp2p has timeouts.
@@ -25,12 +34,13 @@ impl DirectRequests {
         let per_peer=self.inflight.values().filter(|(p,_,_)|p==&remote).count();
         let capacity=if allow_direct{MAX_INFLIGHT.saturating_sub(self.inflight.len()).min(MAX_PER_PEER.saturating_sub(per_peer))}else{MAX_PER_PEER};
         if capacity==0{return Ok(0)}
-        let pending=messenger.due_excluding(local,peer,now,capacity,&outstanding)?;let mut n=0;
+        let pending=messenger.due_for_transport(local,peer,now,capacity,&outstanding,allow_direct)?;let mut n=0;
         for d in pending {
-            // First attempt uses the live route. Only an ended prior attempt
-            // (or a restart with uncertain outcome) permits mailbox fallback.
-            // A mailbox error must not block an otherwise available live route.
-            if now < d.created_ms.saturating_add(crate::mailbox::TTL_MS) && (!allow_direct || (d.attempt>1 && !d.direct_accepted)) {
+            // Prefer an established live stream on a first attempt. Bound
+            // its head start even if the transport fails to report progress.
+            let eligible = !d.direct_accepted && relays.is_some()
+                && now < d.created_ms.saturating_add(crate::mailbox::TTL_MS);
+            if eligible && (!allow_direct || d.attempt > 1) {
                 if let Some((uploads,routes))=relays.as_mut(){
                     let result=uploads.fanout(swarm,routes,&d.frame);
                     if !allow_direct {n+=result?;continue}
@@ -38,6 +48,9 @@ impl DirectRequests {
             }
             if !allow_direct{continue}
             let req=transport::send(swarm,peer,now,d.frame)?;
+            if eligible && d.attempt == 1 {
+                self.mailbox.insert(req, Instant::now() + MAILBOX_DELAY);
+            }
             self.inflight.insert(req,(remote,scope.clone(),d.event_id));n+=1;
         }
         Ok(n)
@@ -54,6 +67,7 @@ impl DirectRequests {
         &mut self, messenger: &mut Messenger, local: &VerifiedBinding, peer: &VerifiedBinding,
         now: u64, remote: PeerId, request: OutboundRequestId, ack: TransportAck,
     ) -> Result<bool, String> {
+        self.mailbox.remove(&request);
         let Some((expected, scope, event)) = self.inflight.remove(&request) else {
             return Ok(false);
         };
@@ -66,7 +80,30 @@ impl DirectRequests {
         messenger.direct_ack(local, peer, now, &event)?;
         Ok(true)
     }
-    pub fn failure(&mut self,request:OutboundRequestId){self.inflight.remove(&request);}
+    /// A successful handshake does not buy the stream a second grace period.
+    pub(crate) fn cap_mailbox_deadline(&mut self, peer: PeerId, until: Instant) {
+        for (id, deadline) in &mut self.mailbox {
+            if self.inflight.get(id).is_some_and(|(p, _, _)| *p == peer) {
+                *deadline = until.min(*deadline);
+            }
+        }
+    }
+    pub(crate) fn next_mailbox(&self) -> Option<Instant> {
+        self.mailbox.values().copied().min()
+    }
+    pub(crate) fn take_mailbox(&mut self, now: Instant) -> Option<PendingRequest> {
+        let id = self.mailbox.iter().find_map(|(id, time)| (*time <= now).then_some(*id))?;
+        self.mailbox.remove(&id);
+        // Keep the request alive. A late, valid direct ACK still counts.
+        self.inflight.get(&id).cloned()
+    }
+    pub(crate) fn failed_live(&mut self, request: OutboundRequestId) -> Option<PendingRequest> {
+        let pending = self.inflight.remove(&request);
+        self.mailbox.remove(&request).and(pending)
+    }
+    pub fn failure(&mut self, request: OutboundRequestId) {
+        self.failed_live(request);
+    }
     pub fn in_flight(&self)->usize{self.inflight.len()}
 }
 /// Host should send response only AFTER this returns, using the response

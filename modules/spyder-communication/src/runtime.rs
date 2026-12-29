@@ -3,6 +3,15 @@
 //! prerequisite; no lab adapter, HTTP fallback or plaintext implementation.
 #[cfg(feature="signal-lab")]
 pub(crate) mod requests;
+mod routes;
+use std::time::Instant;
+use libp2p::{core::ConnectedPoint, swarm::ConnectionId};
+
+pub(crate) enum PrekeyStart {
+    Sent(libp2p::request_response::OutboundRequestId),
+    Dialing(ConnectionId),
+}
+
 use crate::{binding::{self,SignedBinding,VerifiedBinding}, messaging::{Action,Event,Incoming,Message,Messenger,TransactionalSession}, messaging_transport::{self,DirectRequests}, transport::{self,Behaviour,BehaviourEvent}, wire::TransportAck};
 use libp2p::{PeerId,Swarm,Multiaddr,request_response::{Event as NetworkEvent,Message as NetworkMessage},swarm::SwarmEvent};
 use spider_chain::{identity::{DeviceRole,names::NameMatch},light_node::{Checkpoint,FreshnessPolicy,LightNode}};
@@ -40,16 +49,18 @@ pub struct Runtime<S:TransactionalSession,P:CheckpointStore> {
     incoming:VecDeque<(PeerId,Incoming)>,
     restored_mailboxes:HashSet<PeerId>,
     direct_network: crate::direct_network::DirectNetwork,
+    contacts: routes::Routes,
     direct_hints: HashMap<PeerId, Vec<Multiaddr>>,
     media_downloads:crate::media_transport::Downloads,
     media_pending:HashMap<libp2p::request_response::OutboundRequestId,(PeerId,String)>,
 }
 impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
     pub fn new(node:LightNode,persist:P,swarm:Swarm<Behaviour>,messenger:Messenger,session:S)->Self {
-        Self{node,persist,snapshot:None,local:None,local_pin:None,peers:HashMap::new(),swarm,messenger,session,requests:DirectRequests::default(),mailboxes:HashMap::new(),uploads:Uploads::default(),fetches:Fetches::default(),incoming:VecDeque::new(),restored_mailboxes:HashSet::new(),direct_network:Default::default(),direct_hints:HashMap::new(),media_downloads:Default::default(),media_pending:HashMap::new()}
+        Self{node,persist,snapshot:None,local:None,local_pin:None,peers:HashMap::new(),swarm,messenger,session,requests:DirectRequests::default(),mailboxes:HashMap::new(),uploads:Uploads::default(),fetches:Fetches::default(),incoming:VecDeque::new(),restored_mailboxes:HashSet::new(),direct_network:Default::default(),direct_hints:HashMap::new(),contacts:Default::default(),media_downloads:Default::default(),media_pending:HashMap::new()}
     }
     pub fn configure_direct_network(&mut self, addresses:&[String])->R<()> {
         self.direct_network = crate::direct_network::DirectNetwork::new(addresses, *self.swarm.local_peer_id())?;
+        self.contacts.reset_path();
         self.direct_network.maintain(&mut self.swarm);
         Ok(())
     }
@@ -64,6 +75,7 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
     /// Only authenticated bindings can cause a dispatch. No peer ID, address
     /// or packet is taken from the OS network hint.
     pub(crate) fn network_reconnected(&mut self) {
+        self.contacts.reconnected(&mut self.swarm);
         self.direct_network.reconnected(&mut self.swarm);
         self.fetches.reconnected();
     }
@@ -80,7 +92,7 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
         next.require_recent(policy)?; next.verify_identity_snapshot(&snapshot)?;
         let checkpoint=next.checkpoint().ok_or("no checkpoint")?;
         self.persist.persist(checkpoint)?;
-        if self.node.checkpoint()!=Some(checkpoint) { self.local=None;self.requests=DirectRequests::default();self.uploads=Uploads::default();self.fetches=Fetches::default();self.incoming.clear();self.media_pending.clear();self.media_downloads=Default::default(); }
+        if self.node.checkpoint()!=Some(checkpoint) { self.local=None;self.contacts=Default::default();self.requests=DirectRequests::default();self.uploads=Uploads::default();self.fetches=Fetches::default();self.incoming.clear();self.media_pending.clear();self.media_downloads=Default::default(); }
         self.node=next;self.snapshot=Some(snapshot);Ok(())
     }
     /// Verify and persist a bounded intermediate batch without trusting a snapshot.
@@ -92,7 +104,7 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
         if checkpoint.timestamp_ms>policy.now_ms.saturating_add(policy.max_future_ms){return Err("future checkpoint".into())}
         self.persist.persist(checkpoint)?;
         let height=checkpoint.height;
-        self.local=None;self.snapshot=None;self.requests=DirectRequests::default();self.uploads=Uploads::default();self.fetches=Fetches::default();self.incoming.clear();self.media_pending.clear();self.media_downloads=Default::default();
+        self.local=None;self.snapshot=None;self.contacts=Default::default();self.requests=DirectRequests::default();self.uploads=Uploads::default();self.fetches=Fetches::default();self.incoming.clear();self.media_pending.clear();self.media_downloads=Default::default();
         self.node=next;Ok(height)
     }
     pub fn chain_height(&self)->u64{self.node.height()}
@@ -115,6 +127,7 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
         let peer = self.cache_verified_peer(v)?;
         // A fresh directory lookup supplies the current set of hints.
         self.direct_hints.remove(&peer);
+        self.contacts.forget(peer);
         Ok(peer)
     }
     fn cache_verified_peer(&mut self,v:VerifiedBinding)->R<PeerId>{
@@ -133,11 +146,19 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
         if !local.usable_at(policy.now_ms)||local.height()!=self.node.height()||local.binding().identity_id==actual||transport::peer_id(&v)?!=remote{return Err("prekey requester mismatch".into())}
         self.cache_verified_peer(v)?;Ok(())
     }
-    pub(crate) fn request_prekey(&mut self,peer:PeerId,request:crate::prekey::Request,now:u64)->R<libp2p::request_response::OutboundRequestId>{
+    pub(crate) fn prekey_cooling(&self, peer: PeerId) -> bool {
+        !self.swarm.is_connected(&peer) && self.contacts.cooling(peer, Instant::now())
+    }
+    pub(crate) fn replacing_dial(&self, id: ConnectionId) -> Option<PeerId> {
+        self.contacts.replacing(id)
+    }
+    pub(crate) fn request_prekey(&mut self,peer:PeerId,request:crate::prekey::Request,now:u64)->R<PrekeyStart>{
         let (a,b) = self.endpoints(&peer,now)?;
         if self.messenger.preferences(&a,&b,now)?.blocked { return Err("blocked contact".into()); }
-        self.refresh_direct_hints(peer);
-        Ok(self.swarm.behaviour_mut().prekeys.send_request(&peer,request))
+        if !self.swarm.is_connected(&peer) {
+            return self.start_contact(peer, false).map(PrekeyStart::Dialing);
+        }
+        Ok(PrekeyStart::Sent(self.swarm.behaviour_mut().prekeys.send_request(&peer,request)))
     }
     pub(crate) fn reply_prekey(&mut self,channel:libp2p::request_response::ResponseChannel<crate::prekey::Response>,reply:crate::prekey::Response){let _=self.swarm.behaviour_mut().prekeys.send_response(channel,reply);}
     fn endpoints(&self,peer:&PeerId,now:u64)->R<(VerifiedBinding,VerifiedBinding)>{
@@ -151,19 +172,16 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
         if !hints.contains(&address) {
             if hints.len() >= 16 { return Err("direct hint limit".into()); }
             hints.push(address.clone());
+            self.contacts.hint_added(&mut self.swarm, peer, &address);
         }
         transport::add_address(&mut self.swarm,peer,address);Ok(())}
 
-    /// libp2p evicts failed addresses. Keep only checked local hints and add
-    /// them back when a request is actually queued, before polling the swarm.
-    /// This does not dial idle peers or advertise hints on the public DHT.
-    fn refresh_direct_hints(&mut self, peer: PeerId) {
-        if let Some(hints) = self.direct_hints.get(&peer) {
-            for address in hints {
-                transport::add_address(&mut self.swarm, peer, address.clone());
-            }
-        }
-        self.direct_network.add_peer_routes(&mut self.swarm,peer);
+    /// Start at most one bounded race per contact. The actual message or
+    /// prekey request is sent only on an authenticated, established stream.
+    fn start_contact(&mut self, peer: PeerId, mailbox: bool) -> R<ConnectionId> {
+        let hints = self.direct_hints.get(&peer).map(Vec::as_slice).unwrap_or_default();
+        let circuits = self.direct_network.ranked_relay_routes(peer);
+        self.contacts.start(&mut self.swarm, peer, hints, circuits, mailbox).map_err(String::from)
     }
     pub fn listen(&mut self,address:Multiaddr)->R<()> {self.swarm.listen_on(address).map(|_|()).map_err(|_|"listen failed".into())}
     pub async fn send(&mut self,peer:PeerId,action:Action,now:u64)->R<Event>{let (a,b)=self.endpoints(&peer,now)?;self.messenger.send(&self.session,&a,&b,now,action).await}
@@ -295,27 +313,101 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
         }
         Ok(n)
     }
-    pub fn dispatch(&mut self,peer:PeerId,now:u64)->R<usize>{let(a,b)=self.endpoints(&peer,now)?;self.restore_mailbox_plan(peer,now)?;
-        let sent = if let Some(routes)=self.mailboxes.get(&peer).filter(|r|!r.write.is_empty()){
-            let count = self.requests.dispatch_with_relays(&mut self.swarm,&mut self.messenger,&a,&b,now,true,Some((&mut self.uploads,&routes.write)))?;
-            if count>0 { routes.refresh(&mut self.swarm); }
-            count
-        }else{self.requests.dispatch(&mut self.swarm,&mut self.messenger,&a,&b,now)?};
-        if sent>0 { self.refresh_direct_hints(peer); }
-        Ok(sent)
+    pub fn dispatch(&mut self, peer: PeerId, now: u64) -> R<usize> {
+        let (a, b) = self.endpoints(&peer, now)?;
+        self.restore_mailbox_plan(peer, now)?;
+        let live = self.swarm.is_connected(&peer);
+        if !live {
+            // No probing idle contacts. The durable queue stays untouched
+            // during a dial so that cancellation and privacy changes win.
+            if !self.messenger.needs_connection(&a, &b, now)? { return Ok(0); }
+            let mailbox = self.mailboxes.get(&peer).is_some_and(|r| !r.write.is_empty());
+            if !self.contacts.cooling(peer, Instant::now()) && self.start_contact(peer, mailbox).is_ok() {
+                return Ok(0);
+            }
+            if !mailbox { return Ok(0); }
+            // No approved route or no slot for a new dial. The encrypted
+            // mailbox is already configured and need not wait for a retry.
+        }
+        self.dispatch_ready(peer, &a, &b, now, live)
+    }
+
+    fn dispatch_ready(&mut self, peer: PeerId, a: &VerifiedBinding, b: &VerifiedBinding,
+                      now: u64, live: bool) -> R<usize> {
+        if let Some(routes) = self.mailboxes.get(&peer).filter(|r| !r.write.is_empty()) {
+            let count = self.requests.dispatch_with_relays(&mut self.swarm, &mut self.messenger,
+                a, b, now, live, Some((&mut self.uploads, &routes.write)))?;
+            if count > 0 { routes.refresh(&mut self.swarm); }
+            Ok(count)
+        } else if live {
+            self.requests.dispatch(&mut self.swarm, &mut self.messenger, a, b, now)
+        } else { Ok(0) }
+    }
+
+    fn dial_fallback(&mut self, peer: PeerId, now: u64) -> R<()> {
+        if self.swarm.is_connected(&peer) { return Ok(()); }
+        let (a, b) = self.endpoints(&peer, now)?;
+        self.dispatch_ready(peer, &a, &b, now, false).map(|_| ())
+    }
+
+    fn live_fallback(&mut self, peer: PeerId, scope: &str, event: &str, now: u64) -> R<()> {
+        let (a, b) = self.endpoints(&peer, now)?;
+        let Some(routes) = self.mailboxes.get(&peer).filter(|r| !r.write.is_empty()) else { return Ok(()) };
+        if let Some(frame) = self.messenger.mailbox_copy(&a, &b, now, scope, event)? {
+            if self.uploads.fanout(&mut self.swarm, &routes.write, &frame)? > 0 {
+                routes.refresh(&mut self.swarm);
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn network_deadline(&self) -> Option<Instant> {
+        [self.direct_network.next_maintenance(), self.contacts.next_mailbox(),
+         self.requests.next_mailbox()].into_iter().flatten().min()
+    }
+
+    pub(crate) fn drive_network_deadlines(&mut self, now: u64) {
+        let monotonic = Instant::now();
+        if self.direct_network.next_maintenance().is_some_and(|t| t <= monotonic) {
+            self.maintain_direct_network();
+        }
+        // Consume the deadline before I/O. On any error the durable outbox
+        // remains authoritative. Yield between small batches on the host.
+        for _ in 0..4 {
+            if let Some((peer, scope, event)) = self.requests.take_mailbox(monotonic) {
+                let _ = self.live_fallback(peer, &scope, &event, now);
+            } else if let Some(peer) = self.contacts.take_mailbox(monotonic) {
+                let _ = self.dial_fallback(peer, now);
+            } else { break; }
+        }
     }
     /// Caller polls alongside timers and commands (select!). Obtain the trusted
     /// clock AFTER the event wakes, never reuse a pre-await freshness timestamp.
     pub async fn next_event(&mut self,clock:impl FnOnce()->u64)->R<Option<(PeerId,Incoming)>> {
         if let Some(event)=self.incoming.pop_front(){return Ok(Some(event))}
-        let event=self.poll_network().await;self.process_network(event,clock()).await
+        let deadline = self.network_deadline();
+        tokio::select! {
+            _ = async {
+                if let Some(when) = deadline { tokio::time::sleep_until(when.into()).await; }
+            }, if deadline.is_some() => {
+                self.drive_network_deadlines(clock());
+                Ok(None)
+            },
+            event = self.poll_network() => self.process_network(event, clock()).await,
+        }
     }
     /// Only polling is cancellable; process a selected event to completion.
     pub(crate) async fn poll_network(&mut self)->SwarmEvent<BehaviourEvent>{self.swarm.select_next_some().await}
     pub(crate) fn take_incoming(&mut self)->Option<(PeerId,Incoming)>{self.incoming.pop_front()}
     pub(crate) async fn process_network(&mut self,event:SwarmEvent<BehaviourEvent>,now:u64)->R<Option<(PeerId,Incoming)>>{
         match event {
-            SwarmEvent::ConnectionEstablished{peer_id,num_established,connection_id,endpoint,..}=>{
+            SwarmEvent::ConnectionEstablished{peer_id,num_established,connection_id,endpoint,concurrent_dial_errors,..}=>{
+                let winner = match &endpoint {
+                    ConnectedPoint::Dialer { address, .. } => Some(address),
+                    _ => None,
+                };
+                let mailbox_at = self.contacts.connected(peer_id, connection_id, winner,
+                    concurrent_dial_errors.into_iter().flatten().map(|(addr, _)| addr));
                 if !endpoint.is_relayed() { self.direct_network.connected(&mut self.swarm,peer_id,connection_id); }
                 // Only first authenticated connection to a known, currently
                 // verified peer wakes its journal; extra circuits do not.
@@ -323,14 +415,27 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
                     if let Ok((a,b))=self.endpoints(&peer_id,now){
                         self.messenger.network_reconnected(&a,&b,now)?;
                         self.dispatch(peer_id,now)?;
+                        if let Some(until) = mailbox_at {
+                            self.requests.cap_mailbox_deadline(peer_id, until);
+                        }
                     }
                 }
                 Ok(None)
             },
+            SwarmEvent::OutgoingConnectionError { connection_id, error, .. } => {
+                self.direct_network.dial_failed(connection_id);
+                if let Some((peer, prior)) = self.contacts.take_replacement(connection_id) {
+                    self.dispatch(peer, now)?;
+                    if let Some(until) = prior { self.contacts.cap_mailbox(peer, until); }
+                } else if let Some(peer) = self.contacts.failed(connection_id, error) {
+                    self.dial_fallback(peer, now)?;
+                }
+                Ok(None)
+            }
             SwarmEvent::ConnectionClosed{peer_id,connection_id,..}=>{
                 self.direct_network.disconnected(&mut self.swarm,peer_id,connection_id);Ok(None)
             },
-            SwarmEvent::Behaviour(BehaviourEvent::Relay(libp2p::relay::client::Event::ReservationReqAccepted{relay_peer_id,renewal:false,..}))=>{
+            SwarmEvent::Behaviour(BehaviourEvent::Relay(libp2p::relay::client::Event::ReservationReqAccepted{relay_peer_id,..}))=>{
                 self.direct_network.reservation_ready(&mut self.swarm,relay_peer_id);Ok(None)
             },
             SwarmEvent::ListenerClosed{listener_id,..}=>{self.direct_network.closed(listener_id);Ok(None)},
@@ -356,7 +461,12 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
                     Ok(None)
                 }
             },
-            SwarmEvent::Behaviour(BehaviourEvent::Messages(NetworkEvent::OutboundFailure{request_id,..}))=>{self.requests.failure(request_id);Ok(None)},
+            SwarmEvent::Behaviour(BehaviourEvent::Messages(NetworkEvent::OutboundFailure{request_id,peer,..}))=>{
+                if let Some((expected, scope, event)) = self.requests.failed_live(request_id) {
+                    if peer == expected { self.live_fallback(peer, &scope, &event, now)?; }
+                }
+                Ok(None)
+            },
             SwarmEvent::Behaviour(BehaviourEvent::Media(NetworkEvent::Message{peer,message,..}))=>{
                 match message {
                     NetworkMessage::Request{request,channel,..}=>{

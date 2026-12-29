@@ -5,6 +5,15 @@ import Network
 
 enum SpyderPath: Equatable, Sendable {
     case offline, connected(Int)
+
+    // Only transient capabilities. No network name, address or device identifier.
+    static func route(wifi: Bool, cellular: Bool, ethernet: Bool, other: Bool,
+                      loopback: Bool, ipv4: Bool, ipv6: Bool) -> Self {
+        let flags = [wifi, cellular, ethernet, other, loopback, ipv4, ipv6]
+        return .connected(flags.enumerated().reduce(0) { bits, entry in
+            entry.element ? bits | (1 << entry.offset) : bits
+        })
+    }
 }
 
 /// Path availability permits a retry. It never establishes peer presence or delivery.
@@ -20,17 +29,52 @@ struct SpyderPathChanges {
         AsyncStream(bufferingPolicy: .bufferingNewest(4)) { continuation in
             let monitor = NWPathMonitor()
             monitor.pathUpdateHandler = { path in
-                let kinds: [NWInterface.InterfaceType] = [.wifi, .cellular, .wiredEthernet, .other, .loopback]
-                let mask = kinds.enumerated().reduce(0) { bits, entry in
-                    path.usesInterfaceType(entry.element) ? bits | (1 << entry.offset) : bits
-                }
-                continuation.yield(path.status == .satisfied ? .connected(mask) : .offline)
+                guard path.status == .satisfied else { continuation.yield(.offline); return }
+                continuation.yield(.route(wifi: path.usesInterfaceType(.wifi),
+                                          cellular: path.usesInterfaceType(.cellular),
+                                          ethernet: path.usesInterfaceType(.wiredEthernet),
+                                          other: path.usesInterfaceType(.other),
+                                          loopback: path.usesInterfaceType(.loopback),
+                                          ipv4: path.supportsIPv4, ipv6: path.supportsIPv6))
             }
             continuation.onTermination = { _ in monitor.cancel() }
             monitor.start(queue: DispatchQueue(label: "com.spyder.messenger.path", qos: .utility))
         }
     }
     #endif
+}
+
+/// Consume path events without waiting for I/O. Keep at most one trailing
+/// wake for the newest route. The provider owns separate transport and push work.
+@MainActor final class SpyderRecoveryWorker {
+    typealias Action = @MainActor () async -> Void
+    private var active: Task<Void, Never>?
+    private var pending: Action?
+
+    func submit(_ action: @escaping Action) {
+        guard !Task.isCancelled else { return }
+        pending = action
+        if active == nil { start() }
+    }
+
+    func cancel() {
+        pending = nil
+        active?.cancel()
+    }
+
+    private func start() {
+        active = Task { [weak self] in
+            while !Task.isCancelled, let self, let action = self.pending {
+                self.pending = nil
+                await action()
+            }
+            guard let self else { return }
+            self.active = nil
+            // A fresh path can arrive before a cancelled native command returns.
+            // Never overlap it or let the cancelled task consume the new wake.
+            if self.pending != nil { self.start() }
+        }
+    }
 }
 
 struct SpyderPushOpen {

@@ -49,6 +49,8 @@ swiftc -warnings-as-errors -swift-version 6 modules/spyder-light-node/apple/Spyd
 "$tmp/network-config"
 swiftc -warnings-as-errors -swift-version 6 Console/ChatLive/SpyderIdentityProofSync.swift Packages/SpyderCore/Sources/SpyderCore/CommunicationDeviceBinding.swift "$module/tests/apple/IdentityProvisioningTests.swift" -o "$tmp/identity"
 "$tmp/identity" "$module/test-vectors/binding-v1.json"
+swiftc -warnings-as-errors -swift-version 6 Console/ChatLive/SpyderRecoveryPolicy.swift "$module/tests/apple/PathRecoveryTests.swift" -o "$tmp/path-recovery"
+"$tmp/path-recovery"
 python3 "$module/tools/verify_wallet_provider.py" "$tmp/wallet-models.swift"
 provider=("$tmp/wallet-models.swift" Console/ChatLive/SpyderMessengerCandidateBackend.swift Console/ChatLive/SpyderMessengerCutoverPolicy.swift Console/ChatLive/SpyderNativeWalletBackend.swift Console/ChatLive/SpyderIdentityProofSync.swift Console/ChatLive/SpyderPeerDirectory.swift)
 for suite in NativeWalletBackendTests ProvisioningLifecycleTests PeerDirectoryTests; do
