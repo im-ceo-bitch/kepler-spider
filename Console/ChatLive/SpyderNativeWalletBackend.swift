@@ -257,6 +257,14 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
         // The old pass owns its connecting set until its child lookups exit.
         restoration?.cancel()
     }
+    func wakeMailbox() async throws {
+        try check()
+        guard let generation = pathGeneration else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+        try await ack(["op":"mailbox_wake"])
+        try check()
+        guard generation == pathGeneration else { throw CancellationError() }
+        // Only an authenticated receive in Rust may invalidate the inbox.
+    }
     func recoverNetwork() async throws {
         guard let generation = pathGeneration else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
         try await ack(["op":"network_reconnected"])

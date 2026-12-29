@@ -28,7 +28,32 @@ struct SpyderPushConfiguration: Codable, Equatable, Sendable {
     }
 }
 
-struct SpyderPushGrant: Codable, Equatable, Sendable {
+/// Prevent incidental interpolation, dump() and reflection of bearer grants
+/// or Apple device tokens. Codable remains available for the actual wire format.
+protocol SpyderPushPrivateValue: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {}
+extension SpyderPushPrivateValue {
+    var description: String { "Private notification data" }
+    var debugDescription: String { description }
+    var customMirror: Mirror { Mirror(self, children: [:], displayStyle: .struct) }
+}
+
+/// Each v1 object is flat. Foundation collapses duplicate keys when decoding
+/// into a dictionary. Count members outside strings too, including escaped keys.
+private func hasExactFields(_ data: Data, _ expected: Set<String>) -> Bool {
+    guard let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          Set(fields.keys) == expected else { return false }
+    var quoted = false, escaped = false, members = 0
+    for byte in data {
+        guard byte != 0 else { return false } // Only UTF-8 payloads.
+        if escaped { escaped = false }
+        else if quoted && byte == 92 { escaped = true }
+        else if byte == 34 { quoted.toggle() }
+        else if !quoted && byte == 58 { members += 1 }
+    }
+    return members == expected.count
+}
+
+struct SpyderPushGrant: Codable, Equatable, Sendable, SpyderPushPrivateValue {
     let version: Int
     let owner: String
     let secret: String
@@ -44,8 +69,7 @@ struct SpyderPushGrant: Codable, Equatable, Sendable {
             origin == build.push_origin && key(owner) && key(secret) && secret != owner
     }
     static func read(_ bytes: Data, owner: String, build: SpyderPushConfiguration) throws -> Self {
-        guard bytes.count <= 2048, let fields = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
-              Set(fields.keys) == ["version","owner","secret","environment","origin"],
+        guard bytes.count <= 2048, hasExactFields(bytes, ["version","owner","secret","environment","origin"]),
               let value = try? JSONDecoder().decode(Self.self, from: bytes),
               value.owner == owner, value.matches(build) else { throw SpyderPushFailure.invalid }
         return value
@@ -58,7 +82,7 @@ enum SpyderPushFailure: Error, Equatable {
 
 /// The cursor is persisted before every network attempt, including opt-out.
 /// An interrupted unsubscribe must be retried even if no token is available.
-struct SpyderPushRecord: Codable, Sendable {
+struct SpyderPushRecord: Codable, Equatable, Sendable, SpyderPushPrivateValue {
     let grant: SpyderPushGrant
     var sequence: Int64 = 0
     var consent = false
@@ -71,7 +95,7 @@ struct SpyderPushRecord: Codable, Sendable {
     }
 }
 
-struct SpyderPushRequest: Encodable, Sendable {
+struct SpyderPushRequest: Encodable, Sendable, SpyderPushPrivateValue {
     let version = 1
     let owner: String
     let environment: String
@@ -79,8 +103,12 @@ struct SpyderPushRequest: Encodable, Sendable {
     let action: String
     let token: String?
 
+    static func validToken(_ token: Data) -> Bool {
+        (16...128).contains(token.count) && token.contains { $0 != 0 }
+    }
+
     init(record: SpyderPushRecord, token: Data?) throws {
-        guard record.sequence > 0, token.map({ (16...128).contains($0.count) }) ?? true else {
+        guard record.sequence > 0, token.map(Self.validToken) ?? true else {
             throw SpyderPushFailure.invalid
         }
         owner = record.grant.owner
@@ -105,21 +133,28 @@ struct SpyderPushReceipt: Codable, Equatable, Sendable {
         case 422: throw SpyderPushFailure.rejected
         case 409:
             struct Conflict: Decodable { let version: Int; let sequence: Int64 }
-            guard let info = try? JSONDecoder().decode(Conflict.self, from: body), info.version == 1,
+            guard hasExactFields(body, ["version", "sequence"]),
+                  let info = try? JSONDecoder().decode(Conflict.self, from: body), info.version == 1,
                   info.sequence >= request.sequence, info.sequence < Int64.max else { throw SpyderPushFailure.invalid }
             throw SpyderPushFailure.stale(info.sequence)
         case 200: break
         default: throw SpyderPushFailure.unavailable
         }
-        guard let reply = try? JSONDecoder().decode(Self.self, from: body), reply.version == 1,
-              reply.sequence == request.sequence, reply.active == (request.action == "subscribe") else {
+        guard hasExactFields(body, ["version", "sequence", "active", "routes", "expires_ms"]),
+              let reply = try? JSONDecoder().decode(Self.self, from: body) else { throw SpyderPushFailure.invalid }
+        try reply.validate(request: request, now: now)
+        return reply
+    }
+
+    func validate(request: SpyderPushRequest, now: Int64) throws {
+        guard version == 1, sequence == request.sequence, active == (request.action == "subscribe") else {
             throw SpyderPushFailure.invalid
         }
-        if reply.active {
-            guard (1...1024).contains(reply.routes), reply.expires_ms > now,
-                  now > 0, reply.expires_ms - now <= 7 * 86400_000 + 300_000 else { throw SpyderPushFailure.invalid }
-        } else if reply.routes != 0 || reply.expires_ms != 0 { throw SpyderPushFailure.invalid }
-        return reply
+        // The dynamic subscription gateway allows at most 128 mailboxes per grant.
+        if active {
+            guard (1...128).contains(routes), now > 0, expires_ms > now,
+                  expires_ms - now <= 7 * 86400_000 + 300_000 else { throw SpyderPushFailure.invalid }
+        } else if routes != 0 || expires_ms != 0 { throw SpyderPushFailure.invalid }
     }
 }
 

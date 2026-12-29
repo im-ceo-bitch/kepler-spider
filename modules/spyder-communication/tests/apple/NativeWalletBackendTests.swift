@@ -218,6 +218,9 @@ private actor HostDouble {
             precondition((p["plan"] as? [String: Any])?["peer"] as? String == "transport-remote"); value = NSNull()
         case "mark_read": precondition(p["id"] as? String == "in"); value = NSNull()
         case "changes": preconditionFailure("Backend polled the native journal")
+        case "mailbox_wake":
+            precondition(p.count == 1)
+            value = NSNull()
         case "network_reconnected":
             while holdRecovery { try await Task.sleep(for: .milliseconds(5)) }
             value = NSNull()
@@ -763,9 +766,16 @@ private actor HostDouble {
         moving.retryKnownContacts(immediately: true)
         do { try await moving.recoverNetwork(); preconditionFailure("Offline recovery") }
         catch SpyderMessengerCutoverPolicy.Failure.unavailable {}
+        do { try await moving.wakeMailbox(); preconditionFailure("Offline mailbox wake") }
+        catch SpyderMessengerCutoverPolicy.Failure.unavailable {}
         let offlineTrace = await radio.commands
+        precondition(!offlineTrace.contains("mailbox_wake"))
         precondition(!offlineTrace.contains("network_reconnected") && !offlineTrace.contains("message_requests"))
         moving.updateNetworkPath(offline: false)
+        try await moving.wakeMailbox()
+        let mailboxTrace = await radio.commands
+        precondition(mailboxTrace == offlineTrace + ["mailbox_wake"])
+        precondition(handoff.calls == 0)
         await radio.suspendRecovery(true)
         let oldWake = Task { try await moving.recoverNetwork() }
         try await radio.waitForRecovery()

@@ -94,6 +94,12 @@ private actor Endpoint {
     }
 
     @MainActor static func main() async throws {
+        if CommandLine.arguments.dropFirst().first == "--worker-alert" {
+            let data = FileHandle.standardInput.readDataToEndOfFile()
+            guard let event = try JSONSerialization.jsonObject(with: data) as? [String:Any],
+                  SpyderPushOpen.accepts(event) else { throw SpyderPushFailure.invalid }
+            return
+        }
         if CommandLine.arguments.count > 1 { try crossCheck(CommandLine.arguments); return }
         routing()
         let grant = SpyderPushGrant(version: 1, owner: owner, secret: String(repeating: "f", count: 64),

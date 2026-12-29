@@ -3,6 +3,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from contextlib import closing
 import json
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -32,6 +33,8 @@ class Delivery04(unittest.TestCase):
             api.initialize(db, mail, 'https://push.example.org', 'sandbox')
             api.issue(db, dict(owner='9' * 64, mailboxes=[box, '2' * 64]), grant)
             secret = api.read_private(grant)['secret']
+            worker = (ROOT/'modules/spyder-communication/src/bin/spyder-push.rs').read_text()
+            payload = re.search(r'const PAYLOAD:\s*&str\s*=\s*r#"(.*?)"#;', worker).group(1)
             for mode in [5, 6]:
                 program = base / 'driver'
                 sources = [CHAT / ('Spyder'+name+'.swift') for name in
@@ -40,6 +43,7 @@ class Delivery04(unittest.TestCase):
                                 *sources, ROOT / 'ci/tests/spyder_delivery04_driver.swift', '-o', program],
                                check=True, timeout=100)
                 self.assertIn('PASS notification', subprocess.check_output([program], text=True, timeout=15))
+                subprocess.run([program, '--worker-alert'], input=payload.encode(), check=True, timeout=10)
             for seq in [1, 2, 3]:
                 command = [program, grant, str(seq)]
                 request = subprocess.check_output(command, timeout=10)
@@ -52,11 +56,14 @@ class Delivery04(unittest.TestCase):
         app = (ROOT/'Console/ConsoleApp.swift').read_text()
         root = (ROOT/'Console/Features/Onboarding/SpyderIdentityOnlyRootView.swift').read_text()
         delegate = (CHAT/'SpyderPushAppDelegate.swift').read_text()
-        for check in ['SpyderPathChanges.events()', 'recoverConnection(for: ticket', 'isCurrentIdentity(ticket, active:']:
+        for check in ['SpyderPathChanges.events()', 'requestNetworkRecovery(for: ticket', 'consumeMailboxWake(for: ticket', 'isCurrentIdentity(ticket, active:']:
             self.assertIn(check, app)
         for check in ['canOpenNotification(ticket)', 'pending.take(', 'inboxOpen = UUID()', 'externalInvite.hold()']:
             self.assertIn(check, root)
         for check in ['UNNotificationDefaultActionIdentifier', 'SpyderPushOpen.accepts(', 'SpyderInboxWake.pending.receive()']:
             self.assertIn(check, delegate)
+        self.assertNotIn('recoverConnection(for: ticket', root)
+        self.assertIn('pending.hasTap()', (ROOT/'Console/Features/Chats/SpyderCandidateChatsRoot.swift').read_text())
+        self.assertIn('provider.wakeMailbox()', (CHAT/'SpyderChatService.swift').read_text())
         for forbidden in ['payload["peer"]', 'payload["url"]', 'payload["name"]', 'markRead(', 'sendMessage(']:
             self.assertNotIn(forbidden, delegate)

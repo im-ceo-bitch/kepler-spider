@@ -79,16 +79,41 @@ struct SpyderPathChanges {
 
 struct SpyderPushOpen {
     static let preference = "spyder.messenger.push.optin.v2"
+    // Presentation, mailbox reads and navigation are independent. Keep only
+    // timestamps, never notification bodies or an unverified contact ID.
     private var requested: Date?
+    private var wake: Date?
+    private var recent: [(stamp: Date, time: Date)] = []
+    private static func valid(_ time: Date?, _ now: Date) -> Bool {
+        guard let time else { return false }
+        return (0..<120).contains(now.timeIntervalSince(time))
+    }
+    func hasTap(at now: Date = Date()) -> Bool { Self.valid(requested, now) }
+
+    // iOS may report the same alert at presentation and again on a user tap.
+    // A repeated tap must still be able to open the inbox, independently of I/O.
+    @discardableResult mutating func signal(delivered: Date, at now: Date = Date()) -> Bool {
+        recent.removeAll { !Self.valid($0.time, now) }
+        guard !recent.contains(where: { $0.stamp == delivered }) else { return false }
+        if recent.count == 16 { recent.removeFirst() }
+        recent.append((delivered, now))
+        wake = now
+        return true
+    }
     mutating func receive(at date: Date = Date()) { requested = date }
-    mutating func clear() { requested = nil }
+    mutating func clearTap() { requested = nil }
+    mutating func clear() { self = Self() }
+
+    mutating func takeWake(ready: @autoclosure () -> Bool, at now: Date = Date()) -> Bool {
+        guard Self.valid(wake, now) else { wake = nil; return false }
+        guard ready() else { return false }
+        wake = nil
+        return true
+    }
     mutating func take(allowed: Bool, ready: Bool, at now: Date = Date()) -> Bool {
-        guard allowed, let requested, (0..<120).contains(now.timeIntervalSince(requested)) else {
-            clear()
-            return false
-        }
+        guard allowed, hasTap(at: now) else { clearTap(); return false }
         guard ready else { return false }
-        clear()
+        clearTap()
         return true
     }
     /// A generic APNs wake can be a receipt or any of several mailboxes.
@@ -103,4 +128,38 @@ struct SpyderPushOpen {
               alert["title"] == nil || alert["title"] == "Spider Messenger" else { return false }
         return alert["loc-key"] == "SPIDER_PUSH_GENERIC_BODY"
     }
+}
+
+/// A missing APNs callback has no server receipt to schedule against. Retry
+/// separately, with a bounded interval. A working subscription uses its lease.
+struct SpyderPushCadence {
+    private var callbacks = 0
+    mutating func requested() { callbacks = min(6, callbacks + 1) }
+    mutating func reset() { callbacks = 0 }
+    func delay(enabled: Bool, token: Bool, server: TimeInterval?) -> TimeInterval? {
+        guard enabled && !token else { return server }
+        let next = [15.0, 15, 30, 60, 120, 240, 300][callbacks]
+        return max(next, server ?? 0)
+    }
+}
+
+/// Only the waiting interval is replaced. A lease update must never cancel
+/// itself by changing state, nor execute in a later wallet session.
+@MainActor final class SpyderPushTimer {
+    typealias Pause = @Sendable (Duration) async throws -> Void
+    private let sleep: Pause
+    private var timer: Task<Void, Never>?
+    init(sleep: @escaping Pause = { try await Task.sleep(for: $0) }) { self.sleep = sleep }
+    func cancel() { timer?.cancel(); timer = nil }
+    func arm(after delay: TimeInterval?, perform: @escaping @MainActor () async -> Void) {
+        cancel()
+        guard let delay, delay.isFinite, delay > 0 else { return }
+        timer = Task { [weak self, sleep] in
+            do { try await sleep(.seconds(min(delay, 21600))) } catch { return }
+            guard !Task.isCancelled, let self else { return }
+            self.timer = nil
+            await perform()
+        }
+    }
+    deinit { timer?.cancel() }
 }

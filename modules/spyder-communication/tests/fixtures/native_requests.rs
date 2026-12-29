@@ -606,6 +606,7 @@ fn checkpoint_refresh_drops_activity_and_requires_fresh_routes() {
         assert_eq!(alice.invoke(denied)["ok"], false, "stale {}", denied["op"]);
     }
     assert_eq!(alice.invoke(&json!({"op":"network_reconnected"}))["ok"], false);
+    assert_eq!(alice.invoke(&json!({"op":"mailbox_wake"}))["ok"], false);
     alice.call(json!({"op":"update_chain","evidence":[],"snapshot":registry.snapshot()}));
     alice.call(owner);
     assert_eq!(alice.invoke(&send)["ok"], false, "local enrollment is insufficient");
@@ -688,6 +689,7 @@ fn revoke_active_contact(recovery: bool) {
     for attempt in [
         json!({"op":"install_local","identity":a.id(),"signed":old}),
         json!({"op":"network_reconnected"}),
+        json!({"op":"mailbox_wake"}),
         json!({"op":"send","peer":b.peer(),"text":"Привет","client_id":"ab".repeat(16)}),
     ] {
         assert_eq!(alice.invoke(&attempt)["ok"], false, "revoked sender {}", attempt["op"]);
@@ -875,6 +877,7 @@ fn stalled_prekey(late: bool) {
 #[derive(Clone, Copy, Debug)]
 enum DirectHint {
     Absent,
+    Locked,
     Refused,
     Stalled,
     SilentStream,
@@ -885,6 +888,11 @@ enum DirectHint {
 #[tokio::test(flavor="multi_thread",worker_threads=2)]
 async fn mailbox_wake_fetches_committed_ciphertext_without_faking_a_receipt() {
     mailbox_roundtrip(DirectHint::Absent).await;
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn sealed_mailbox_delivers_after_receiver_shutdown_without_a_second_hint() {
+    mailbox_roundtrip(DirectHint::Locked).await;
 }
 
 #[tokio::test(flavor="multi_thread",worker_threads=2)]
@@ -983,6 +991,8 @@ async fn mailbox_roundtrip(hint: DirectHint) {
         "read":[{"relay":relay,"read":hex::encode(*caps.read)}],"write":[]
     }}));
     assert_eq!(next(),"empty");
+    // During lock the recipient host and keys are entirely out of service.
+    let parked = if matches!(hint, DirectHint::Locked) { drop(boris); None } else { Some(boris) };
     let mut alice = Host::open(&registry,&a);
     alice.call(json!({"op":"install_peer","name":b.name,"identity":b.id(),"signed":b.signed(&registry)}));
     alice.call(json!({"op":"import_mailbox_plan","plan":{
@@ -1007,7 +1017,7 @@ async fn mailbox_roundtrip(hint: DirectHint) {
             stream = Some(direct);
             None
         }
-        DirectHint::Absent => None,
+        DirectHint::Absent | DirectHint::Locked => None,
         DirectHint::Refused | DirectHint::Stalled => {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             listener.set_nonblocking(true).unwrap();
@@ -1090,8 +1100,17 @@ async fn mailbox_roundtrip(hint: DirectHint) {
     drop(alice);
 
     let incoming = json!({"op":"history_local","handle":rows[0]["handle"],"limit":8});
-    assert_eq!(boris.call(incoming.clone())["items"].as_array().unwrap().len(),1);
-    boris.call(json!({"op":"network_reconnected"}));
+    let mut boris = match parked {
+        Some(mut host) => {
+            assert_eq!(host.call(incoming.clone())["items"].as_array().unwrap().len(),1);
+            if matches!(hint, DirectHint::Absent) {
+                assert_eq!(host.invoke(&json!({"op":"mailbox_wake","peer":a.peer()}))["ok"], false);
+                assert_eq!(host.call(json!({"op":"mailbox_wake"})), Value::Null);
+            } else { host.call(json!({"op":"network_reconnected"})); }
+            host
+        }
+        None => Host::open(&registry, &b),
+    };
     assert_eq!(next(),"fetched");
     assert_eq!(next(),"deleted");
     let received=boris.call(incoming.clone());

@@ -10,6 +10,11 @@ extension Notification.Name {
 
 @MainActor enum SpyderInboxWake {
     static var pending = SpyderPushOpen()
+    private static var visible: Set<UUID> = []
+    static func showingChats(_ value: Bool, scene: UUID) {
+        if value { visible.insert(scene) } else { visible.remove(scene) }
+    }
+    static var chatsVisible: Bool { !visible.isEmpty }
 }
 
 /// No sender, text, link, peer, token or action is accepted as routing authority.
@@ -32,21 +37,29 @@ final class SpyderPushAppDelegate: NSObject, UIApplicationDelegate, UNUserNotifi
                                             willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         let payload = notification.request.content.userInfo
         guard payload["spyder_event"] as? String == "messenger_v2" else { return [.banner, .sound, .badge] }
-        guard SpyderPushOpen.accepts(payload) else { return [] }
+        guard notification.request.trigger is UNPushNotificationTrigger,
+              SpyderPushOpen.accepts(payload) else { return [] }
+        let stamp = notification.date
         return await MainActor.run {
             guard UserDefaults.standard.bool(forKey: SpyderPushOpen.preference) else { return [] }
+            guard SpyderInboxWake.pending.signal(delivered: stamp) else { return [] }
             NotificationCenter.default.post(name: .spyderChatWakeRequested, object: nil)
-            return [.banner]
+            return SpyderInboxWake.chatsVisible ? [] : [.banner]
         }
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+              response.notification.request.trigger is UNPushNotificationTrigger,
               SpyderPushOpen.accepts(response.notification.request.content.userInfo) else { return }
+        let stamp = response.notification.date
         // In-memory handoff also covers launch before SwiftUI subscribes.
         await MainActor.run {
             guard UserDefaults.standard.bool(forKey: SpyderPushOpen.preference) else { return }
             SpyderInboxWake.pending.receive()
+            if SpyderInboxWake.pending.signal(delivered: stamp) {
+                NotificationCenter.default.post(name: .spyderChatWakeRequested, object: nil)
+            }
             NotificationCenter.default.post(name: .spyderChatOpenRequested, object: nil)
         }
     }

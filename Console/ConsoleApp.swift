@@ -98,6 +98,7 @@ import SwiftUI
             .onOpenURL { url in
                 guard url.scheme?.lowercased() == "spyder", url.host?.lowercased() == "contact" else { return }
                 launchMark.end()
+                SpyderInboxWake.pending.clearTap()
                 guard let invite = SpyderIdentityInvite.parse(url.absoluteString) else {
                     externalInvite.discard(.invalid)
                     return
@@ -190,19 +191,18 @@ import SwiftUI
                 }
             }
             .task(id: scenePhase == .active ? desiredCandidateTicket : nil) {
-                guard scenePhase == .active, let ticket = desiredCandidateTicket else { return }
-                spyderChat.synchronizeCandidateSession(ticket)
-                await spyderChat.resumeCandidatePushRegistration()
-                while !Task.isCancelled, walletAccess.isCurrentIdentity(ticket, active: scenePhase == .active) {
-                    do { try await Task.sleep(for: .seconds(20)) } catch { return }
-                    guard !Task.isCancelled, walletAccess.isCurrentIdentity(ticket, active: scenePhase == .active),
-                          !spyderChat.pathUnavailable else { continue }
-                    if spyderChat.pushEnabled && !spyderChat.candidateAPNsTokenReady {
-                        await spyderChat.resumeCandidatePushRegistration()
-                    } else if spyderChat.hasPushGateway {
-                        await spyderChat.syncDelivery()
-                    }
+                guard !Task.isCancelled else { return }
+                guard scenePhase == .active, let ticket = desiredCandidateTicket,
+                      walletAccess.isCurrentIdentity(ticket, active: true) else {
+                    spyderChat.pausePushMaintenance()
+                    return
                 }
+                spyderChat.synchronizeCandidateSession(ticket)
+                await spyderChat.beginPushMaintenance(for: ticket)
+            }
+            .task(id: "mailbox-\(scenePhase == .active)-\(walletAccess.identitySessionEpoch)-\(spyderChat.candidateMessageEpoch ?? -1)-\(spyderChat.pathUnavailable)-\(genesisPending.isEmpty)") {
+                guard !Task.isCancelled, scenePhase == .active, let ticket = desiredCandidateTicket else { return }
+                spyderChat.consumeMailboxWake(for: ticket)
             }
             .task(id: "connectivity-\(scenePhase == .active)-\(walletAccess.identitySessionEpoch)-\(spyderChat.candidateMessageEpoch ?? -1)-\(genesisPending.isEmpty)-\(spyderChat.pathCheck)") {
                 guard scenePhase == .active, let ticket = desiredCandidateTicket else { return }
@@ -218,8 +218,8 @@ import SwiftUI
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .spyderChatWakeRequested)) { _ in
-                guard scenePhase == .active, let ticket = desiredCandidateTicket, spyderChat.canOpenNotification(ticket) else { return }
-                spyderChat.requestNetworkRecovery(for: ticket)
+                guard scenePhase == .active, let ticket = desiredCandidateTicket else { return }
+                spyderChat.consumeMailboxWake(for: ticket)
             }
 #endif
             .onChange(of: walletAccess.unlocked) { _, unlocked in
@@ -235,7 +235,10 @@ import SwiftUI
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { walletAccess.resumeAfterBackground() }
-                else if spyderChat.usesCandidateEvents { spyderChat.cancelNetworkRecovery() }
+                else if spyderChat.usesCandidateEvents {
+                    spyderChat.pausePushMaintenance()
+                    spyderChat.cancelNetworkRecovery()
+                }
                 if phase == .background {
                     launchMark.end()
                     enrollment?.cancel(); enrollment = nil

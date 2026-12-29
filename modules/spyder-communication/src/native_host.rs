@@ -50,6 +50,8 @@ enum Command {
     FollowChain { evidence:Vec<String> },
     ChainHeight {},
     NetworkReconnected {},
+    // A local, authenticated hint only. The APNs payload never reaches Rust.
+    MailboxWake {},
     InstallLocal { signed:SignedBinding, identity:String },
     PrepareSignal { identity_key:String },
     EnsureSession { peer:String, local_name:String },
@@ -98,7 +100,7 @@ fn history_json(items:Vec<crate::messaging::Message>,next:Option<u64>)->Value{
     let items:Vec<_>=items.into_iter().map(|m|json!({"id":m.id,"outgoing":m.outgoing,"text":m.text,"created_ms":m.created_ms,"status":m.status,"local_read":m.local_read,"has_attachment":m.attachment.is_some(),"attachment_info":m.attachment.as_ref().map(|a|json!({"kind":a.kind,"filename":a.filename,"mime":a.mime,"bytes":a.bytes})),"reply_to":m.reply_to,"edit_revision":m.edit_revision,"local_reaction":m.local_reaction,"remote_reaction":m.remote_reaction,"local_reaction_revision":m.local_reaction_revision})).collect();json!({"items":items,"next":next})
 }
 fn peer(s:&str)->R<PeerId>{s.parse().map_err(|_|"invalid peer id".into())}
-/// Coalesce foreground, path and notification signals. A burst gets one
+/// Coalesce each class of wake signals independently. A burst gets one
 /// trailing pass at an absolute deadline, even if new hints keep arriving.
 #[derive(Default)]
 struct NetworkWake {
@@ -139,7 +141,40 @@ fn take_failed_opening(opening: &mut Opening, id: ConnectionId) -> Option<PeerId
     Some(peer)
 }
 
+/// A notification has no authority to reset direct connection backoff, replay
+/// the outbox, install routes, or mark a chat read. A restored contact can
+/// join an existing sweep without waiting for another network transition.
+#[derive(Default)]
+struct InboxSweep {
+    wake: NetworkWake,
+    queue: std::collections::VecDeque<PeerId>,
+    queued: HashSet<PeerId>,
+    cursor: usize,
+}
+
+impl InboxSweep {
+    fn enqueue(&mut self, peer: PeerId) {
+        if self.queued.insert(peer) { self.queue.push_back(peer); }
+    }
+
+    fn schedule(&mut self, mut peers: Vec<PeerId>) {
+        if peers.is_empty() { return; }
+        peers.sort_unstable();
+        let offset = self.cursor % peers.len();
+        peers.rotate_left(offset);
+        self.cursor = (offset + 1) % peers.len();
+        for peer in peers { self.enqueue(peer); }
+    }
+
+    fn pop(&mut self) -> Option<PeerId> {
+        let peer = self.queue.pop_front()?;
+        self.queued.remove(&peer);
+        Some(peer)
+    }
+}
+
 struct Host { activity:HashMap<PeerId,((u64,u64),(u64,u64))>, engine:Engine, peers:HashSet<PeerId>, max_age_ms:u64,max_future_ms:u64,min_height:u64, revisions:Revisions, local_signed:Option<SignedBinding>, pending_prekeys:HashMap<OutboundRequestId,PeerId>, failed_prekeys:HashSet<PeerId>, calls:call_host::HostCalls, call_clock:Instant, dispatch_cursor:usize,
+    inbox: InboxSweep,
     opening: Opening, wake: NetworkWake, work: std::collections::VecDeque<(PeerId, bool)>,
 }
 impl Host {
@@ -155,6 +190,7 @@ impl Host {
         self.failed_prekeys.clear();
         self.opening.clear();
         self.work.clear();
+        self.inbox = InboxSweep::default();
         self.dispatch_cursor = 0;
         self.wake = NetworkWake::default();
         self.calls.take_events();
@@ -171,8 +207,8 @@ impl Host {
 
     fn recovered_peer(&mut self, peer: PeerId, now_ms: u64) {
         if self.peers.insert(peer) {
-            // The app may have reported foreground before directory restore.
-            // Leave time for addresses to arrive before the first timer pass.
+            // A startup wake can precede an authenticated directory result.
+            self.inbox.enqueue(peer);
             let _ = self.engine.wake_pending(peer, now_ms);
         }
     }
@@ -204,6 +240,24 @@ impl Host {
             Err(error) => Err(error),
         };
         if result.is_err() { self.failed_prekeys.insert(peer); }
+    }
+
+    fn schedule_inbox(&mut self) {
+        self.engine.wake_mailboxes();
+        self.inbox.schedule(self.peers.iter().copied().collect());
+    }
+
+    fn drive_inbox(&mut self) {
+        let policy = self.policy();
+        if self.engine.check_network_owner(policy).is_err() {
+            self.expire_owner(policy);
+            self.inbox = InboxSweep::default();
+            return;
+        }
+        for _ in 0..8 {
+            let Some(peer) = self.inbox.pop() else { break };
+            let _ = self.engine.fetch_mailboxes(peer, now());
+        }
     }
 
     fn schedule_delivery(&mut self, wake: bool) {
@@ -276,6 +330,11 @@ impl Host {
                 json!(height)
             }
             Command::ChainHeight {}=>json!(self.engine.chain_height()),
+            Command::MailboxWake {} => {
+                self.engine.check_network_owner(policy)?;
+                if self.inbox.wake.signal(Instant::now()) { self.schedule_inbox(); }
+                json!(null)
+            }
             Command::NetworkReconnected {} => {
                 self.engine.check_network_owner(policy)?;
                 if self.wake.signal(Instant::now()) { self.schedule_delivery(true); }
@@ -308,7 +367,7 @@ impl Host {
             Command::InstallPeer{name,identity,signed}=>{let p=self.engine.install_named_peer(&name,&identity,&signed,DeviceRole::Wallet,policy)?;self.recovered_peer(p,t);json!(p.to_string())},
             Command::Address{peer:p,address}=>{self.engine.add_direct_address(peer(&p)?,address.parse().map_err(|_|"invalid address")?,t)?;json!(null)},
             Command::ConfigureMailboxes{peer:p,read,write}=>{let p=peer(&p)?;let conversation=self.engine.conversation_handle(p,t)?;if read.len()>3||write.len()>3{return Err("too many mailbox routes".into())}let reads=read.into_iter().map(|r|Ok(crate::mailbox_transport::ReadRoute{relay:peer(&r.relay)?,read:capability(r.read)?,conversation:conversation.clone()})).collect::<R<Vec<_>>>()?;let writes=write.into_iter().map(|r|Ok(crate::mailbox_transport::WriteRoute{relay:peer(&r.relay)?,mailbox:unhex(&r.mailbox,32)?.try_into().map_err(|_|"invalid mailbox")?,write:capability(r.write)?})).collect::<R<Vec<_>>>()?;self.engine.configure_mailboxes(p,reads,writes,t)?;json!(null)},
-            Command::ImportMailboxPlan{plan}=>{let p=peer(&plan.peer)?;self.engine.import_mailbox_plan(p,plan,t)?;json!(null)},
+            Command::ImportMailboxPlan{plan}=>{let p=peer(&plan.peer)?;self.engine.import_mailbox_plan(p,plan,t)?;self.inbox.enqueue(p);json!(null)},
             Command::MailboxAddress{relay,address}=>{self.engine.add_mailbox_address(peer(&relay)?,address.parse().map_err(|_|"invalid address")?)?;json!(null)},
             Command::MessageRequests{known}=>json!(self.engine.message_requests(known,policy)?),
             Command::ResolveRequest{peer:p,handle,decision}=>{
@@ -494,7 +553,7 @@ impl Host {
             self.revisions.flush();
             // Cancel and recompute this single sleep after an event. When
             // idle there is no short polling interval or redundant timer.
-            let deadline = self.engine.network_deadline().into_iter().chain(self.wake.deadline()).min();
+            let deadline = self.engine.network_deadline().into_iter().chain(self.wake.deadline()).chain(self.inbox.wake.deadline()).min();
             tokio::select! {
             _ = async {
                 if let Some(when) = deadline {
@@ -504,6 +563,9 @@ impl Host {
                 let policy = self.policy();
                 self.expire_owner(policy);
                 self.engine.drive_network_deadlines(policy.now_ms);
+                if self.inbox.wake.take(Instant::now()) && self.engine.check_network_owner(self.policy()).is_ok() {
+                    self.schedule_inbox();
+                }
                 if self.wake.take(Instant::now()) && self.engine.check_network_owner(self.policy()).is_ok() {
                     self.schedule_delivery(true);
                 }
@@ -513,6 +575,7 @@ impl Host {
                 let wake = self.wake.take(Instant::now()) && self.engine.check_network_owner(self.policy()).is_ok();
                 self.schedule_delivery(wake);
             },
+            _=std::future::ready(()), if !self.inbox.queue.is_empty()=>{self.drive_inbox();},
             _=std::future::ready(()), if !self.work.is_empty()=>{self.drive_delivery();},
             event=self.engine.poll_network()=>{self.network(event).await;}
         }}
@@ -541,7 +604,7 @@ impl NativeHost {
                     let swarm=transport::build(transport_key).map_err(|_|"transport unavailable")?;
                     let mut engine=Runtime::new(node,Saver{callback,context},swarm,messenger,DurableSignal);
                     engine.configure_direct_network(&config.relay_addresses)?;
-                    Ok::<_,String>(Host{activity:HashMap::new(),engine,peers:HashSet::new(),max_age_ms:config.max_age_ms,max_future_ms:config.max_future_ms,min_height:config.min_height,revisions,local_signed:None,opening:Opening::new(),pending_prekeys:HashMap::new(),failed_prekeys:HashSet::new(),calls:call_host::HostCalls::default(),call_clock:Instant::now(),dispatch_cursor:0,wake:NetworkWake::default(),work:Default::default()})
+                    Ok::<_,String>(Host{activity:HashMap::new(),engine,peers:HashSet::new(),max_age_ms:config.max_age_ms,max_future_ms:config.max_future_ms,min_height:config.min_height,revisions,local_signed:None,opening:Opening::new(),pending_prekeys:HashMap::new(),failed_prekeys:HashSet::new(),calls:call_host::HostCalls::default(),call_clock:Instant::now(),dispatch_cursor:0,inbox:InboxSweep::default(),wake:NetworkWake::default(),work:Default::default()})
                 })?;Ok((rt,host))})();
             match result {Ok((rt,host))=>{if ready.send(Ok(())).is_ok(){rt.block_on(host.run(rx));}},Err(e)=>{let _=ready.send(Err(e));}}
         }).map_err(|_|"worker unavailable")?;
@@ -653,6 +716,21 @@ pub unsafe extern "C" fn spyder_comm_host_close_v1(h:*mut NativeHost){if !h.is_n
             r#"{"op":"resolve_request","peer":"p","handle":"h","decision":"send"}"#,
             r#"{"op":"resolve_request","peer":"p","handle":"h","decision":"accept","verified":true}"#,
         ] { assert!(serde_json::from_str::<Command>(invalid).is_err()); }
+    }
+    #[test]
+    fn notification_pass_is_bounded_fair_and_has_no_recipient_input() {
+        let mut inbox = InboxSweep::default();
+        let mut peers: Vec<_> = (0..128).map(|_| PeerId::random()).collect();
+        peers.sort_unstable();
+        for _ in 0..50 { inbox.schedule(peers.clone()); }
+        assert_eq!(inbox.queue.len(), 128);
+        for peer in &peers { assert_eq!(inbox.pop(), Some(*peer)); }
+        assert!(inbox.queued.is_empty());
+        inbox.schedule(peers.clone());
+        assert_eq!(inbox.pop(), Some(peers[50]));
+        for bad in ["peer", "token", "read", "name", "address", "aps"] {
+            assert!(serde_json::from_value::<Command>(json!({"op":"mailbox_wake", (bad):"a"})).is_err());
+        }
     }
     #[test]
     fn foreground_wakes_have_a_single_trailing_pass() {

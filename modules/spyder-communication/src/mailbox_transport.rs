@@ -112,18 +112,24 @@ impl Fetches{
         self.retry_after.extend(self.pending.keys().copied());
     }
 
+    pub(crate) fn due(&self, route: &ReadRoute) -> bool {
+        let key = (route.relay, mailbox::mailbox_id(&route.read));
+        self.available(key, Instant::now())
+    }
+
+    fn available(&self, key: (PeerId, Digest32), now: Instant) -> bool {
+        self.pending.len() < 32
+            && !self.schedule.get(&key).is_some_and(|d| d.until > now)
+            && !self.pending.values().any(|(p, m, _)| (*p, *m) == key)
+    }
+
     pub fn fetch(&mut self,swarm:&mut Swarm<Behaviour>,route:&ReadRoute)->bool{
         let id = mailbox::mailbox_id(&route.read);
         let key = (route.relay, id);
         let now = Instant::now();
         self.schedule.retain(|_, delay| delay.until > now ||
             (delay.page_head.is_some() && now.saturating_duration_since(delay.until) < FETCH_IDLE));
-        if self.schedule.get(&key).is_some_and(|d| d.until > now)
-            || self.pending.len() >= 32
-            || self.pending.values().any(|(p, m, _)| *p == route.relay && *m == id)
-        {
-            return false;
-        }
+        if !self.available(key, now) { return false; }
         let request=swarm.behaviour_mut().mailboxes.send_request(&route.relay,Request::Fetch{read:*route.read,limit:mailbox::FETCH_LIMIT});self.pending.insert(request,(route.relay,id,route.conversation.clone()));true
     }
     pub fn response(&mut self,remote:PeerId,request:OutboundRequestId,route:&ReadRoute,response:Response)->Result<Vec<Packet>,String>{

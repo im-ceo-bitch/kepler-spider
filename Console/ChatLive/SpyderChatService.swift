@@ -223,6 +223,10 @@ final class SpyderChatStore: ObservableObject {
     @Published private(set) var recoveryFailed = false
     private var recovery = SpyderRecoveryWorker()
     private var pushRecovery = SpyderRecoveryWorker()
+    private var mailboxRecovery = SpyderRecoveryWorker()
+    private var foregroundPush: SpyderIdentitySessionTicket?
+    private var pushCadence = SpyderPushCadence()
+    private let pushTimer = SpyderPushTimer()
     @Published private(set) var subscriptionState: SpyderPushState = .unconfigured
     private lazy var delivery: SpyderPushDelivery = {
         let client = SpyderPushDelivery(build: .bundled(), storage: SpyderPushKeychain())
@@ -255,7 +259,14 @@ final class SpyderChatStore: ObservableObject {
     }
     /// Idempotent: SwiftUI's change handler and startup task can run in either order.
     func synchronizeCandidateSession(_ ticket: SpyderIdentitySessionTicket?) {
+        let previous = candidateLease.ticket
         guard usesCandidateEvents, candidateLease.synchronize(ticket) else { return }
+        // An unbound cold tap can wait for the first authentication only.
+        if previous != nil { SpyderInboxWake.pending.clear() }
+        pausePushMaintenance()
+        pushCadence.reset()
+        mailboxRecovery.cancel()
+        mailboxRecovery = SpyderRecoveryWorker()
         if pathUnavailable { pathUnavailable = false }
         candidateAuthorization = nil
         pushPermissionGeneration = UUID()
@@ -662,8 +673,10 @@ final class SpyderChatStore: ObservableObject {
     /// APNs token is never cached on disk. The app delegate gives us a fresh token.
     func registerPushToken(_ data: Data) async {
         if usesCandidateEvents {
-            guard pushEnabled, (16...128).contains(data.count), let owner = candidateLease.ticket?.identityID,
+            guard pushEnabled, SpyderPushRequest.validToken(data),
+                  let owner = candidateLease.ticket?.identityID,
                   (try? delivery.consented(owner: owner)) == true else { return }
+            pushCadence.reset()
             lastPushToken = data
             candidateAPNsTokenReady = true
             pushStatus = nil
@@ -775,9 +788,9 @@ final class SpyderChatStore: ObservableObject {
 
     func reportPushFailure(_ detail: String) {
         if usesCandidateEvents {
-            guard pushEnabled else { return }
-            candidateAPNsTokenReady = false; lastPushToken = nil
-            delivery.lock()
+            guard pushEnabled, candidateLease.ticket != nil, !candidateAPNsTokenReady else { return }
+            lastPushToken = nil
+            schedulePushMaintenance()
             pushStatus = sidText("Не удалось получить токен APNs. Повтори попытку при подключении.", "Could not obtain an APNs token. Retry when connected.", "APNs tokenini olib bo‘lmadi. Ulangach, qayta urining.")
             return
         }
@@ -800,10 +813,42 @@ final class SpyderChatStore: ObservableObject {
         try delivery.remove(owner: ticket.identityID)
         pushStatus = nil
     }
+    func beginPushMaintenance(for ticket: SpyderIdentitySessionTicket) async {
+        guard !Task.isCancelled, candidateLease.ticket == ticket else { return }
+        foregroundPush = ticket
+        pushTimer.cancel()
+        await resumeCandidatePushRegistration()
+    }
+
+    func pausePushMaintenance() {
+        foregroundPush = nil
+        pushTimer.cancel()
+    }
+
+    private func schedulePushMaintenance() {
+        pushTimer.cancel()
+        guard hasPushGateway, let ticket = foregroundPush, candidateLease.ticket == ticket,
+              !pathUnavailable else { return }
+        let delay = pushCadence.delay(enabled: pushEnabled, token: candidateAPNsTokenReady,
+                                      server: delivery.nextSyncInterval())
+        pushTimer.arm(after: delay) { [weak self] in
+            guard let self, self.foregroundPush == ticket, self.candidateLease.ticket == ticket,
+                  !self.pathUnavailable else { return }
+            if self.pushEnabled && !self.candidateAPNsTokenReady {
+                await self.resumeCandidatePushRegistration()
+            } else {
+                await self.syncDelivery()
+            }
+        }
+    }
+
     func syncDelivery(force: Bool = false) async {
-        guard usesCandidateEvents, let owner = notificationOwner else { return }
-        await delivery.sync(owner: owner, enabled: pushEnabled, token: lastPushToken, force: force)
-        subscriptionState = delivery.state
+        guard usesCandidateEvents, let ticket = candidateLease.ticket else { return }
+        let generation = pushPermissionGeneration
+        await delivery.sync(owner: ticket.identityID, enabled: pushEnabled, token: lastPushToken, force: force)
+        guard ticket == candidateLease.ticket, generation == pushPermissionGeneration else { return }
+        if subscriptionState != delivery.state { subscriptionState = delivery.state }
+        schedulePushMaintenance()
     }
     // Only a previously enabled, owner-bound subscription can resume.
     func resumeCandidatePushRegistration(force: Bool = false) async {
@@ -814,15 +859,17 @@ final class SpyderChatStore: ObservableObject {
         guard !Task.isCancelled, pushEnabled, generation == pushPermissionGeneration, owner == notificationOwner else { return }
         switch settings.authorizationStatus {
         case .authorized, .provisional, .ephemeral:
-            guard (try? delivery.consented(owner: owner)) == true else {
-                // Existing manual pilot subscriptions have no transferable grant.
-                // Do not upload their token or silently enroll a new account.
-                if hasPushGateway, (try? delivery.consented(owner: owner)) == false {
-                    await disablePush()
-                } else { await syncDelivery() }
+            let consent = try? delivery.consented(owner: owner)
+            guard consent == true else {
+                // Distinguish a missing grant from temporarily unavailable storage.
+                if hasPushGateway, consent == false { await disablePush() }
+                else { await syncDelivery() }
                 return
             }
-            UIApplication.shared.registerForRemoteNotifications()
+            if !candidateAPNsTokenReady || force {
+                pushCadence.requested()
+                UIApplication.shared.registerForRemoteNotifications()
+            }
             await syncDelivery(force: force)
         default:
             await disablePush()
@@ -845,7 +892,10 @@ final class SpyderChatStore: ObservableObject {
                 pushEnabled = true
                 UserDefaults.standard.set(true, forKey: SpyderPushOpen.preference)
                 pushStatus = nil
+                pushCadence.reset()
+                pushCadence.requested()
                 UIApplication.shared.registerForRemoteNotifications()
+                schedulePushMaintenance()
             } catch {
                 guard generation == pushPermissionGeneration else { return }
                 pushStatus = sidText("Не удалось включить уведомления. Проверь доступ и повтори попытку.", "Cannot enable notifications. Check access and try again.", "Bildirishnomalar yoqilmadi. Ruxsatni tekshirib qayta urining.")
@@ -878,6 +928,9 @@ final class SpyderChatStore: ObservableObject {
             pushEnabled = false; candidateAPNsTokenReady = false; lastPushToken = nil
             UserDefaults.standard.set(false, forKey: SpyderPushOpen.preference)
             SpyderInboxWake.pending.clear()
+            mailboxRecovery.cancel()
+            pushTimer.cancel()
+            pushCadence.reset()
             UIApplication.shared.unregisterForRemoteNotifications()
             pushStatus = nil
             let center = UNUserNotificationCenter.current()
@@ -1941,13 +1994,32 @@ final class SpyderChatStore: ObservableObject {
     }
     func updateNetworkPath(offline: Bool, for ticket: SpyderIdentitySessionTicket) {
         guard !Task.isCancelled, candidateLease.ticket == ticket else { return }
-        if pathUnavailable != offline { pathUnavailable = offline }
+        if pathUnavailable != offline {
+            pathUnavailable = offline
+            schedulePushMaintenance()
+        }
         if offline { cancelNetworkRecovery() }
         (SpyderMessengerCandidateRegistry.provider as? SpyderNativeWalletBackend)?.updateNetworkPath(offline: offline)
     }
     func cancelNetworkRecovery() {
         recovery.cancel()
         pushRecovery.cancel()
+        mailboxRecovery.cancel()
+    }
+
+    // A generic alert gives permission to check nothing by itself. Defer
+    // until the current identity has a verified session, consent and a path.
+    func consumeMailboxWake(for ticket: SpyderIdentitySessionTicket) {
+        guard !Task.isCancelled, !pathUnavailable, isCandidateReady(for: ticket),
+              let provider = SpyderMessengerCandidateRegistry.provider as? SpyderNativeWalletBackend,
+              SpyderInboxWake.pending.takeWake(ready: canOpenNotification(ticket)) else { return }
+        mailboxRecovery.submit { [weak self, weak provider] in
+            guard let self, let provider, self.canRecover(provider, for: ticket),
+                  self.canOpenNotification(ticket) else { return }
+            // On failure normal authenticated fetches still run. Never turn
+            // a generic push into a send retry, read receipt or direct dial.
+            try? await provider.wakeMailbox()
+        }
     }
     private func canRecover(_ provider: SpyderNativeWalletBackend, for ticket: SpyderIdentitySessionTicket) -> Bool {
         !Task.isCancelled && !pathUnavailable && isCandidateReady(for: ticket) &&

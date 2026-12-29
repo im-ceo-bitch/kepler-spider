@@ -80,6 +80,11 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
         self.fetches.reconnected();
     }
 
+    #[cfg(feature="signal-lab")]
+    pub(crate) fn wake_mailboxes(&mut self) {
+        self.fetches.reconnected();
+    }
+
     pub(crate) fn wake_pending(&mut self, peer: PeerId, now: u64) -> R<()> {
         let (a,b) = self.endpoints(&peer, now)?;
         self.messenger.network_reconnected(&a, &b, now)
@@ -339,7 +344,16 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
     }
     /// Host drives on wakeup/reconnect/timer, at bounded cadence. No global API.
     pub fn fetch_mailboxes(&mut self,peer:PeerId,now:u64)->R<usize>{
-        let(a,b)=self.endpoints(&peer,now)?;if self.messenger.preferences(&a,&b,now)?.blocked{return Ok(0)}self.restore_mailbox_plan(peer,now)?;let mut n=0;
+        let (a, b) = self.endpoints(&peer, now)?;
+        // No encrypted preference read every two seconds for idle contacts.
+        // Check privacy again at dispatch and after any in-flight response.
+        if self.restored_mailboxes.contains(&peer) &&
+            !self.mailboxes.get(&peer).is_some_and(|r| r.read.iter().any(|route| self.fetches.due(route))) {
+            return Ok(0);
+        }
+        if self.messenger.preferences(&a,&b,now)?.blocked { return Ok(0); }
+        self.restore_mailbox_plan(peer,now)?;
+        let mut n=0;
         if let Some(routes)=self.mailboxes.get(&peer){
             for route in &routes.read {if self.fetches.fetch(&mut self.swarm,route){n+=1}}
             if n>0 {routes.refresh(&mut self.swarm);}
@@ -522,6 +536,12 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
                         let Some((owner,route))=route else{self.fetches.failure(request_id);return Ok(None)};
                         let packets=self.fetches.response(peer,request_id,&route,response)?;
                         let (a,b)=self.endpoints(&owner,now)?;
+                        if self.messenger.preferences(&a, &b, now)?.blocked { return Ok(None); }
+                        // An alert can race a snapshot that was still empty.
+                        // Only a previously signalled outstanding read is due.
+                        if packets.is_empty() && self.fetches.due(&route) {
+                            self.fetches.fetch(&mut self.swarm, &route);
+                        }
                         let mut rejected=false;
                         for packet in packets {
                             // Never delete a rejected ciphertext. Independently
