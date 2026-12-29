@@ -10,6 +10,10 @@ use serde_json::{json,Value};
 use spider_chain::{consensus::ValidatorSet,identity::DeviceRole,light_node::{Checkpoint,FreshnessPolicy,LightNode,TrustAnchor}};
 use std::{collections::{HashSet,HashMap},ffi::c_void,path::PathBuf,sync::{mpsc,Mutex,OnceLock},thread,time::{Duration,Instant,SystemTime,UNIX_EPOCH}};
 use zeroize::Zeroizing;
+
+mod revisions;
+pub use revisions::Changed;
+use revisions::Revisions;
 type R<T> = Result<T,String>;
 const MAX_IN:usize=48*1024*1024;
 const MAX_OUT:usize=4*1024*1024;
@@ -111,12 +115,12 @@ impl NetworkWake {
     }
 }
 
-struct Host { activity:HashMap<PeerId,((u64,u64),(u64,u64))>, engine:Engine, peers:HashSet<PeerId>, max_age_ms:u64,max_future_ms:u64,min_height:u64, revision:u64, local_signed:Option<SignedBinding>, pending_prekeys:HashMap<OutboundRequestId,PeerId>, failed_prekeys:HashSet<PeerId>, calls:call_host::HostCalls, call_clock:Instant, dispatch_cursor:usize,
+struct Host { activity:HashMap<PeerId,((u64,u64),(u64,u64))>, engine:Engine, peers:HashSet<PeerId>, max_age_ms:u64,max_future_ms:u64,min_height:u64, revisions:Revisions, local_signed:Option<SignedBinding>, pending_prekeys:HashMap<OutboundRequestId,PeerId>, failed_prekeys:HashSet<PeerId>, calls:call_host::HostCalls, call_clock:Instant, dispatch_cursor:usize,
     wake: NetworkWake, work: std::collections::VecDeque<(PeerId, bool)>,
 }
 impl Host {
     fn policy(&self)->FreshnessPolicy{FreshnessPolicy{now_ms:now(),max_age_ms:self.max_age_ms,max_future_ms:self.max_future_ms,min_height:self.min_height}}
-    fn changed(&mut self){self.revision=self.revision.saturating_add(1);}
+    fn changed(&mut self) { self.revisions.mark(); }
     fn call_now(&self)->u64{self.call_clock.elapsed().as_millis().min(u64::MAX as u128) as u64}
     fn recovered_peer(&mut self, peer: PeerId, now_ms: u64) {
         if self.peers.insert(peer) {
@@ -160,6 +164,7 @@ impl Host {
         if let Some(p)=self.calls.peer(){if self.engine.call_context(p,t).ok().map(|(scope,_)|scope)!=self.calls.current_context(){self.calls.invalidate(EndReason::Failed);}}
     }
     fn incoming(&mut self,p:PeerId,event:Incoming,t:u64){
+        if matches!(&event, Incoming::Duplicate | Incoming::Ignored) { return; }
         // Durable receive already enqueued the authenticated delivery receipt.
         // Try it while the live route is hot, without awaiting the next tick.
         if matches!(&event, Incoming::Content { .. }) { let _ = self.engine.dispatch(p,t); }
@@ -313,17 +318,20 @@ impl Host {
                 self.changed();value
             },
             Command::CallEvents {}=>json!(self.calls.take_events()),
-            Command::Changes {}=>json!(self.revision),
+            Command::Changes {}=>json!(self.revisions.current()),
         };self.check_calls(now());Ok(v)
     }
     async fn network(&mut self,event:SwarmEvent<BehaviourEvent>){
+        self.revisions.transport_progress();
         let policy=self.policy();let t=policy.now_ms;
         match event {
             SwarmEvent::Behaviour(BehaviourEvent::Prekeys(NetworkEvent::Message{peer,message,..}))=>match message{
                 NetworkMessage::Request{request,channel,..}=>{
                     let result=(||->R<Vec<u8>>{
                         self.engine.install_prekey_request(peer,&request.name,&request.signed,policy)?;
+                        // A verified first contact may change message requests.
                         self.peers.insert(peer);
+                        self.changed();
                         let data=self.engine.allocate_prekey(peer,&request,t,|bundle|serde_json::to_vec(&Bundle::from_signal(bundle)?).map_err(signal_err))?;
                         Ok(data)
                     })();
@@ -346,13 +354,28 @@ impl Host {
             SwarmEvent::Behaviour(BehaviourEvent::Prekeys(NetworkEvent::OutboundFailure{request_id,..}))=>{
                 if let Some(p)=self.pending_prekeys.remove(&request_id){self.failed_prekeys.insert(p);}
             },
-            other=>{if let Ok(Some((p,incoming)))=self.engine.process_network(other,t).await{self.incoming(p,incoming,now());}}
+            other => {
+                // A direct ACK may advance Sent without yielding Incoming.
+                // Empty mailbox polls, keepalives and ACKs of control frames
+                // do not change history and must not wake every open chat.
+                let before = self.engine.history_sequence();
+                let result = self.engine.process_network(other, t).await;
+                if let Ok(Some((p, incoming))) = result {
+                    self.incoming(p, incoming, now());
+                } else if self.engine.history_sequence() != before {
+                    self.changed();
+                }
+            }
         }
-        self.changed();
     }
     async fn run(mut self,mut rx:tokio::sync::mpsc::Receiver<Job>){
         let mut tick=tokio::time::interval(Duration::from_secs(2));tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop { while let Some((p,incoming))=self.engine.take_incoming(){self.incoming(p,incoming,now());} tokio::select! {
+        loop {
+            while let Some((p, incoming)) = self.engine.take_incoming() {
+                self.incoming(p, incoming, now());
+            }
+            self.revisions.flush();
+            tokio::select! {
             job=rx.recv()=>{let Some(job)=job else {break};let out=match serde_json::from_slice::<Command>(&job.input){Ok(cmd)=>match self.command(cmd).await {Ok(v)=>json!({"ok":true,"value":v}),Err(_)=>json!({"ok":false,"error":"command rejected"})},Err(_)=>json!({"ok":false,"error":"invalid command"})};let _=job.reply.send(serde_json::to_vec(&out).unwrap_or_else(|_|b"{\"ok\":false}".to_vec()));},
             _=tick.tick()=>{let t=now();self.check_calls(t);let mut expired=false;self.activity.retain(|_,entry|{if entry.0.1!=0&&entry.0.1<=t{entry.0.1=0;expired=true;}if entry.1.1!=0&&entry.1.1<=t{entry.1.1=0;expired=true;}entry.0.0.saturating_add(30_000)>t||entry.1.0.saturating_add(30_000)>t});if expired{self.changed();}
                 let wake = self.wake.take(Instant::now()) && self.engine.check_network_owner(self.policy()).is_ok();
@@ -371,7 +394,7 @@ impl Drop for Lease{fn drop(&mut self){if let Ok(mut g)=leases().lock(){g.remove
 pub struct NativeHost{tx:Option<tokio::sync::mpsc::Sender<Job>>,worker:Option<thread::JoinHandle<()>>}
 impl Drop for NativeHost {fn drop(&mut self){self.tx.take();if let Some(w)=self.worker.take(){let _=w.join();}}}
 impl NativeHost {
-    fn start(config:Config, key:Zeroizing<[u8;32]>, transport_key:Zeroizing<Vec<u8>>, callback:Persist, context:usize)->R<Self>{
+    fn start(config:Config, key:Zeroizing<[u8;32]>, transport_key:Zeroizing<Vec<u8>>, callback:Persist, context:usize, revisions:Revisions)->R<Self>{
         if config.max_age_ms==0||config.max_age_ms>24*60*60*1000||config.max_future_ms>60_000||config.checkpoint.as_ref().map_or(0,|c|c.height)<config.min_height{return Err("invalid trust policy".into())}
         let lease=Lease::take(&config.database)?;
         let (tx,rx)=tokio::sync::mpsc::channel(8);let (ready,started)=mpsc::sync_channel(1);
@@ -384,7 +407,7 @@ impl NativeHost {
                     let store=Store::open(&_lease.0,key)?;
                     let mut engine=Runtime::new(node,Saver{callback,context},swarm,Messenger::new(store),DurableSignal);
                     engine.configure_direct_network(&config.relay_addresses)?;
-                    Ok::<_,String>(Host{activity:HashMap::new(),engine,peers:HashSet::new(),max_age_ms:config.max_age_ms,max_future_ms:config.max_future_ms,min_height:config.min_height,revision:0,local_signed:None,pending_prekeys:HashMap::new(),failed_prekeys:HashSet::new(),calls:call_host::HostCalls::default(),call_clock:Instant::now(),dispatch_cursor:0,wake:NetworkWake::default(),work:Default::default()})
+                    Ok::<_,String>(Host{activity:HashMap::new(),engine,peers:HashSet::new(),max_age_ms:config.max_age_ms,max_future_ms:config.max_future_ms,min_height:config.min_height,revisions,local_signed:None,pending_prekeys:HashMap::new(),failed_prekeys:HashSet::new(),calls:call_host::HostCalls::default(),call_clock:Instant::now(),dispatch_cursor:0,wake:NetworkWake::default(),work:Default::default()})
                 })?;Ok((rt,host))})();
             match result {Ok((rt,host))=>{if ready.send(Ok(())).is_ok(){rt.block_on(host.run(rx));}},Err(e)=>{let _=ready.send(Err(e));}}
         }).map_err(|_|"worker unavailable")?;
@@ -418,8 +441,48 @@ pub unsafe extern "C" fn spyder_comm_generate_keys_v1(out:*mut u8,cap:usize)->is
 /// checkpoint context must remain live through close. Input/output disjoint.
 #[no_mangle]
 pub unsafe extern "C" fn spyder_comm_host_open_v1(config:*const u8,len:usize,key:*const u8,transport:*const u8,transport_len:usize,persist:Option<Persist>,context:*mut c_void)->*mut NativeHost{
-    if config.is_null()||len==0||len>MAX_CONFIG||key.is_null()||transport.is_null()||transport_len==0||transport_len>512{return std::ptr::null_mut()}
-    std::panic::catch_unwind(||{let Some(callback)=persist else{return std::ptr::null_mut()};let Ok(c)=serde_json::from_slice(unsafe{std::slice::from_raw_parts(config,len)})else{return std::ptr::null_mut()};let mut k=Zeroizing::new([0u8;32]);k.copy_from_slice(unsafe{std::slice::from_raw_parts(key,32)});let tk=Zeroizing::new(unsafe{std::slice::from_raw_parts(transport,transport_len)}.to_vec());NativeHost::start(c,k,tk,callback,context as usize).map(|h|Box::into_raw(Box::new(h))).unwrap_or(std::ptr::null_mut())}).unwrap_or(std::ptr::null_mut())
+    unsafe { open_host(config, len, key, transport, transport_len, persist, context, Revisions::default()) }
+}
+
+/// Open one host with its own non-reentrant, revision-only observer.
+///
+/// # Safety
+/// Same input and checkpoint lifetime requirements as spyder_comm_host_open_v1.
+/// The event callback and context must be thread-safe and valid until close
+/// returns. The callback must not unwind, block or call back into the host.
+#[no_mangle]
+pub unsafe extern "C" fn spyder_comm_host_open_with_events_v1(
+    config: *const u8, len: usize, key: *const u8, transport: *const u8,
+    transport_len: usize, persist: Option<Persist>, context: *mut c_void,
+    changed: Option<Changed>, event_context: *mut c_void,
+) -> *mut NativeHost {
+    let Some(callback) = changed else { return std::ptr::null_mut() };
+    if event_context.is_null() { return std::ptr::null_mut(); }
+    let revisions = unsafe { Revisions::observed(callback, event_context) };
+    unsafe { open_host(config, len, key, transport, transport_len, persist, context, revisions) }
+}
+
+unsafe fn open_host(
+    config: *const u8, len: usize, key: *const u8, transport: *const u8,
+    transport_len: usize, persist: Option<Persist>, context: *mut c_void, revisions: Revisions,
+) -> *mut NativeHost {
+    if config.is_null() || len == 0 || len > MAX_CONFIG || key.is_null()
+        || transport.is_null() || transport_len == 0 || transport_len > 512
+    {
+        return std::ptr::null_mut();
+    }
+    std::panic::catch_unwind(|| {
+        let Some(callback) = persist else { return std::ptr::null_mut() };
+        let Ok(c) = serde_json::from_slice(unsafe { std::slice::from_raw_parts(config, len) }) else {
+            return std::ptr::null_mut();
+        };
+        let mut k = Zeroizing::new([0u8; 32]);
+        k.copy_from_slice(unsafe { std::slice::from_raw_parts(key, 32) });
+        let tk = Zeroizing::new(unsafe { std::slice::from_raw_parts(transport, transport_len) }.to_vec());
+        NativeHost::start(c, k, tk, callback, context as usize, revisions)
+            .map(|h| Box::into_raw(Box::new(h)))
+            .unwrap_or(std::ptr::null_mut())
+    }).unwrap_or(std::ptr::null_mut())
 }
 /// Fixed output capacity required BEFORE executing a potentially mutating
 /// command. Never re-run a mutation merely to obtain a larger response.

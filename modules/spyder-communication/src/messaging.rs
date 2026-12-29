@@ -209,6 +209,10 @@ impl HistoryRevisions {
 pub struct Messenger {store:Store, history_revisions:HistoryRevisions}
 impl Messenger {
     pub fn new(store:Store)->Self{Self{store,history_revisions:HistoryRevisions::default()}}
+    #[cfg(all(feature = "transport", feature = "signal-lab"))]
+    pub(crate) fn history_sequence(&self) -> u64 {
+        self.history_revisions.sequence
+    }
     pub(crate) fn history_version(&self, handle:&str)->u64 {
         self.history_revisions.version(handle)
     }

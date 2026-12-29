@@ -16,13 +16,73 @@ public final class SpyderNativeHost: @unchecked Sendable {
         let box = Unmanaged<PersistBox>.fromOpaque(context).takeUnretainedValue()
         do { try box.save(Data(bytes: bytes, count: length)); return 1 } catch { return 0 }
     }
+    // This box is the only object the Rust event callback borrows. It owns
+    // neither the native host nor the UI. Never take the bridge queue or call
+    // a continuation under the lock (termination may run synchronously).
+    private final class RevisionSource: @unchecked Sendable {
+        private let lock = NSLock()
+        private var listeners: [UUID: AsyncStream<UInt64>.Continuation] = [:]
+        private var closed = false
+
+        func subscribe() -> AsyncStream<UInt64> {
+            let id = UUID()
+            let (stream, continuation) = AsyncStream<UInt64>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            continuation.onTermination = { [weak self] _ in self?.remove(id) }
+            lock.lock()
+            let finished = closed
+            if !finished { listeners[id] = continuation }
+            lock.unlock()
+            if finished { continuation.finish() }
+            return stream
+        }
+
+        private func remove(_ id: UUID) {
+            lock.lock()
+            listeners[id] = nil
+            lock.unlock()
+        }
+
+        func publish(_ revision: UInt64) {
+            lock.lock()
+            let targets = listeners.values
+            lock.unlock()
+            for target in targets { target.yield(revision) }
+        }
+
+        func finish() {
+            lock.lock()
+            closed = true
+            let targets = listeners.values
+            listeners.removeAll()
+            lock.unlock()
+            for target in targets { target.finish() }
+        }
+    }
+
+    private let source = RevisionSource()
+    private static let changed: @convention(c) (UnsafeMutableRawPointer?, UInt64) -> Void = { context, revision in
+        guard let context else { return }
+        Unmanaged<RevisionSource>.fromOpaque(context).takeUnretainedValue().publish(revision)
+    }
+
+    func revisions() -> AsyncStream<UInt64> { source.subscribe() }
+
     private let queue = DispatchQueue(label: "com.spyder.messenger.native")
     // Only the serial queue may access the pointer, except deinit, which
     // cannot overlap a queued operation because closures retain self.
     private var handle: OpaquePointer?
     private let checkpoint: PersistBox
     private init(checkpoint: PersistBox) { self.checkpoint = checkpoint }
-    deinit { if let handle { spyder_comm_host_close_v1(handle) } }
+    // Rust joins the worker before returning. Both borrowed callback contexts
+    // must stay alive through that join, even during the final release.
+    private func shutdown() {
+        source.finish()
+        if let handle {
+            withExtendedLifetime((checkpoint, source)) { spyder_comm_host_close_v1(handle) }
+            self.handle = nil
+        }
+    }
+    deinit { shutdown() }
 
     /// The callback runs synchronously on the Rust worker. It must use trusted
     /// rollback-checked storage, and must never call the bridge recursively.
@@ -37,10 +97,11 @@ public final class SpyderNativeHost: @unchecked Sendable {
                 host.handle = config.withUnsafeBytes { c in
                     storageKey.withUnsafeBytes { k in
                         transportKey.withUnsafeBytes { t in
-                            spyder_comm_host_open_v1(c.bindMemory(to: UInt8.self).baseAddress, c.count,
+                            spyder_comm_host_open_with_events_v1(c.bindMemory(to: UInt8.self).baseAddress, c.count,
                                 k.bindMemory(to: UInt8.self).baseAddress,
                                 t.bindMemory(to: UInt8.self).baseAddress, t.count,
-                                Self.persist, Unmanaged.passUnretained(host.checkpoint).toOpaque())
+                                Self.persist, Unmanaged.passUnretained(host.checkpoint).toOpaque(),
+                                Self.changed, Unmanaged.passUnretained(host.source).toOpaque())
                         }
                     }
                 }
@@ -97,7 +158,7 @@ public final class SpyderNativeHost: @unchecked Sendable {
     public func close() async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             queue.async { [self] in
-                if let handle { spyder_comm_host_close_v1(handle); self.handle = nil }
+                shutdown()
                 continuation.resume()
             }
         }

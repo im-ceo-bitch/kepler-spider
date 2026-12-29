@@ -6,12 +6,12 @@ use rand09::TryRngCore as _;
 use serde_json::{json, Value};
 use spider_chain::identity::commitment::NAME_CHAIN_ID;
 use spyder_communication::native_host::{
-    spyder_comm_host_close_v1, spyder_comm_host_command_v1, spyder_comm_host_open_v1, NativeHost,
+    spyder_comm_host_close_v1, spyder_comm_host_command_v1, spyder_comm_host_open_with_events_v1, NativeHost,
 };
 use std::{
     ffi::c_void,
     net::UdpSocket,
-    sync::Mutex,
+    sync::{mpsc, Arc, Mutex},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -186,7 +186,16 @@ unsafe extern "C" fn persist(context: *mut c_void, data: *const u8, len: usize) 
     1
 }
 
+unsafe extern "C" fn changed(context: *mut c_void, revision: u64) {
+    // The worker must never wait for a consumer.
+    let tx = unsafe { &*context.cast::<mpsc::SyncSender<u64>>() };
+    let _ = tx.try_send(revision);
+}
+
 struct Host<'a> {
+    // Stable allocation retained until Drop joins the worker, even if Host moves.
+    _observer: Arc<mpsc::SyncSender<u64>>,
+    changes: mpsc::Receiver<u64>,
     host: *mut NativeHost,
     device: &'a Device,
     buffer: Vec<u8>,
@@ -208,8 +217,10 @@ impl<'a> Host<'a> {
         }))
         .unwrap();
         let transport = device.transport.to_protobuf_encoding().unwrap();
+        let (tx, changes) = mpsc::sync_channel(1);
+        let observer = Arc::new(tx);
         let host = unsafe {
-            spyder_comm_host_open_v1(
+            spyder_comm_host_open_with_events_v1(
                 config.as_ptr(),
                 config.len(),
                 device.database_key.as_ptr(),
@@ -217,10 +228,14 @@ impl<'a> Host<'a> {
                 transport.len(),
                 Some(persist),
                 std::ptr::from_ref(&device.checkpoint).cast_mut().cast(),
+                Some(changed),
+                Arc::as_ptr(&observer).cast_mut().cast(),
             )
         };
         assert!(!host.is_null());
         let mut h = Self {
+            _observer: observer,
+            changes,
             host,
             device,
             buffer: vec![0; 4 * 1024 * 1024],
@@ -318,6 +333,8 @@ fn first_delivery<'a>(registry: &'a Names, a: &'a Device, b: &'a Device) -> Deli
         json!([]),
         "a prekey is not a message"
     );
+    // Drain any prior enrollment update before sending the first message.
+    while boris.changes.try_recv().is_ok() {}
     let send = json!({"op":"send","peer":peer,"text":"Привет!","client_id":"01".repeat(16)});
     let receipt = alice.call(send.clone());
     assert_eq!(receipt["committed"], true);
@@ -326,9 +343,10 @@ fn first_delivery<'a>(registry: &'a Names, a: &'a Device, b: &'a Device) -> Deli
         receipt,
         "a retry must preserve the original event"
     );
-    let rows = boris.wait(requests.clone(), |v| {
-        v.as_array().is_some_and(|rows| !rows.is_empty())
-    });
+    // No timer or polling. The first receiver callback must observe the
+    // committed message through a fresh journal read.
+    boris.changes.recv_timeout(Duration::from_secs(20)).expect("incoming message callback");
+    let rows = boris.call(requests.clone());
     assert_eq!(rows.as_array().unwrap().len(), 1);
     let handle = &rows[0]["handle"];
     assert!(!handle.as_str().unwrap().is_empty());

@@ -5,6 +5,9 @@ import Foundation
 struct SpyderNativeCommandChannel: Sendable {
     let command: @Sendable (Data) async throws -> Data
     let close: @Sendable () async -> Void
+    /// Synchronously subscribe before taking the initial snapshot. Revisions
+    /// only invalidate locally stored data, they never acknowledge delivery.
+    let changes: @Sendable () -> AsyncStream<UInt64>
 }
 
 /// Public hints from independent untrusted directory mirrors. Rust independently
@@ -116,7 +119,6 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
     private var closed = false
     private var watchers: [UUID: AsyncStream<Void>.Continuation] = [:]
     private var watcherTask: Task<Void, Never>?
-    private var revision: UInt64?
     #if SPYDER_MESSENGER_V2 && SPYDER_MESSENGER_CALLS
     private var foregroundCalls: SpyderForegroundCalls?
     // One consumer of the native call event stream, tied to this unlock epoch.
@@ -928,21 +930,21 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
         let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         watchers[token] = continuation
         continuation.onTermination = { [weak self] _ in Task { @MainActor in self?.removeWatcher(token) } }
-        continuation.yield(())
         if watcherTask == nil {
-            // Local ABI revision polling only, not HTTP polling. A native event
-            // callback can replace this without changing the Wallet contract.
+            // Install the subscription before yielding the initial refresh.
+            // A concurrent commit is either in that snapshot or buffered here.
+            let revisions = channel.changes()
             watcherTask = Task { [weak self] in
-                while !Task.isCancelled {
-                    do { try await Task.sleep(for: .milliseconds(350)) } catch { break }
-                    guard let self, !self.closed else { break }
-                    do {
-                        let revision: UInt64 = try await self.call(["op":"changes"])
-                        if self.revision != revision { self.revision = revision; self.notify() }
-                    } catch { if self.closed || Task.isCancelled { break } }
+                var latest: UInt64?
+                for await revision in revisions {
+                    guard !Task.isCancelled, let self, !self.closed else { return }
+                    guard latest != revision else { continue }
+                    latest = revision
+                    self.notify()
                 }
             }
         }
+        continuation.yield(())
         return stream
     }
     private func removeWatcher(_ token: UUID) {

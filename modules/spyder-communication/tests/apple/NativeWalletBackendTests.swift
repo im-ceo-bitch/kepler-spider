@@ -1,6 +1,26 @@
 import Foundation
 
+// The channel must subscribe synchronously. The host can publish before the
+// first consumer resumes, including between changes() and its initial read.
+private final class RevisionSource: @unchecked Sendable {
+    private let lock = NSLock()
+    private var streams: [AsyncStream<UInt64>.Continuation] = []
+
+    func subscribe() -> AsyncStream<UInt64> {
+        let (stream, writer) = AsyncStream<UInt64>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        lock.withLock { streams.append(writer) }
+        return stream
+    }
+    var subscriptions: Int { lock.withLock { streams.count } }
+    @discardableResult func emit(_ revision: UInt64, on index: Int) -> Bool {
+        let writer = lock.withLock { streams[index] }
+        if case .terminated = writer.yield(revision) { return false }
+        return true
+    }
+}
+
 private actor HostDouble {
+    let revisions = RevisionSource()
     let own = String(repeating: "a", count: 64), remote = String(repeating: "b", count: 64)
     var commands: [String] = []; var closed = false; var committed = true; var wrongOwner = false; var blockHistory = false
     var mediaFetches = 0; var mediaHistory = false; var badMediaExport = false
@@ -179,13 +199,16 @@ private actor HostDouble {
         case "import_mailbox_plan":
             precondition((p["plan"] as? [String: Any])?["peer"] as? String == "transport-remote"); value = NSNull()
         case "mark_read": precondition(p["id"] as? String == "in"); value = NSNull()
-        case "changes": value = 1
+        case "changes": preconditionFailure("Backend polled the native journal")
         case "update_chain", "prepare_signal", "install_local", "address", "establish", "presence", "typing": value = NSNull()
         default: throw SpyderMessengerCutoverPolicy.Failure.unsupported
         }
         return try JSONSerialization.data(withJSONObject: ["ok":true, "value":value])
     }
-    func channel() -> SpyderNativeCommandChannel { .init(command: { try await self.command($0) }, close: { await self.close() }) }
+    func channel() -> SpyderNativeCommandChannel {
+        .init(command: { try await self.command($0) }, close: { await self.close() },
+              changes: { self.revisions.subscribe() })
+    }
 }
 @main struct NativeWalletBackendTests {
     @MainActor private static func make(_ host: HostDouble, store: SpyderKnownPeerStore? = nil) async throws -> SpyderNativeWalletBackend {
@@ -564,7 +587,72 @@ private actor HostDouble {
         print("PASS inbox versions, changing privacy, 10 warm refreshes without history commands, rejected handle mismatch")
     }
 
+    @MainActor private static func revisionEvents() async throws {
+        let watchdog = Task.detached {
+            try await Task.sleep(for: .seconds(5))
+            preconditionFailure("Native revision subscription stalled")
+        }
+        defer { watchdog.cancel() }
+        let host = HostDouble()
+        let backend = try await make(host)
+        let source = host.revisions
+        precondition(source.subscriptions == 0)
+        let first = backend.changes()
+        let second = backend.changes()
+        precondition(source.subscriptions == 1)
+        var a = first.makeAsyncIterator(), b = second.makeAsyncIterator()
+        let initialA: Void? = await a.next(), initialB: Void? = await b.next()
+        precondition(initialA != nil && initialB != nil)
+        // An idle subscription must survive the former polling interval
+        // without a single bridge command.
+        let before = await host.commands
+        try await Task.sleep(for: .milliseconds(450))
+        let after = await host.commands
+        precondition(before == after)
+        // A is fast, B does not read again until A saw the entire burst.
+        // This tests the backend buffer independently of the source buffer.
+        for revision in 1...128 {
+            precondition(source.emit(UInt64(revision), on: 0))
+            let update: Void? = await a.next()
+            precondition(update != nil)
+        }
+        let burstB: Void? = await b.next()
+        precondition(burstB != nil)
+        // Cancel each subscription while waiting, then verify the surviving
+        // consumer still receives events until it too disconnects.
+        @MainActor func cancel(_ stream: AsyncStream<Void>) async {
+            let reader = Task { @MainActor in
+                var iterator = stream.makeAsyncIterator()
+                let leftover: Void? = await iterator.next()
+                precondition(leftover == nil)
+            }
+            await Task.yield()
+            reader.cancel()
+            await reader.value
+        }
+        await cancel(second)
+        precondition(source.emit(129, on: 0))
+        let surviving: Void? = await a.next()
+        precondition(surviving != nil)
+        await cancel(first)
+        while source.emit(129, on: 0) { await Task.yield() }
+        var resumed = backend.changes().makeAsyncIterator()
+        precondition(source.subscriptions == 2)
+        let snapshot: Void? = await resumed.next()
+        precondition(snapshot != nil && source.emit(130, on: 1))
+        let refreshed: Void? = await resumed.next()
+        precondition(refreshed != nil)
+        source.emit(131, on: 1)
+        backend.lock()
+        let end: Void? = await resumed.next()
+        var locked = backend.changes().makeAsyncIterator()
+        let denied: Void? = await locked.next()
+        precondition(end == nil && denied == nil && source.subscriptions == 2)
+        print("PASS native event fan-out, bounded burst, idle, resubscription and lock")
+    }
+
     @MainActor static func main() async throws {
+        try await revisionEvents()
         try await inboxInvalidation()
         try await blockedReview()
         try await reconcileRequests()

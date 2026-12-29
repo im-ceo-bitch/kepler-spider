@@ -5,6 +5,7 @@ import Foundation
 extension SpyderNativeHost {
     func walletChannel() -> SpyderNativeCommandChannel {
         SpyderNativeCommandChannel(command: { [self] data in try await command(data, forwardPeerRejection: true) },
-                                   close: { [self] in await close() })
+                                   close: { [self] in await close() },
+                                   changes: { [self] in revisions() })
     }
 }

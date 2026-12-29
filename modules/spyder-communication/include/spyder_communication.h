@@ -16,6 +16,17 @@ ptrdiff_t spyder_comm_generate_keys_v1(uint8_t *out, size_t capacity);
 typedef struct SpyderNativeHost SpyderNativeHost;
 typedef int32_t (*SpyderCheckpointPersist)(void *context, const uint8_t *bytes, size_t length);
 SpyderNativeHost *spyder_comm_host_open_v1(const uint8_t *config, size_t length, const uint8_t *storage_key, const uint8_t *transport, size_t transport_length, SpyderCheckpointPersist persist, void *context);
+/* Changed runs on the native worker. Only a per-host revision is exposed.
+ * Never re-enter the host or wait for UI work here. Keep both borrowed
+ * contexts alive until close returns, including callbacks racing shutdown.
+ * Refresh the local snapshot on subscription and on the latest revision.
+ * Intermediate revisions may coalesce. A revision is not a delivery receipt. */
+typedef void (*SpyderRevisionChanged)(void *context, uint64_t revision);
+SpyderNativeHost *spyder_comm_host_open_with_events_v1(
+    const uint8_t *config, size_t length, const uint8_t *storage_key,
+    const uint8_t *transport, size_t transport_length,
+    SpyderCheckpointPersist persist, void *context,
+    SpyderRevisionChanged changed, void *event_context);
 ptrdiff_t spyder_comm_host_command_v1(SpyderNativeHost *host, const uint8_t *input, size_t length, uint8_t *out, size_t capacity);
 void spyder_comm_host_close_v1(SpyderNativeHost *host);
 #ifdef __cplusplus
