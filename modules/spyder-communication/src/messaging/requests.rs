@@ -61,6 +61,19 @@ fn read(store: &Store, local: &str) -> R<Inbox> {
     Ok(value)
 }
 
+pub(super) fn check_previous_route(store: &Store, local: &str, peer: &crate::binding::Binding) -> R<()> {
+    for route in read(store, local)?.routes {
+        let old = &route.signed.binding;
+        if (old.identity_id == peer.identity_id || old.transport_public_key == peer.transport_public_key)
+            && (old.identity_id != peer.identity_id || old.device_key != peer.device_key
+                || old.transport_public_key != peer.transport_public_key || old.signal_identity != peer.signal_identity)
+        {
+            return Err("stored request belongs to another device".into());
+        }
+    }
+    Ok(())
+}
+
 impl Inbox {
     fn reserve(&mut self, mut route: Route, now: u64, has_history: bool) -> R<bool> {
         self.routes

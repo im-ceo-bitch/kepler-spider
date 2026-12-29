@@ -7,7 +7,7 @@ pub(super) struct Recipient {
     pub token: Zeroizing<String>,
     pub boxes: Vec<Vec<u8>>,
     grant: Option<(i64, i64)>,
-    expires: i64,
+    pub expires: i64,
 }
 
 pub(super) fn open(c: &Config, dry: bool) -> R<Option<Connection>> {
@@ -115,6 +115,10 @@ pub(super) fn load(c: &Config, db: Option<&Connection>, t: i64) -> R<Vec<Recipie
 }
 
 impl Recipient {
+    pub fn sequence(&self) -> i64 {
+        self.grant.map_or(0, |(_, sequence)| sequence)
+    }
+
     // Check again immediately before dispatch. An unsubscribe or rotation
     // committed while pending markers were scanned invalidates the whole job.
     pub fn current(&self, db: Option<&Connection>, t: i64) -> R<bool> {
@@ -135,14 +139,14 @@ impl Recipient {
 
     // A delayed APNs 410 must never erase a newer device token.
     pub fn invalidate(&self, db: Option<&Connection>) -> R<()> {
-        let Some((id, _)) = self.grant else {
+        let Some((id, sequence)) = self.grant else {
             return Ok(());
         };
         let db = db.ok_or("missing subscription store")?;
         let hash = Sha256::digest(self.token.as_bytes());
         db.execute(
-            "UPDATE grants SET invalidated=?1,token=NULL,expires=0 WHERE id=?2 AND token=?3",
-            params![&hash[..], id, self.token.as_str()],
+            "UPDATE grants SET invalidated=?1,token=NULL,expires=0 WHERE id=?2 AND token=?3 AND sequence=?4 AND subscribed=1",
+            params![&hash[..], id, self.token.as_str(), sequence],
         )?;
         Ok(())
     }

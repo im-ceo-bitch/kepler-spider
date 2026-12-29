@@ -1,8 +1,8 @@
 //! Experimental native host. One OS thread owns the runtime and SQLite writer.
 //! Only the trusted application may call this interface. Never feed arbitrary
 //! network JSON directly into commands. No payment or recovery keys accepted.
-use crate::{binding::SignedBinding, messaging::{Action,Incoming,Messenger}, runtime::{CheckpointStore,Runtime}, signal_durable::DurableSignal, storage::Store, transport};
-use libp2p::{identity, PeerId, request_response::{Event as NetworkEvent,Message as NetworkMessage,OutboundRequestId},swarm::SwarmEvent};
+use crate::{binding::SignedBinding, messaging::{Action,Incoming,Messenger}, runtime::{CheckpointStore,PrekeyStart,Runtime}, signal_durable::DurableSignal, storage::Store, transport};
+use libp2p::{identity, PeerId, request_response::{Event as NetworkEvent,Message as NetworkMessage,OutboundRequestId},swarm::{ConnectionId,SwarmEvent}};
 use crate::{prekey,transport::BehaviourEvent,call_host, calls::EndReason};
 use serde::{Deserialize,Serialize};
 use libsignal_protocol as sig;
@@ -10,6 +10,11 @@ use serde_json::{json,Value};
 use spider_chain::{consensus::ValidatorSet,identity::DeviceRole,light_node::{Checkpoint,FreshnessPolicy,LightNode,TrustAnchor}};
 use std::{collections::{HashSet,HashMap},ffi::c_void,path::PathBuf,sync::{mpsc,Mutex,OnceLock},thread,time::{Duration,Instant,SystemTime,UNIX_EPOCH}};
 use zeroize::Zeroizing;
+
+mod keys;
+mod revisions;
+pub use revisions::Changed;
+use revisions::Revisions;
 type R<T> = Result<T,String>;
 const MAX_IN:usize=48*1024*1024;
 const MAX_OUT:usize=4*1024*1024;
@@ -42,9 +47,12 @@ struct InboxTarget { peer: String, handle: String }
 #[serde(tag="op",rename_all="snake_case",deny_unknown_fields)]
 enum Command {
     UpdateChain { evidence:Vec<String>, snapshot:String },
+    RefreshChain { evidence:Vec<String>, snapshot:String },
     FollowChain { evidence:Vec<String> },
     ChainHeight {},
     NetworkReconnected {},
+    // A local, authenticated hint only. The APNs payload never reaches Rust.
+    MailboxWake {},
     InstallLocal { signed:SignedBinding, identity:String },
     PrepareSignal { identity_key:String },
     EnsureSession { peer:String, local_name:String },
@@ -93,16 +101,27 @@ fn history_json(items:Vec<crate::messaging::Message>,next:Option<u64>)->Value{
     let items:Vec<_>=items.into_iter().map(|m|json!({"id":m.id,"outgoing":m.outgoing,"text":m.text,"created_ms":m.created_ms,"status":m.status,"local_read":m.local_read,"has_attachment":m.attachment.is_some(),"attachment_info":m.attachment.as_ref().map(|a|json!({"kind":a.kind,"filename":a.filename,"mime":a.mime,"bytes":a.bytes})),"reply_to":m.reply_to,"edit_revision":m.edit_revision,"local_reaction":m.local_reaction,"remote_reaction":m.remote_reaction,"local_reaction_revision":m.local_reaction_revision})).collect();json!({"items":items,"next":next})
 }
 fn peer(s:&str)->R<PeerId>{s.parse().map_err(|_|"invalid peer id".into())}
-/// Coalesce foreground, path and notification signals. A change inside
-/// the cooldown still gets one trailing pass on the regular timer.
+/// Coalesce each class of wake signals independently. A burst gets one
+/// trailing pass at an absolute deadline, even if new hints keep arriving.
 #[derive(Default)]
 struct NetworkWake {
     last: Option<Instant>,
     pending: bool,
 }
 impl NetworkWake {
+    const COOLDOWN: Duration = Duration::from_millis(500);
+
+    fn signal(&mut self, now: Instant) -> bool {
+        self.pending = true;
+        self.take(now)
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        self.last.filter(|_| self.pending).map(|last| last + Self::COOLDOWN)
+    }
+
     fn take(&mut self, now: Instant) -> bool {
-        if !self.pending || self.last.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_secs(5)) {
+        if !self.pending || self.deadline().is_some_and(|deadline| now < deadline) {
             return false;
         }
         self.pending = false;
@@ -111,18 +130,134 @@ impl NetworkWake {
     }
 }
 
-struct Host { activity:HashMap<PeerId,((u64,u64),(u64,u64))>, engine:Engine, peers:HashSet<PeerId>, max_age_ms:u64,max_future_ms:u64,min_height:u64, revision:u64, local_signed:Option<SignedBinding>, pending_prekeys:HashMap<OutboundRequestId,PeerId>, failed_prekeys:HashSet<PeerId>, calls:call_host::HostCalls, call_clock:Instant, dispatch_cursor:usize,
-    wake: NetworkWake, work: std::collections::VecDeque<(PeerId, bool)>,
+// During a dial, retain only the requested name. Resolve it and use the
+// currently installed, authorized binding at the time of transmission.
+type Opening = HashMap<PeerId, (ConnectionId, String)>;
+
+fn take_failed_opening(opening: &mut Opening, id: ConnectionId) -> Option<PeerId> {
+    // Peer ID may be absent on dial failure. The exact connection ID is
+    // unique, including when multiple protocols are dialing the same peer.
+    let peer = opening.iter().find_map(|(p, (dial, _))| (*dial == id).then_some(*p))?;
+    opening.remove(&peer);
+    Some(peer)
+}
+
+/// A notification has no authority to reset direct connection backoff, replay
+/// the outbox, install routes, or mark a chat read. A restored contact can
+/// join an existing sweep without waiting for another network transition.
+#[derive(Default)]
+struct InboxSweep {
+    wake: NetworkWake,
+    queue: std::collections::VecDeque<PeerId>,
+    queued: HashSet<PeerId>,
+    cursor: usize,
+}
+
+impl InboxSweep {
+    fn enqueue(&mut self, peer: PeerId) {
+        if self.queued.insert(peer) { self.queue.push_back(peer); }
+    }
+
+    fn schedule(&mut self, mut peers: Vec<PeerId>) {
+        if peers.is_empty() { return; }
+        peers.sort_unstable();
+        let offset = self.cursor % peers.len();
+        peers.rotate_left(offset);
+        self.cursor = (offset + 1) % peers.len();
+        for peer in peers { self.enqueue(peer); }
+    }
+
+    fn pop(&mut self) -> Option<PeerId> {
+        let peer = self.queue.pop_front()?;
+        self.queued.remove(&peer);
+        Some(peer)
+    }
+}
+
+struct Host { activity:HashMap<PeerId,((u64,u64),(u64,u64))>, engine:Engine, peers:HashSet<PeerId>, max_age_ms:u64,max_future_ms:u64,min_height:u64, revisions:Revisions, local_signed:Option<SignedBinding>, pending_prekeys:HashMap<OutboundRequestId,PeerId>, failed_prekeys:HashSet<PeerId>, calls:call_host::HostCalls, call_clock:Instant, dispatch_cursor:usize,
+    inbox: InboxSweep,
+    opening: Opening, wake: NetworkWake, work: std::collections::VecDeque<(PeerId, bool)>,
 }
 impl Host {
     fn policy(&self)->FreshnessPolicy{FreshnessPolicy{now_ms:now(),max_age_ms:self.max_age_ms,max_future_ms:self.max_future_ms,min_height:self.min_height}}
-    fn changed(&mut self){self.revision=self.revision.saturating_add(1);}
+    fn changed(&mut self) { self.revisions.mark(); }
     fn call_now(&self)->u64{self.call_clock.elapsed().as_millis().min(u64::MAX as u128) as u64}
+    fn clear_verified_state(&mut self) {
+        let visible = self.local_signed.is_some() || !self.peers.is_empty();
+        self.local_signed = None;
+        self.peers.clear();
+        self.activity.clear();
+        self.pending_prekeys.clear();
+        self.failed_prekeys.clear();
+        self.opening.clear();
+        self.work.clear();
+        self.inbox = InboxSweep::default();
+        self.dispatch_cursor = 0;
+        self.wake = NetworkWake::default();
+        self.calls.take_events();
+        self.calls.invalidate(EndReason::Failed);
+        if visible { self.changed(); }
+    }
+
+    fn expire_owner(&mut self, policy: FreshnessPolicy) {
+        if self.local_signed.is_some() && self.engine.check_network_owner(policy).is_err() {
+            self.engine.invalidate_authority();
+            self.clear_verified_state();
+        }
+    }
+
     fn recovered_peer(&mut self, peer: PeerId, now_ms: u64) {
         if self.peers.insert(peer) {
-            // The app may have reported foreground before directory restore.
-            // Leave time for addresses to arrive before the first timer pass.
+            // A startup wake can precede an authenticated directory result.
+            self.inbox.enqueue(peer);
             let _ = self.engine.wake_pending(peer, now_ms);
+        }
+    }
+
+    fn start_prekey(&mut self, peer: PeerId, local_name: String, policy: FreshnessPolicy) -> R<()> {
+        if self.opening.len() + self.pending_prekeys.len() >= 16 {
+            return Err("prekey request limit".into());
+        }
+        self.engine.check_network_owner(policy)?;
+        let signed = self.local_signed.clone().ok_or("local binding missing")?;
+        if self.engine.resolve(&local_name, policy)? != signed.binding.identity_id {
+            return Err("local name mismatch".into());
+        }
+        let request = prekey::Request { name: local_name.clone(), signed };
+        match self.engine.request_prekey(peer, request, policy.now_ms)? {
+            PrekeyStart::Sent(id) => { self.pending_prekeys.insert(id, peer); }
+            PrekeyStart::Dialing(id) => { self.opening.insert(peer, (id, local_name)); }
+        }
+        Ok(())
+    }
+
+    fn connected_prekey(&mut self, peer: PeerId, policy: FreshnessPolicy) {
+        // A competing authenticated connection (including an incoming one)
+        // may win. Consume this slot once and ignore a later failed dial.
+        let Some((_, name)) = self.opening.remove(&peer) else { return; };
+        let result = match self.engine.signal_ready(peer, policy.now_ms) {
+            Ok(true) => Ok(()),
+            Ok(false) => self.start_prekey(peer, name, policy),
+            Err(error) => Err(error),
+        };
+        if result.is_err() { self.failed_prekeys.insert(peer); }
+    }
+
+    fn schedule_inbox(&mut self) {
+        self.engine.wake_mailboxes();
+        self.inbox.schedule(self.peers.iter().copied().collect());
+    }
+
+    fn drive_inbox(&mut self) {
+        let policy = self.policy();
+        if self.engine.check_network_owner(policy).is_err() {
+            self.expire_owner(policy);
+            self.inbox = InboxSweep::default();
+            return;
+        }
+        for _ in 0..8 {
+            let Some(peer) = self.inbox.pop() else { break };
+            let _ = self.engine.fetch_mailboxes(peer, now());
         }
     }
 
@@ -160,6 +295,7 @@ impl Host {
         if let Some(p)=self.calls.peer(){if self.engine.call_context(p,t).ok().map(|(scope,_)|scope)!=self.calls.current_context(){self.calls.invalidate(EndReason::Failed);}}
     }
     fn incoming(&mut self,p:PeerId,event:Incoming,t:u64){
+        if matches!(&event, Incoming::Duplicate | Incoming::Ignored) { return; }
         // Durable receive already enqueued the authenticated delivery receipt.
         // Try it while the live route is hot, without awaiting the next tick.
         if matches!(&event, Incoming::Content { .. }) { let _ = self.engine.dispatch(p,t); }
@@ -176,15 +312,45 @@ impl Host {
         self.changed();
     }
     async fn command(&mut self,c:Command)->R<Value>{
-        let policy=self.policy();let t=policy.now_ms;self.check_calls(t);
+        let policy = self.policy();
+        let t = policy.now_ms;
+        // An invalid refresh must leave all host state untouched. A valid one
+        // checks expiry as part of the atomic re-verification below.
+        if !matches!(&c, Command::RefreshChain { .. }) {
+            self.expire_owner(policy);
+            self.check_calls(t);
+        }
         let v=match c {
-            Command::UpdateChain{evidence,snapshot}=>{self.engine.update_chain(&evidence.into_iter().map(String::into_bytes).collect::<Vec<_>>(),snapshot.into_bytes(),policy)?;json!(null)},
-            Command::FollowChain{evidence}=>json!(self.engine.follow_chain(&evidence.into_iter().map(String::into_bytes).collect::<Vec<_>>(),policy)?),
+            Command::UpdateChain { evidence, snapshot } => {
+                let height = self.engine.chain_height();
+                self.engine.update_chain(&evidence.into_iter().map(String::into_bytes).collect::<Vec<_>>(),
+                                         snapshot.into_bytes(), policy)?;
+                // A failed update leaves the last verified state untouched.
+                if self.engine.chain_height() != height { self.clear_verified_state(); }
+                json!(null)
+            }
+            Command::RefreshChain { evidence, snapshot } => {
+                let retained = self.engine.refresh_chain(
+                    &evidence.into_iter().map(String::into_bytes).collect::<Vec<_>>(),
+                    snapshot.into_bytes(), policy,
+                )?;
+                if !retained { self.clear_verified_state(); }
+                json!(retained)
+            }
+            Command::FollowChain { evidence } => {
+                let height = self.engine.follow_chain(&evidence.into_iter().map(String::into_bytes).collect::<Vec<_>>(), policy)?;
+                self.clear_verified_state();
+                json!(height)
+            }
             Command::ChainHeight {}=>json!(self.engine.chain_height()),
+            Command::MailboxWake {} => {
+                self.engine.check_network_owner(policy)?;
+                if self.inbox.wake.signal(Instant::now()) { self.schedule_inbox(); }
+                json!(null)
+            }
             Command::NetworkReconnected {} => {
                 self.engine.check_network_owner(policy)?;
-                self.wake.pending = true;
-                if self.wake.take(Instant::now()) { self.schedule_delivery(true); }
+                if self.wake.signal(Instant::now()) { self.schedule_delivery(true); }
                 json!(null)
             },
             Command::InstallLocal{signed,identity}=>{self.engine.install_local(&signed,&identity,DeviceRole::Wallet,policy)?;self.local_signed=Some(signed);
@@ -193,15 +359,19 @@ impl Host {
             Command::PrepareSignal{identity_key}=>{let secret=Zeroizing::new(identity_key);let raw=Zeroizing::new(unhex(&secret,512)?);let key=sig::IdentityKeyPair::try_from(raw.as_slice()).map_err(signal_err)?;self.engine.prepare_signal(t,&key)?;json!(null)},
             Command::EnsureSession{peer:p,local_name}=>{
                 let p=peer(&p)?;
-                if self.engine.signal_ready(p,t)?{self.failed_prekeys.remove(&p);json!("ready")}
-                else if self.pending_prekeys.values().any(|id|*id==p){json!("pending")}
-                else if self.failed_prekeys.remove(&p){json!("rejected")}
-                else {
-                    if self.pending_prekeys.len()>=16{return Err("prekey request limit".into())}
-                    let signed=self.local_signed.clone().ok_or("local binding missing")?;
-                    if self.engine.resolve(&local_name,policy)?!=signed.binding.identity_id{return Err("local name mismatch".into())}
-                    let id=self.engine.request_prekey(p,prekey::Request{name:local_name,signed},t)?;
-                    self.pending_prekeys.insert(id,p);json!("pending")
+                if self.engine.signal_ready(p,t)? {
+                    self.opening.remove(&p);
+                    self.failed_prekeys.remove(&p);
+                    json!("ready")
+                } else if self.opening.contains_key(&p) || self.pending_prekeys.values().any(|id| *id == p) {
+                    json!("pending")
+                } else if self.failed_prekeys.remove(&p) {
+                    json!("rejected")
+                } else if self.engine.prekey_cooling(p) {
+                    json!("pending")
+                } else {
+                    self.start_prekey(p, local_name, policy)?;
+                    json!("pending")
                 }
             },
             Command::Search{prefix,limit}=>json!(self.engine.search(&prefix,limit,policy)?),
@@ -210,7 +380,7 @@ impl Host {
             Command::InstallPeer{name,identity,signed}=>{let p=self.engine.install_named_peer(&name,&identity,&signed,DeviceRole::Wallet,policy)?;self.recovered_peer(p,t);json!(p.to_string())},
             Command::Address{peer:p,address}=>{self.engine.add_direct_address(peer(&p)?,address.parse().map_err(|_|"invalid address")?,t)?;json!(null)},
             Command::ConfigureMailboxes{peer:p,read,write}=>{let p=peer(&p)?;let conversation=self.engine.conversation_handle(p,t)?;if read.len()>3||write.len()>3{return Err("too many mailbox routes".into())}let reads=read.into_iter().map(|r|Ok(crate::mailbox_transport::ReadRoute{relay:peer(&r.relay)?,read:capability(r.read)?,conversation:conversation.clone()})).collect::<R<Vec<_>>>()?;let writes=write.into_iter().map(|r|Ok(crate::mailbox_transport::WriteRoute{relay:peer(&r.relay)?,mailbox:unhex(&r.mailbox,32)?.try_into().map_err(|_|"invalid mailbox")?,write:capability(r.write)?})).collect::<R<Vec<_>>>()?;self.engine.configure_mailboxes(p,reads,writes,t)?;json!(null)},
-            Command::ImportMailboxPlan{plan}=>{let p=peer(&plan.peer)?;self.engine.import_mailbox_plan(p,plan,t)?;json!(null)},
+            Command::ImportMailboxPlan{plan}=>{let p=peer(&plan.peer)?;self.engine.import_mailbox_plan(p,plan,t)?;self.inbox.enqueue(p);json!(null)},
             Command::MailboxAddress{relay,address}=>{self.engine.add_mailbox_address(peer(&relay)?,address.parse().map_err(|_|"invalid address")?)?;json!(null)},
             Command::MessageRequests{known}=>json!(self.engine.message_requests(known,policy)?),
             Command::ResolveRequest{peer:p,handle,decision}=>{
@@ -313,17 +483,21 @@ impl Host {
                 self.changed();value
             },
             Command::CallEvents {}=>json!(self.calls.take_events()),
-            Command::Changes {}=>json!(self.revision),
+            Command::Changes {}=>json!(self.revisions.current()),
         };self.check_calls(now());Ok(v)
     }
     async fn network(&mut self,event:SwarmEvent<BehaviourEvent>){
+        self.revisions.transport_progress();
         let policy=self.policy();let t=policy.now_ms;
+        self.expire_owner(policy);
         match event {
             SwarmEvent::Behaviour(BehaviourEvent::Prekeys(NetworkEvent::Message{peer,message,..}))=>match message{
                 NetworkMessage::Request{request,channel,..}=>{
                     let result=(||->R<Vec<u8>>{
                         self.engine.install_prekey_request(peer,&request.name,&request.signed,policy)?;
+                        // A verified first contact may change message requests.
                         self.peers.insert(peer);
+                        self.changed();
                         let data=self.engine.allocate_prekey(peer,&request,t,|bundle|serde_json::to_vec(&Bundle::from_signal(bundle)?).map_err(signal_err))?;
                         Ok(data)
                     })();
@@ -346,18 +520,75 @@ impl Host {
             SwarmEvent::Behaviour(BehaviourEvent::Prekeys(NetworkEvent::OutboundFailure{request_id,..}))=>{
                 if let Some(p)=self.pending_prekeys.remove(&request_id){self.failed_prekeys.insert(p);}
             },
-            other=>{if let Ok(Some((p,incoming)))=self.engine.process_network(other,t).await{self.incoming(p,incoming,now());}}
+            other => {
+                // Observe these events by reference so the runtime still sees
+                // every connection, relay reservation and delivery failure.
+                let mut restart = None;
+                match &other {
+                    SwarmEvent::ConnectionEstablished { peer_id, .. } => {
+                        self.connected_prekey(*peer_id, policy);
+                    }
+                    SwarmEvent::OutgoingConnectionError { connection_id, .. } => {
+                        if let Some(peer) = self.engine.replacing_dial(*connection_id) {
+                            if self.opening.get(&peer).is_some_and(|(id, _)| id == connection_id) {
+                                restart = Some(peer);
+                            }
+                        } else if let Some(peer) = take_failed_opening(&mut self.opening, *connection_id) {
+                            self.failed_prekeys.insert(peer);
+                        }
+                    }
+                    _ => {}
+                }
+                // A direct ACK may advance Sent without yielding Incoming.
+                // Empty mailbox polls, keepalives and ACKs of control frames
+                // do not change history and must not wake every open chat.
+                let before = self.engine.history_sequence();
+                let result = self.engine.process_network(other, t).await;
+                if let Some(peer) = restart {
+                    // The cancelled dial is gone. Re-check current ownership,
+                    // privacy and name before rejoining a replacement dial.
+                    self.connected_prekey(peer, self.policy());
+                }
+                if let Ok(Some((p, incoming))) = result {
+                    self.incoming(p, incoming, now());
+                } else if self.engine.history_sequence() != before {
+                    self.changed();
+                }
+            }
         }
-        self.changed();
     }
     async fn run(mut self,mut rx:tokio::sync::mpsc::Receiver<Job>){
         let mut tick=tokio::time::interval(Duration::from_secs(2));tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop { while let Some((p,incoming))=self.engine.take_incoming(){self.incoming(p,incoming,now());} tokio::select! {
+        loop {
+            while let Some((p, incoming)) = self.engine.take_incoming() {
+                self.incoming(p, incoming, now());
+            }
+            self.revisions.flush();
+            // Cancel and recompute this single sleep after an event. When
+            // idle there is no short polling interval or redundant timer.
+            let deadline = self.engine.network_deadline().into_iter().chain(self.wake.deadline()).chain(self.inbox.wake.deadline()).min();
+            tokio::select! {
+            _ = async {
+                if let Some(when) = deadline {
+                    tokio::time::sleep_until(when.into()).await;
+                }
+            }, if deadline.is_some() => {
+                let policy = self.policy();
+                self.expire_owner(policy);
+                self.engine.drive_network_deadlines(policy.now_ms);
+                if self.inbox.wake.take(Instant::now()) && self.engine.check_network_owner(self.policy()).is_ok() {
+                    self.schedule_inbox();
+                }
+                if self.wake.take(Instant::now()) && self.engine.check_network_owner(self.policy()).is_ok() {
+                    self.schedule_delivery(true);
+                }
+            },
             job=rx.recv()=>{let Some(job)=job else {break};let out=match serde_json::from_slice::<Command>(&job.input){Ok(cmd)=>match self.command(cmd).await {Ok(v)=>json!({"ok":true,"value":v}),Err(_)=>json!({"ok":false,"error":"command rejected"})},Err(_)=>json!({"ok":false,"error":"invalid command"})};let _=job.reply.send(serde_json::to_vec(&out).unwrap_or_else(|_|b"{\"ok\":false}".to_vec()));},
-            _=tick.tick()=>{let t=now();self.check_calls(t);let mut expired=false;self.activity.retain(|_,entry|{if entry.0.1!=0&&entry.0.1<=t{entry.0.1=0;expired=true;}if entry.1.1!=0&&entry.1.1<=t{entry.1.1=0;expired=true;}entry.0.0.saturating_add(30_000)>t||entry.1.0.saturating_add(30_000)>t});if expired{self.changed();}
+            _=tick.tick()=>{let policy=self.policy();self.expire_owner(policy);let t=policy.now_ms;self.check_calls(t);let mut expired=false;self.activity.retain(|_,entry|{if entry.0.1!=0&&entry.0.1<=t{entry.0.1=0;expired=true;}if entry.1.1!=0&&entry.1.1<=t{entry.1.1=0;expired=true;}entry.0.0.saturating_add(30_000)>t||entry.1.0.saturating_add(30_000)>t});if expired{self.changed();}
                 let wake = self.wake.take(Instant::now()) && self.engine.check_network_owner(self.policy()).is_ok();
                 self.schedule_delivery(wake);
             },
+            _=std::future::ready(()), if !self.inbox.queue.is_empty()=>{self.drive_inbox();},
             _=std::future::ready(()), if !self.work.is_empty()=>{self.drive_delivery();},
             event=self.engine.poll_network()=>{self.network(event).await;}
         }}
@@ -371,7 +602,7 @@ impl Drop for Lease{fn drop(&mut self){if let Ok(mut g)=leases().lock(){g.remove
 pub struct NativeHost{tx:Option<tokio::sync::mpsc::Sender<Job>>,worker:Option<thread::JoinHandle<()>>}
 impl Drop for NativeHost {fn drop(&mut self){self.tx.take();if let Some(w)=self.worker.take(){let _=w.join();}}}
 impl NativeHost {
-    fn start(config:Config, key:Zeroizing<[u8;32]>, transport_key:Zeroizing<Vec<u8>>, callback:Persist, context:usize)->R<Self>{
+    fn start(config:Config, key:Zeroizing<[u8;32]>, transport_key:Zeroizing<Vec<u8>>, callback:Persist, context:usize, revisions:Revisions)->R<Self>{
         if config.max_age_ms==0||config.max_age_ms>24*60*60*1000||config.max_future_ms>60_000||config.checkpoint.as_ref().map_or(0,|c|c.height)<config.min_height{return Err("invalid trust policy".into())}
         let lease=Lease::take(&config.database)?;
         let (tx,rx)=tokio::sync::mpsc::channel(8);let (ready,started)=mpsc::sync_channel(1);
@@ -380,11 +611,13 @@ impl NativeHost {
             let result=(||->R<_>{let rt=tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|_|"runtime unavailable")?;
                 let host=rt.block_on(async {let node=match config.checkpoint{Some(c)=>LightNode::resume_trusted(config.anchor,config.validators,c)?,None=>LightNode::new(config.anchor,config.validators)?};
                     let transport_key=identity::Keypair::from_protobuf_encoding(&transport_key).map_err(|_|"transport key rejected")?;
+                    let public = transport_key.public().try_into_ed25519().map_err(|_| "transport type")?;
+                    let messenger = Messenger::new(Store::open(&_lease.0, key)?);
+                    messenger.check_journal(&hex::encode(public.to_bytes()))?;
                     let swarm=transport::build(transport_key).map_err(|_|"transport unavailable")?;
-                    let store=Store::open(&_lease.0,key)?;
-                    let mut engine=Runtime::new(node,Saver{callback,context},swarm,Messenger::new(store),DurableSignal);
+                    let mut engine=Runtime::new(node,Saver{callback,context},swarm,messenger,DurableSignal);
                     engine.configure_direct_network(&config.relay_addresses)?;
-                    Ok::<_,String>(Host{activity:HashMap::new(),engine,peers:HashSet::new(),max_age_ms:config.max_age_ms,max_future_ms:config.max_future_ms,min_height:config.min_height,revision:0,local_signed:None,pending_prekeys:HashMap::new(),failed_prekeys:HashSet::new(),calls:call_host::HostCalls::default(),call_clock:Instant::now(),dispatch_cursor:0,wake:NetworkWake::default(),work:Default::default()})
+                    Ok::<_,String>(Host{activity:HashMap::new(),engine,peers:HashSet::new(),max_age_ms:config.max_age_ms,max_future_ms:config.max_future_ms,min_height:config.min_height,revisions,local_signed:None,opening:Opening::new(),pending_prekeys:HashMap::new(),failed_prekeys:HashSet::new(),calls:call_host::HostCalls::default(),call_clock:Instant::now(),dispatch_cursor:0,inbox:InboxSweep::default(),wake:NetworkWake::default(),work:Default::default()})
                 })?;Ok((rt,host))})();
             match result {Ok((rt,host))=>{if ready.send(Ok(())).is_ok(){rt.block_on(host.run(rx));}},Err(e)=>{let _=ready.send(Err(e));}}
         }).map_err(|_|"worker unavailable")?;
@@ -418,8 +651,48 @@ pub unsafe extern "C" fn spyder_comm_generate_keys_v1(out:*mut u8,cap:usize)->is
 /// checkpoint context must remain live through close. Input/output disjoint.
 #[no_mangle]
 pub unsafe extern "C" fn spyder_comm_host_open_v1(config:*const u8,len:usize,key:*const u8,transport:*const u8,transport_len:usize,persist:Option<Persist>,context:*mut c_void)->*mut NativeHost{
-    if config.is_null()||len==0||len>MAX_CONFIG||key.is_null()||transport.is_null()||transport_len==0||transport_len>512{return std::ptr::null_mut()}
-    std::panic::catch_unwind(||{let Some(callback)=persist else{return std::ptr::null_mut()};let Ok(c)=serde_json::from_slice(unsafe{std::slice::from_raw_parts(config,len)})else{return std::ptr::null_mut()};let mut k=Zeroizing::new([0u8;32]);k.copy_from_slice(unsafe{std::slice::from_raw_parts(key,32)});let tk=Zeroizing::new(unsafe{std::slice::from_raw_parts(transport,transport_len)}.to_vec());NativeHost::start(c,k,tk,callback,context as usize).map(|h|Box::into_raw(Box::new(h))).unwrap_or(std::ptr::null_mut())}).unwrap_or(std::ptr::null_mut())
+    unsafe { open_host(config, len, key, transport, transport_len, persist, context, Revisions::default()) }
+}
+
+/// Open one host with its own non-reentrant, revision-only observer.
+///
+/// # Safety
+/// Same input and checkpoint lifetime requirements as spyder_comm_host_open_v1.
+/// The event callback and context must be thread-safe and valid until close
+/// returns. The callback must not unwind, block or call back into the host.
+#[no_mangle]
+pub unsafe extern "C" fn spyder_comm_host_open_with_events_v1(
+    config: *const u8, len: usize, key: *const u8, transport: *const u8,
+    transport_len: usize, persist: Option<Persist>, context: *mut c_void,
+    changed: Option<Changed>, event_context: *mut c_void,
+) -> *mut NativeHost {
+    let Some(callback) = changed else { return std::ptr::null_mut() };
+    if event_context.is_null() { return std::ptr::null_mut(); }
+    let revisions = unsafe { Revisions::observed(callback, event_context) };
+    unsafe { open_host(config, len, key, transport, transport_len, persist, context, revisions) }
+}
+
+unsafe fn open_host(
+    config: *const u8, len: usize, key: *const u8, transport: *const u8,
+    transport_len: usize, persist: Option<Persist>, context: *mut c_void, revisions: Revisions,
+) -> *mut NativeHost {
+    if config.is_null() || len == 0 || len > MAX_CONFIG || key.is_null()
+        || transport.is_null() || transport_len == 0 || transport_len > 512
+    {
+        return std::ptr::null_mut();
+    }
+    std::panic::catch_unwind(|| {
+        let Some(callback) = persist else { return std::ptr::null_mut() };
+        let Ok(c) = serde_json::from_slice(unsafe { std::slice::from_raw_parts(config, len) }) else {
+            return std::ptr::null_mut();
+        };
+        let mut k = Zeroizing::new([0u8; 32]);
+        k.copy_from_slice(unsafe { std::slice::from_raw_parts(key, 32) });
+        let tk = Zeroizing::new(unsafe { std::slice::from_raw_parts(transport, transport_len) }.to_vec());
+        NativeHost::start(c, k, tk, callback, context as usize, revisions)
+            .map(|h| Box::into_raw(Box::new(h)))
+            .unwrap_or(std::ptr::null_mut())
+    }).unwrap_or(std::ptr::null_mut())
 }
 /// Fixed output capacity required BEFORE executing a potentially mutating
 /// command. Never re-run a mutation merely to obtain a larger response.
@@ -458,20 +731,73 @@ pub unsafe extern "C" fn spyder_comm_host_close_v1(h:*mut NativeHost){if !h.is_n
         ] { assert!(serde_json::from_str::<Command>(invalid).is_err()); }
     }
     #[test]
+    fn notification_pass_is_bounded_fair_and_has_no_recipient_input() {
+        let mut inbox = InboxSweep::default();
+        let mut peers: Vec<_> = (0..128).map(|_| PeerId::random()).collect();
+        peers.sort_unstable();
+        for _ in 0..50 { inbox.schedule(peers.clone()); }
+        assert_eq!(inbox.queue.len(), 128);
+        for peer in &peers { assert_eq!(inbox.pop(), Some(*peer)); }
+        assert!(inbox.queued.is_empty());
+        inbox.schedule(peers.clone());
+        assert_eq!(inbox.pop(), Some(peers[50]));
+        for bad in ["peer", "token", "read", "name", "address", "aps"] {
+            assert!(serde_json::from_value::<Command>(json!({"op":"mailbox_wake", (bad):"a"})).is_err());
+        }
+    }
+    #[test]
     fn foreground_wakes_have_a_single_trailing_pass() {
         let start = Instant::now();
         let mut wake = NetworkWake::default();
+        assert_eq!(wake.deadline(), None);
         assert!(!wake.take(start));
-        wake.pending = true;
-        assert!(wake.take(start));
-        for ms in [0, 1, 1100, 4999] {
-            wake.pending = true;
-            assert!(!wake.take(start + Duration::from_millis(ms)));
+        assert!(wake.signal(start));
+        assert_eq!(wake.deadline(), None);
+        let end = start + Duration::from_millis(500);
+        for ms in 0..500 {
+            let at = start + Duration::from_millis(ms);
+            assert!(!wake.signal(at));
+            assert!(!wake.take(at));
+            assert_eq!(wake.deadline(), Some(end));
         }
-        assert!(wake.take(start + Duration::from_secs(5)));
+        assert!(wake.take(end));
+        assert_eq!(wake.deadline(), None);
+        assert!(!wake.take(end));
         assert!(!wake.take(start + Duration::from_secs(10)));
-        wake.pending = true;
-        assert!(wake.take(start + Duration::from_secs(300)));
+        assert!(wake.signal(start + Duration::from_secs(300)));
+    }
+
+    #[test]
+    fn overdue_wake_coalesces_missed_deadlines_without_catch_up() {
+        let start = Instant::now();
+        let mut wake = NetworkWake::default();
+        assert!(wake.signal(start));
+        assert!(!wake.signal(start + Duration::from_millis(250)));
+        let resumed = start + Duration::from_secs(120);
+        assert!(wake.signal(resumed));
+        assert!(!wake.take(resumed));
+        assert_eq!(wake.deadline(), None);
+        assert!(!wake.signal(resumed));
+        assert_eq!(wake.deadline(), Some(resumed + Duration::from_millis(500)));
+    }
+
+    #[test]
+    fn failed_prekey_dials_only_consume_the_matching_slot_once() {
+        let peer = identity::Keypair::generate_ed25519().public().to_peer_id();
+        let other = identity::Keypair::generate_ed25519().public().to_peer_id();
+        let first = ConnectionId::new_unchecked(1);
+        let second = ConnectionId::new_unchecked(2);
+        let mut opening = Opening::from([
+            (peer, (first, "local".to_owned())),
+            (other, (second, "local".to_owned())),
+        ]);
+        assert_eq!(take_failed_opening(&mut opening, ConnectionId::new_unchecked(3)), None);
+        assert_eq!(take_failed_opening(&mut opening, second), Some(other));
+        assert_eq!(take_failed_opening(&mut opening, second), None);
+        assert_eq!(opening.len(), 1);
+        // An incoming connection already opened the session.
+        assert!(opening.remove(&peer).is_some());
+        assert_eq!(take_failed_opening(&mut opening, first), None);
     }
 
     #[test] fn invalid_ffi_does_not_dereference(){unsafe{assert_eq!(spyder_comm_host_command_v1(std::ptr::null_mut(),std::ptr::null(),0,std::ptr::null_mut(),0),-1);spyder_comm_host_close_v1(std::ptr::null_mut());}}

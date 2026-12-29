@@ -5,6 +5,9 @@ import Foundation
 struct SpyderNativeCommandChannel: Sendable {
     let command: @Sendable (Data) async throws -> Data
     let close: @Sendable () async -> Void
+    /// Synchronously subscribe before taking the initial snapshot. Revisions
+    /// only invalidate locally stored data, they never acknowledge delivery.
+    let changes: @Sendable () -> AsyncStream<UInt64>
 }
 
 /// Public hints from independent untrusted directory mirrors. Rust independently
@@ -31,7 +34,7 @@ struct SpyderKnownPeer: Codable, Equatable, Sendable {
         let items = try JSONDecoder().decode([Self].self, from: data)
         guard items.count <= limit, Set(items.map(\.identity)).count == items.count,
               items.allSatisfy({ item in
-                  item.identity != owner && item.identity.utf8.count == 64 &&
+                  item.identity != owner && item.identity.utf8.count == 64 && !item.identity.allSatisfy({ $0 == "0" }) &&
                   item.identity.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) } &&
                   (try? SpyderMessengerCutoverPolicy.name(item.name, prefix: false)) == item.name
               }) else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
@@ -108,15 +111,27 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
         return formatter
     }()
     private var connecting: Set<String> = []
+    // Contacts under review cannot be opened, but their endpoint is already
+    // reserved while a directory or journal operation yields the main actor.
+    private var admitting: [String: Contact] = [:]
     private var routeUpdates: [String: Task<Void, Never>] = [:]
     private let peerStore: SpyderKnownPeerStore?
     private var known: [SpyderKnownPeer] = []
     private var restorationRetryAfter = ContinuousClock.now
     private var restoration: Task<Void, Never>?
+    private var restorationDelay: Task<Void, Never>?
+    private var restorationWakeRequested = false
+    // A missing path suspends automatic work, never access to local chats or drafts.
+    private var pathGeneration: UUID? = UUID()
+    private static let restorationDelays: [Duration] = [.seconds(1), .seconds(5), .seconds(20)]
     private var closed = false
+    private var publication: Task<Void, Never>?
+    private var proofLoop: Task<Void, Never>?
+    private var renewing: Task<Void, Error>?
+    private var proofContext: (sync: SpyderIdentityProofSync, signed: Data)?
+    private var renewedAt = ContinuousClock.now
     private var watchers: [UUID: AsyncStream<Void>.Continuation] = [:]
     private var watcherTask: Task<Void, Never>?
-    private var revision: UInt64?
     #if SPYDER_MESSENGER_V2 && SPYDER_MESSENGER_CALLS
     private var foregroundCalls: SpyderForegroundCalls?
     // One consumer of the native call event stream, tied to this unlock epoch.
@@ -138,7 +153,27 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
         if let data = try peerStore?.load() { known = try SpyderKnownPeer.decode(data, owner: own.id) }
     }
     private static func hexID(_ value: String) -> Bool {
-        value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+        value.utf8.count == 64 && !value.allSatisfy({ $0 == "0" }) &&
+            value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+    private static func validEndpoint(_ value: String, limit: Int) -> Bool {
+        !value.isEmpty && value.utf8.count <= limit && value.utf8.allSatisfy { (33...126).contains($0) }
+    }
+    private func matchesEndpoint(_ identity: String, transport: String, handle: String) -> Bool {
+        // Exact same device for an existing identity. Never alias another
+        // person's transport or private history, including pending admissions.
+        func matches(_ c: Contact) -> Bool {
+            if c.person.id == identity { return c.transport == transport && c.handle == handle }
+            return c.transport != transport && c.handle != handle
+        }
+        return peers.values.allSatisfy { matches($0) } && admitting.values.allSatisfy { matches($0) }
+    }
+    private func reserve(_ contact: Contact) throws {
+        try check()
+        let id = contact.person.id
+        guard connecting.contains(id), matchesEndpoint(id, transport: contact.transport, handle: contact.handle)
+        else { throw SpyderFirstMessageError.identityChanged }
+        admitting[id] = contact
     }
     private static func object(_ data: Data) throws -> [String: Any] {
         guard !data.isEmpty, data.count <= 128 * 1024,
@@ -217,9 +252,43 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
         guard let obj = try JSONSerialization.jsonObject(with: bytes) as? [String: Any], obj["ok"] as? Bool == true,
               obj["value"] is NSNull else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
     }
+    func updateNetworkPath(offline: Bool) {
+        guard !closed, offline != (pathGeneration == nil) else { return }
+        if !offline { pathGeneration = UUID(); return }
+        pathGeneration = nil
+        restorationDelay?.cancel()
+        restorationDelay = nil
+        restorationWakeRequested = false
+        // The old pass owns its connecting set until its child lookups exit.
+        restoration?.cancel()
+    }
+    func wakeMailbox() async throws {
+        try check()
+        guard let generation = pathGeneration else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+        // Never gate reconnection on the availability of the directory.
+        // A stale native proof still rejects traffic independently.
+        if proofContext != nil, renewedAt.duration(to: .now) >= .seconds(160) {
+            try? await refreshPilotIfDue()
+            try check()
+            guard generation == pathGeneration else { throw CancellationError() }
+        }
+        try await ack(["op":"mailbox_wake"])
+        try check()
+        guard generation == pathGeneration else { throw CancellationError() }
+        // Only an authenticated receive in Rust may invalidate the inbox.
+    }
     func recoverNetwork() async throws {
+        guard let generation = pathGeneration else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+        // Never gate reconnection on the availability of the directory.
+        // A stale native proof still rejects traffic independently.
+        if proofContext != nil, renewedAt.duration(to: .now) >= .seconds(160) {
+            try? await refreshPilotIfDue()
+            try check()
+            guard generation == pathGeneration else { throw CancellationError() }
+        }
         try await ack(["op":"network_reconnected"])
         try check()
+        guard generation == pathGeneration else { throw CancellationError() }
         retryKnownContacts(immediately: true)
         notify()
     }
@@ -237,20 +306,16 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
         guard count > 0 else { return .complete }
         return restoration != nil ? .loading(count) : .partial(count)
     }
-    private func startRestoringContacts() {
-        guard restoration == nil, !closed, ContinuousClock.now >= restorationRetryAfter else { return }
+    private func startRestoringContacts(attempt: Int = 0) {
+        guard !closed, pathGeneration != nil, restoration == nil, restorationDelay == nil,
+              ContinuousClock.now >= restorationRetryAfter else { return }
         let hints = known.filter { peers[$0.identity] == nil && !connecting.contains($0.identity) }
         guard !hints.isEmpty else { return }
-        restorationRetryAfter = ContinuousClock.now.advanced(by: .seconds(60))
         restoration = Task { [weak self] in
-            defer {
-                self?.restoration = nil
-                self?.restorationRetryAfter = ContinuousClock.now.advanced(by: .seconds(60))
-                self?.notify()
-            }
+            defer { self?.finishRestoration(attempt: attempt) }
             // The app can have been locked between persisting a hint and
             // receiving the decision acknowledgement. A still-pending request
-            // must remain a request. Check once per restore, not per contact.
+            // must remain a request. Check before starting any directory I/O.
             guard let rows = try? await self?.messageRequests() else { return }
             let pending = Set(rows.map(\.identity))
             guard let hints = try? self?.reconcileHints(hints, pending: pending) else { return }
@@ -258,23 +323,95 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
             // up the entire address book. Refresh the inbox once per batch.
             for start in stride(from: 0, to: hints.count, by: 4) {
                 guard let self, !self.closed, !Task.isCancelled else { return }
-                let batch = hints[start..<min(start + 4, hints.count)].map { hint in
-                    Task { @MainActor [weak self] in
-                        guard let self, !self.closed, !Task.isCancelled,
-                              self.peers[hint.identity] == nil, !self.connecting.contains(hint.identity) else { return }
-                        _ = try? await self.prepareConversation(name: hint.name, expectedIdentity: hint.identity, restoring: true)
-                    }
-                }
-                await withTaskCancellationHandler(operation: {
-                    for task in batch { await task.value }
-                }, onCancel: { for task in batch { task.cancel() } })
+                do { try await self.restoreBatch(hints[start..<min(start + 4, hints.count)]) }
+                catch { return }
+                guard !self.closed, !Task.isCancelled else { return }
                 self.notify()
             }
         }
         notify()
     }
+    private func restoreBatch(_ hints: ArraySlice<SpyderKnownPeer>) async throws {
+        let batch = Array(hints).filter { hint in
+            known.contains(hint) && peers[hint.identity] == nil && connecting.insert(hint.identity).inserted
+        }
+        defer {
+            for hint in batch {
+                connecting.remove(hint.identity)
+                admitting.removeValue(forKey: hint.identity)
+            }
+        }
+        let lookups = batch.map { hint in
+            Task { @MainActor [weak self] in
+                guard let self, !self.closed, !Task.isCancelled else { return }
+                do {
+                    let owner: String = try await self.call(["op":"resolve", "name":hint.name])
+                    guard owner == hint.identity else { return }
+                    let route = try await self.installVerifiedRoute(name: hint.name, identity: owner)
+                    try self.reserve(route)
+                } catch { return } // Keep an unavailable hint eligible for a later retry.
+            }
+        }
+        await withTaskCancellationHandler(operation: {
+            for lookup in lookups { await lookup.value }
+        }, onCancel: { for lookup in lookups { lookup.cancel() } })
+        try check()
+        let ready = batch.filter { admitting[$0.identity] != nil }
+        guard !ready.isEmpty else { return }
+        // A first message may arrive during lookup. Take one fresh snapshot
+        // for the batch, then publish without another suspension point.
+        let pending = Set(try await messageRequests().map(\.identity))
+        for hint in ready { connecting.remove(hint.identity) }
+        for hint in try reconcileHints(ready, pending: pending) {
+            if let contact = admitting[hint.identity] { peers[hint.identity] = contact }
+        }
+    }
+    private func finishRestoration(attempt: Int) {
+        guard !closed else { return }
+        restoration = nil
+        let wake = restorationWakeRequested
+        restorationWakeRequested = false
+        guard pathGeneration != nil, !Task.isCancelled || wake,
+              known.contains(where: { peers[$0.identity] == nil }) else {
+            notify()
+            return
+        }
+        // A reconnect during a failed directory lookup deserves one fresh
+        // pass. Do not overlap the old pass or reuse its list of identities.
+        if wake {
+            restorationRetryAfter = .now
+            startRestoringContacts()
+            if restoration == nil { notify() }
+            return
+        }
+        if Self.restorationDelays.indices.contains(attempt) {
+            let delay = Self.restorationDelays[attempt]
+            // A quiet inbox produces no revision to trigger another lookup.
+            // Keep a single cancellable timer and never hold the owner asleep.
+            restorationDelay = Task { [weak self] in
+                do { try await Task.sleep(for: delay) } catch { return }
+                guard let self, !self.closed, !Task.isCancelled else { return }
+                self.restorationDelay = nil
+                self.startRestoringContacts(attempt: attempt + 1)
+            }
+        } else {
+            // Stop automatic retries. Later contact refreshes retain the
+            // original cooldown and explicit network wakes can interrupt it.
+            restorationRetryAfter = ContinuousClock.now.advanced(by: .seconds(60))
+        }
+        notify()
+    }
     func retryKnownContacts(immediately: Bool = false) {
-        if immediately && restoration == nil { restorationRetryAfter = .now }
+        guard !closed, pathGeneration != nil, !Task.isCancelled else { return }
+        if immediately {
+            if restoration != nil {
+                restorationWakeRequested = true
+                return
+            }
+            restorationDelay?.cancel()
+            restorationDelay = nil
+            restorationRetryAfter = .now
+        }
         startRestoringContacts()
     }
     private func reconcileHints(_ hints: [SpyderKnownPeer], pending: Set<String>) throws -> [SpyderKnownPeer] {
@@ -318,7 +455,7 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
         try await establishSession(peer: person.id)
         return person
     }
-    func prepareConversation(name input: String, expectedIdentity: String?, restoring: Bool = false, reviewingBlocked: Bool = false) async throws -> SpyderChatPerson {
+    func prepareConversation(name input: String, expectedIdentity: String?, reviewingBlocked: Bool = false) async throws -> SpyderChatPerson {
         let name = try SpyderMessengerCutoverPolicy.name(input, prefix: false)
         let identity: String = try await call(["op":"resolve", "name":name])
         guard Self.hexID(identity), identity != own.id, expectedIdentity == nil || expectedIdentity == identity else {
@@ -334,36 +471,42 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
             guard ContinuousClock.now < deadline else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
             try await Task.sleep(for: .milliseconds(40))
         }
+        try check()
         if let existing = peers[identity], existing.person.name == name {
             let handle: String = try await call(["op":"conversation", "peer":existing.transport])
             guard existing.handle == handle else { throw SpyderFirstMessageError.identityChanged }
+            try await checkConversationAccess(handle: handle, reviewingBlocked: reviewingBlocked)
             return existing.person
         }
         guard connecting.insert(identity).inserted else { throw SpyderFirstMessageError.identityChanged }
-        defer { connecting.remove(identity) }
-        if !restoring, try await messageRequests().contains(where: { $0.identity == identity }) {
+        defer { connecting.remove(identity); admitting.removeValue(forKey: identity) }
+        if try await messageRequests().contains(where: { $0.identity == identity }) {
             notify()
             throw SpyderFirstMessageError.pendingRequest
         }
         let route = try await installVerifiedRoute(name: name, identity: identity)
-        if !restoring {
-            let state: LocalState = try await call(["op":"local_chat_state", "handle":route.handle])
-            guard let privacy = state.privacy else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
-            guard !privacy.blocked || reviewingBlocked else { throw SpyderFirstMessageError.blocked }
-            // A first message may have arrived during directory I/O.
-            if try await messageRequests().contains(where: { $0.identity == identity }) {
-                notify()
-                throw SpyderFirstMessageError.pendingRequest
-            }
+        try reserve(route)
+        try await checkConversationAccess(handle: route.handle, reviewingBlocked: reviewingBlocked)
+        // A first message may have arrived during directory I/O.
+        if try await messageRequests().contains(where: { $0.identity == identity }) {
+            notify()
+            throw SpyderFirstMessageError.pendingRequest
         }
         try check()
         try remember(identity: identity, name: name)
         peers[identity] = route
-        if !restoring { notify() }
+        notify()
         return route.person
     }
 
-    private func installVerifiedRoute(name: String, identity: String) async throws -> Contact {
+    private func checkConversationAccess(handle: String, reviewingBlocked: Bool) async throws {
+        let state: LocalState = try await call(["op":"local_chat_state", "handle":handle])
+        guard let privacy = state.privacy else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+        guard !privacy.blocked || reviewingBlocked else { throw SpyderFirstMessageError.blocked }
+    }
+
+    private func installVerifiedRoute(name: String, identity: String, expected: SpyderMessageRequest? = nil) async throws -> Contact {
+        try check()
         var plan = try await directory(name, identity)
         var verifiedTransport: String?
         for attempt in 0..<8 {
@@ -381,14 +524,21 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
             guard accepted.ok else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
             verifiedTransport = accepted.value; break
         }
-        guard let transport = verifiedTransport, !transport.isEmpty, transport.utf8.count <= 128, peers[identity].map({ $0.transport == transport }) ?? true else { throw SpyderMessengerCutoverPolicy.Failure.contextChanged }
+        guard let transport = verifiedTransport, Self.validEndpoint(transport, limit: 128) else {
+            throw SpyderFirstMessageError.identityChanged
+        }
+        let handle: String = try await call(["op":"conversation", "peer":transport])
+        guard Self.validEndpoint(handle, limit: 256),
+              matchesEndpoint(identity, transport: transport, handle: handle),
+              expected.map({ $0.identity == identity && $0.name == name && $0.peer == transport && $0.handle == handle }) ?? true
+        else { throw SpyderFirstMessageError.identityChanged }
+        // Install no address hints from a directory record linked to another
+        // transport or history, including a refresh of an inactive request.
         for address in plan.addresses {
-            try Task.checkCancellation()
+            try check()
             _ = try? await ack(["op":"address", "peer":transport, "address":address])
         }
-        try Task.checkCancellation()
-        let handle: String = try await call(["op":"conversation", "peer":transport])
-        guard !handle.isEmpty, handle.utf8.count <= 256, peers[identity].map({ $0.handle == handle }) ?? true else { throw SpyderMessengerCutoverPolicy.Failure.contextChanged }
+        try check()
         return Contact(person: Self.person(identity, name), transport: transport, handle: handle)
     }
     /// A verified local conversation handle is enough for history and drafts.
@@ -411,16 +561,18 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
 
     func messageRequests() async throws -> [SpyderMessageRequest] {
         let rows: [SpyderMessageRequest] = try await call(["op":"message_requests", "known":Array(peers.keys).sorted()])
-        guard rows.count <= 128, Set(rows.map(\.handle)).count == rows.count else {
+        guard rows.count <= 128, Set(rows.map(\.handle)).count == rows.count,
+              Set(rows.map(\.peer)).count == rows.count,
+              Set(rows.map(\.identity)).count == rows.count else {
             throw SpyderFirstMessageError.invalidRequest
         }
         var result: [SpyderMessageRequest] = []
         for row in rows {
-            guard row.identity != own.id, Self.hexID(row.identity), !row.identity.allSatisfy({ $0 == "0" }),
+            guard row.identity != own.id, Self.hexID(row.identity),
                   try SpyderMessengerCutoverPolicy.name(row.name, prefix: false) == row.name,
-                  !row.peer.isEmpty, row.peer.utf8.count <= 128, !row.handle.isEmpty, row.handle.utf8.count <= 256,
-                  row.handle.utf8.allSatisfy({ (33...126).contains($0) }),
-                  row.peer.utf8.allSatisfy({ (33...126).contains($0) }) else { throw SpyderFirstMessageError.invalidRequest }
+                  Self.validEndpoint(row.peer, limit: 128), Self.validEndpoint(row.handle, limit: 256),
+                  matchesEndpoint(row.identity, transport: row.peer, handle: row.handle)
+            else { throw SpyderFirstMessageError.invalidRequest }
             if peers[row.identity] == nil { result.append(row) }
         }
         return result
@@ -429,10 +581,12 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
     /// Peer-supplied URLs and attachments remain inert. No receipt command,
     /// remote fetch or automatic acceptance is part of this local lookup.
     func requestPreview(_ request: SpyderMessageRequest) async throws -> (String, Bool) {
-        guard try await messageRequests().contains(request) else { throw SpyderFirstMessageError.invalidRequest }
+        guard try await messageRequests().contains(request), !connecting.contains(request.identity)
+        else { throw SpyderFirstMessageError.invalidRequest }
         let page: HistoryPage = try await call(["op":"history_local", "handle":request.handle, "limit":1])
         guard page.items.count == 1, let row = page.items.first, !row.outgoing,
-              row.text.utf8.count <= 16 * 1024, peers[request.identity] == nil else {
+              row.text.utf8.count <= 16 * 1024, try await messageRequests().contains(request),
+              !connecting.contains(request.identity), peers[request.identity] == nil else {
             throw SpyderFirstMessageError.invalidRequest
         }
         return (String(row.text.prefix(500)), row.has_attachment)
@@ -447,7 +601,7 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
               !connecting.contains(request.identity) else { throw SpyderFirstMessageError.invalidRequest }
         let id = current.identity
         guard connecting.insert(id).inserted else { throw SpyderFirstMessageError.identityChanged }
-        defer { connecting.remove(id) }
+        defer { connecting.remove(id); admitting.removeValue(forKey: id) }
         let command: [String:Any] = ["op":"resolve_request", "peer":current.peer, "handle":current.handle, "decision":decision.rawValue]
         guard decision == .accept else {
             try await ack(command)
@@ -460,13 +614,20 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
         let resolved: String = try await call(["op":"resolve","name":current.name])
         guard resolved == id else { throw SpyderFirstMessageError.identityChanged }
         if !current.active {
-            let fresh = try await installVerifiedRoute(name: current.name, identity: id)
-            guard fresh.transport == current.peer, fresh.handle == current.handle else { throw SpyderFirstMessageError.identityChanged }
+            _ = try await installVerifiedRoute(name: current.name, identity: id, expected: current)
         }
         let handle: String = try await call(["op":"conversation", "peer":current.peer])
         guard handle == current.handle, peers[id] == nil else { throw SpyderFirstMessageError.identityChanged }
+        let route = Contact(person: Self.person(id, current.name), transport: current.peer, handle: handle)
+        try reserve(route)
         let state: LocalState = try await call(["op":"local_chat_state", "handle":handle])
         guard state.privacy?.blocked == false else { throw SpyderFirstMessageError.blocked }
+        // The binding can become active during a refresh, but the request
+        // selected by the user must still be present with the same endpoint.
+        guard try await messageRequests().contains(where: {
+            $0.identity == id && $0.peer == current.peer && $0.handle == handle && $0.name == current.name
+        }) else { throw SpyderFirstMessageError.invalidRequest }
+        try check()
         // Persist a restorable hint before consuming the durable request.
         // A storage failure must leave the incoming chat in the requests list.
         let oldHint = known.first { $0.identity == id }
@@ -493,8 +654,7 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
             throw error
         }
         try check()
-        let person = Self.person(id, current.name)
-        peers[id] = Contact(person: person, transport: current.peer, handle: handle)
+        peers[id] = route
         if current.active {
             // A restored Signal session may no longer have a live QUIC route.
             // Never wait for discovery on the way to the composer. The host
@@ -506,7 +666,7 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
             }
         }
         notify()
-        return person
+        return route.person
     }
 
     private func contact(_ peer: String) throws -> Contact {
@@ -928,36 +1088,117 @@ enum SpyderRequestDecision: String, Sendable { case accept, decline, block }
         let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         watchers[token] = continuation
         continuation.onTermination = { [weak self] _ in Task { @MainActor in self?.removeWatcher(token) } }
-        continuation.yield(())
         if watcherTask == nil {
-            // Local ABI revision polling only, not HTTP polling. A native event
-            // callback can replace this without changing the Wallet contract.
+            // Install the subscription before yielding the initial refresh.
+            // A concurrent commit is either in that snapshot or buffered here.
+            let revisions = channel.changes()
             watcherTask = Task { [weak self] in
-                while !Task.isCancelled {
-                    do { try await Task.sleep(for: .milliseconds(350)) } catch { break }
-                    guard let self, !self.closed else { break }
-                    do {
-                        let revision: UInt64 = try await self.call(["op":"changes"])
-                        if self.revision != revision { self.revision = revision; self.notify() }
-                    } catch { if self.closed || Task.isCancelled { break } }
+                var latest: UInt64?
+                for await revision in revisions {
+                    guard !Task.isCancelled, let self, !self.closed else { return }
+                    guard latest != revision else { continue }
+                    latest = revision
+                    self.notify()
                 }
             }
         }
+        continuation.yield(())
         return stream
     }
     private func removeWatcher(_ token: UUID) {
         watchers.removeValue(forKey: token)
         if watchers.isEmpty { watcherTask?.cancel(); watcherTask = nil }
     }
+    // Refresh before the pilot's 5-minute proof horizon. Keep the old session
+    // only when Rust has verified every binding against the fresh state.
+    func maintainPilot(sources: [SpyderIdentityProofSource], signed: Data) throws {
+        try check()
+        guard sources.count == 1, proofLoop == nil else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+        proofContext = (try SpyderIdentityProofSync(sources: sources, command: channel.command), signed)
+        renewedAt = .now
+        proofLoop = Task { @MainActor [weak self] in
+            var delay = 100
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                guard let self, !self.closed else { return }
+                guard self.pathGeneration != nil else { continue }
+                do {
+                    try await self.refreshPilotIfDue()
+                    delay = 100
+                } catch {
+                    delay = 20
+                }
+            }
+        }
+    }
+
+    func refreshPilotIfDue(force: Bool = false) async throws {
+        guard let context = proofContext else { return }
+        try check()
+        if let renewing { return try await renewing.value }
+        guard force || renewedAt.duration(to: .now) >= .seconds(80) else { return }
+        let task = Task { @MainActor [weak self] in
+            let retained = try await context.sync.refresh()
+            guard let self else { throw CancellationError() }
+            try self.check()
+            if !retained {
+                // Persistent conversations, pins and local drafts survive.
+                // Old in-memory routes can no longer authorize any request.
+                self.restoration?.cancel()
+                for task in self.routeUpdates.values { task.cancel() }
+                self.peers.removeAll()
+                self.admitting.removeAll()
+                self.notify()
+                let name = try SpyderMessengerCutoverPolicy.name(self.own.username ?? "", prefix: false)
+                let owner: String = try await self.call(["op":"resolve", "name":name])
+                guard owner == self.own.id else { throw SpyderMessengerCutoverPolicy.Failure.contextChanged }
+                try await self.ack(["op":"install_local", "identity":owner, "signed":try Self.object(context.signed)])
+                self.retryKnownContacts(immediately: true)
+            }
+            self.renewedAt = .now
+        }
+        renewing = task
+        defer { renewing = nil }
+        try await task.value
+    }
+
+    // Only a verified, already installed public binding goes to the pilot.
+    // Publication cannot delay local chat startup, enrollment or proof sync.
+    func publishPilotBinding(_ signed: Data, origin: URL,
+                             submit: @escaping @Sendable (URL, Data) async throws -> Data = {
+                                 try await SpyderBoundedProofHTTP.submit($0, body: $1)
+                             }) {
+        guard !closed, origin.scheme == "https", !signed.isEmpty, signed.count <= 4096 else { return }
+        let url = origin.appendingPathComponent("v1/messenger/devices")
+        publication?.cancel()
+        publication = Task { @MainActor [weak self] in
+            for delay in [0, 2, 10, 45] {
+                if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000) }
+                guard self?.closed == false, !Task.isCancelled else { return }
+                do {
+                    let receipt = try await submit(url, signed)
+                    if let value = try? JSONDecoder().decode([String: Bool].self, from: receipt),
+                       value == ["ok": true] { return }
+                } catch is CancellationError { return }
+                catch { continue }
+            }
+        }
+    }
+
     func lock() {
         guard !closed else { return }; closed = true
+        publication?.cancel(); publication = nil
+        proofLoop?.cancel(); proofLoop = nil
+        renewing?.cancel(); renewing = nil; proofContext = nil
         #if SPYDER_MESSENGER_V2 && SPYDER_MESSENGER_CALLS
         foregroundCalls?.shutdown(); foregroundCalls = nil
         #endif
+        restorationDelay?.cancel(); restorationDelay = nil; restorationWakeRequested = false
         restoration?.cancel(); restoration = nil; known.removeAll(); previews.removeAll()
         for task in routeUpdates.values { task.cancel() }; routeUpdates.removeAll()
         watcherTask?.cancel(); watcherTask = nil
         for c in watchers.values { c.finish() }; watchers.removeAll(); peers.removeAll(); connecting.removeAll()
+        admitting.removeAll()
         let channel = self.channel
         Task { await channel.close() }
     }

@@ -1,0 +1,38 @@
+[Unit]
+Description=Spyder loopback identity and device gateway
+Wants=spyder-chain.service
+After=network.target spyder-chain.service
+
+[Service]
+Type=exec
+User=spyder-gateway
+Group=spyder-gateway
+StateDirectory=spyder-gateway
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/spyder-gateway
+UMask=0077
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/spyder-pilot/identity_gateway.py
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectProc=invisible
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+InaccessiblePaths=-/etc/spyder -/var/lib/spyder-chain -/var/lib/spyder-monitor -/var/lib/spyder-relay -/var/lib/spyder-mailbox -/var/lib/spyder-push -/var/lib/spyder-subscriptions -/var/lib/spyder-cases -/var/lib/spyder-erasure
+TasksMax=64
+MemoryMax=256M
+LimitNOFILE=256
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

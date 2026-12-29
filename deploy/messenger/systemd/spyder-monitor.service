@@ -1,0 +1,33 @@
+[Unit]
+Description=Spyder local pilot functional checks
+After=spyder-chain.service spyder-gateway.service spyder-relay.service spyder-mailbox.service
+
+[Service]
+Type=oneshot
+User=spyder-monitor
+Group=spyder-monitor
+StateDirectory=spyder-monitor
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/spyder-monitor
+UMask=0077
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/spyder-pilot/pilot.py check
+TimeoutStartSec=120s
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectProc=invisible
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+InaccessiblePaths=-/etc/spyder -/var/lib/spyder-chain -/var/lib/spyder-gateway -/var/lib/spyder-relay -/var/lib/spyder-mailbox -/var/lib/spyder-push -/var/lib/spyder-subscriptions -/var/lib/spyder-cases -/var/lib/spyder-erasure
+TasksMax=64
+MemoryMax=256M
+LimitNOFILE=512
+LimitCORE=0

@@ -3,6 +3,8 @@
 //! in-memory Block 04 LabSession intentionally does not implement this trait.
 #[cfg(all(feature="transport",feature="signal-lab"))]
 pub(crate) mod requests;
+#[cfg(feature="transport")]
+mod continuity;
 use crate::{binding::VerifiedBinding, storage::Store, wire::CipherFrame};
 use rand_core::{OsRng,RngCore};
 use serde::{Deserialize,Serialize,de::DeserializeOwned};
@@ -75,6 +77,16 @@ pub struct Message {pub id:String,pub outgoing:bool,pub text:String,#[serde(defa
 struct Pending {event:Event,frame:CipherFrame,crypto_context:String}
 #[derive(Clone,Debug,Serialize,Deserialize)]
 struct QueueEntry {id:String,attempts:u32,next_ms:u64,last_attempt_ms:Option<u64>,receipt:bool,read_receipt:bool,#[serde(default)] direct_accepted:bool}
+impl QueueEntry {
+    fn due(&self, now: u64, wake: u64, share_read: bool) -> bool {
+        if self.read_receipt && !share_read { return false; }
+        // A backwards clock adjustment must not postpone a committed message.
+        match self.last_attempt_ms {
+            None => true,
+            Some(last) => last > now || self.next_ms <= now || (last < wake && wake <= now),
+        }
+    }
+}
 #[derive(Clone,Debug)]
 pub struct Dispatch {pub event_id:String,pub frame:CipherFrame,pub attempt:u32,pub direct_accepted:bool,pub created_ms:u64}
 #[derive(Clone,Debug,Serialize,Deserialize)]
@@ -209,6 +221,10 @@ impl HistoryRevisions {
 pub struct Messenger {store:Store, history_revisions:HistoryRevisions}
 impl Messenger {
     pub fn new(store:Store)->Self{Self{store,history_revisions:HistoryRevisions::default()}}
+    #[cfg(all(feature = "transport", feature = "signal-lab"))]
+    pub(crate) fn history_sequence(&self) -> u64 {
+        self.history_revisions.sequence
+    }
     pub(crate) fn history_version(&self, handle:&str)->u64 {
         self.history_revisions.version(handle)
     }
@@ -480,11 +496,39 @@ impl Messenger {
     pub fn mark_read_local(&mut self,handle:&str,target:&str)->R<()> {check_id(target)?;let c=Scope::from_local_handle(handle)?;let p=self.prefs(&c)?;let mut b=Batch::new();let mut m=message(&self.store,&b,&c,target)?;if m.outgoing||m.local_read{return Ok(())}m.local_read=true;m.read_receipt_due=p.share_read&&!p.blocked;b.put(c.key("message",target),&m)?;b.commit(&mut self.store,BTreeMap::new())?;
         self.history_revisions.committed(&c.conversation);
         Ok(())}
-    pub async fn mark_read<S:TransactionalSession>(&mut self,engine:&S,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,target:&str)->R<()> {
-        check_id(target)?;let c=Scope::verified(local,peer,now)?;self.mark_read_local(&c.conversation,target)?;let p=self.prefs(&c)?;let mut b=Batch::new();let mut m=message(&self.store,&b,&c,target)?;if m.outgoing||!m.read_receipt_due{return Ok(())}
-        m.read_receipt_due=false;b.put(c.key("message",target),&m)?;
-        let mut tx=RatchetTxn::new(&self.store,c.local.clone());if p.share_read&&!p.blocked {let e=Event::new(Action::Receipt{target:target.into(),level:ReceiptLevel::Read},now)?;let bytes=e.wire_bytes()?;let f=engine.seal(&mut tx,local,peer,&bytes).await?;enqueue(&self.store,&mut b,&c,e,f,now)?;if tx.writes.is_empty(){return Err("missing ratchet update".into())}}
-        let writes=tx.writes;b.commit(&mut self.store,writes)
+    /// In the native app an unread row is the retry signal. Never make it
+    /// disappear from that set before the receipt and session writes commit.
+    /// Also finish a previously staged, explicit offline mark_read_local.
+    pub async fn mark_read<S: TransactionalSession>(
+        &mut self, engine: &S, local: &VerifiedBinding, peer: &VerifiedBinding,
+        now: u64, target: &str,
+    ) -> R<()> {
+        check_id(target)?;
+        let c = Scope::verified(local, peer, now)?;
+        let mut b = Batch::new();
+        let mut row = message(&self.store, &b, &c, target)?;
+        if row.outgoing || (row.local_read && !row.read_receipt_due) {
+            return Ok(());
+        }
+        let prefs = self.prefs(&c)?;
+        let mut tx = RatchetTxn::new(&self.store, c.local.clone());
+        if prefs.share_read && !prefs.blocked {
+            let receipt = Event::new(Action::Receipt {
+                target: target.into(), level: ReceiptLevel::Read,
+            }, now)?;
+            let bytes = receipt.wire_bytes()?;
+            let frame = engine.seal(&mut tx, local, peer, &bytes).await?;
+            if tx.writes.is_empty() { return Err("missing ratchet update".into()); }
+            enqueue(&self.store, &mut b, &c, receipt, frame, now)?;
+        }
+        let visible_change = !row.local_read;
+        row.local_read = true;
+        row.read_receipt_due = false;
+        b.put(c.key("message", target), &row)?;
+        let writes = tx.writes;
+        b.commit(&mut self.store, writes)?;
+        if visible_change { self.history_revisions.committed(&c.conversation); }
+        Ok(())
     }
     /// Ephemeral events are never queued. Persist crypto advance before emitting
     /// frame; host sends once only, coalesces activity and enforces rate limits.
@@ -509,29 +553,129 @@ impl Messenger {
         if !pending.iter().any(|e| e.next_ms>now && e.last_attempt_ms.is_some_and(|last|last<now))
             || self.prefs(&c)?.blocked {return Ok(())}
         let prev:u64=load(&self.store,NS,&c.key("wake",""))?.unwrap_or(0);
-        if now<=prev{return Ok(())}
+        // A wall-clock correction must not pin future wakeups to the
+        // pre-correction epoch. Endpoint freshness was checked above.
+        if now == prev { return Ok(()); }
         b.put(c.key("wake",""),&now)?;
         b.commit(&mut self.store,BTreeMap::new())
     }
     pub fn due(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,limit:usize)->R<Vec<Dispatch>>{
         self.due_excluding(local,peer,now,limit,&HashSet::new())
     }
+    /// A dial is not a send. Inspect the eligible work without changing the
+    /// journal, advancing retry counters or exposing an encrypted frame to a task.
+    #[cfg(feature="transport")]
+    pub(crate) fn needs_connection(&self, local: &VerifiedBinding, peer: &VerifiedBinding, now: u64) -> R<bool> {
+        let c = Scope::verified(local, peer, now)?;
+        let prefs = self.prefs(&c)?;
+        if prefs.blocked { return Ok(false); }
+        let entries = queue(&self.store, &Batch::new(), &c)?;
+        if entries.is_empty() { return Ok(false); }
+        let wake = load(&self.store, NS, &c.key("wake", ""))?.unwrap_or(0);
+        Ok(entries.iter().any(|e| e.due(now, wake, prefs.share_read)))
+    }
+
+    /// A slow live request may race a cancellation, block, read preference
+    /// change or authenticated receipt. Re-read the committed journal at the
+    /// deadline and never seal the same logical event twice.
+    #[cfg(feature="transport")]
+    pub(crate) fn mailbox_copy(&self, local: &VerifiedBinding, peer: &VerifiedBinding,
+                               now: u64, scope: &str, id: &str) -> R<Option<CipherFrame>> {
+        let c = Scope::verified(local, peer, now)?;
+        if c.conversation != scope { return Err("fallback scope changed".into()); }
+        let prefs = self.prefs(&c)?;
+        if prefs.blocked { return Ok(None); }
+        let b = Batch::new();
+        let entries = queue(&self.store, &b, &c)?;
+        if !entries.iter().any(|e| e.id == id && e.attempts > 0 && !e.direct_accepted
+            && (!e.read_receipt || prefs.share_read)) { return Ok(None); }
+        let p: Pending = b.get(&self.store, &c.key("packet", id))?.ok_or("missing queued packet")?;
+        if p.crypto_context != c.crypto_context || p.event.id != id {
+            return Err("invalid fallback context".into());
+        }
+        if now >= p.event.created_ms.saturating_add(crate::mailbox::TTL_MS) { return Ok(None); }
+        p.frame.validate()?;
+        Ok(Some(p.frame))
+    }
+
     /// Exclude outstanding network requests BEFORE mutating the durable queue.
     /// A timer tick is not a new attempt; only selected frames advance backoff.
-    pub fn due_excluding(&mut self,local:&VerifiedBinding,peer:&VerifiedBinding,now:u64,limit:usize,inflight:&HashSet<String>)->R<Vec<Dispatch>>{
-        let c=Scope::verified(local,peer,now)?;if limit==0||limit>16{return Err("invalid dispatch limit".into())}let prefs=self.prefs(&c)?;if prefs.blocked{return Ok(vec![])}
-        let mut b=Batch::new();let mut entries=queue(&self.store,&b,&c)?;let wake:u64=load(&self.store,NS,&c.key("wake",""))?.unwrap_or(0);let mut result=vec![];let mut cancel=vec![];
-        // Receipt priority; stable FIFO order within each class. Inspect the
-        // small encrypted index, open only selected ciphertext records.
-        let mut order:Vec<usize>=(0..entries.len()).collect();order.sort_by_key(|i|!entries[*i].receipt);
-        for i in order {if result.len()==limit||cancel.len()>=32{break}let entry=&mut entries[i];
-            if !prefs.share_read&&entry.read_receipt{cancel.push(entry.id.clone());continue}
-            if inflight.contains(&entry.id){continue}
-            if entry.next_ms>now&&!entry.last_attempt_ms.is_some_and(|last|last<wake&&wake<=now){continue}
-            let p:Pending=b.get(&self.store,&c.key("packet",&entry.id))?.ok_or("missing queued packet")?;p.frame.validate()?;if p.crypto_context!=c.crypto_context{return Err("queued session changed; explicit rekey required".into())}
-            entry.attempts=entry.attempts.saturating_add(1);let delay=500u64.saturating_mul(1u64<<entry.attempts.min(7)).min(60_000);entry.next_ms=now.saturating_add(delay);entry.last_attempt_ms=Some(now);result.push(Dispatch{event_id:entry.id.clone(),frame:p.frame,attempt:entry.attempts,direct_accepted:entry.direct_accepted,created_ms:p.event.created_ms});
+    pub fn due_excluding(
+        &mut self, local: &VerifiedBinding, peer: &VerifiedBinding, now: u64,
+        limit: usize, inflight: &HashSet<String>,
+    ) -> R<Vec<Dispatch>> {
+        self.due_for_transport(local, peer, now, limit, inflight, true)
+    }
+    pub(crate) fn due_for_transport(
+        &mut self, local: &VerifiedBinding, peer: &VerifiedBinding, now: u64,
+        limit: usize, inflight: &HashSet<String>, allow_direct: bool,
+    ) -> R<Vec<Dispatch>> {
+        let c = Scope::verified(local, peer, now)?;
+        if limit == 0 || limit > 16 { return Err("invalid dispatch limit".into()); }
+        let prefs = self.prefs(&c)?;
+        if prefs.blocked{return Ok(vec![])}
+        let mut b = Batch::new();
+        let mut entries = queue(&self.store, &b, &c)?;
+        if entries.is_empty() { return Ok(vec![]); }
+        let wake: u64 = load(&self.store, NS, &c.key("wake", ""))?.unwrap_or(0);
+
+        // Privacy cancellations are independent of scheduling. Bound the
+        // transaction and skip every disallowed row, including the remainder.
+        let mut cancelled = 0;
+        if !prefs.share_read {
+            for entry in entries.iter().filter(|e| e.read_receipt).take(32) {
+                b.put(c.key("packet", &entry.id), &Option::<Pending>::None)?;
+                cancelled += 1;
+            }
         }
-        if !result.is_empty()||!cancel.is_empty(){entries.retain(|i|!cancel.contains(&i.id));for id in cancel{b.put(c.key("packet",&id),&Option::<Pending>::None)?;}b.put(c.key("pending",""),&entries)?;b.commit(&mut self.store,BTreeMap::new())?;}Ok(result)
+        let mut order: Vec<_> = entries.iter().enumerate().filter_map(|(i, e)| {
+            (e.due(now, wake, prefs.share_read) && !inflight.contains(&e.id)
+                && (allow_direct || !e.direct_accepted)).then_some(i)
+        }).collect();
+        // Never let a reconnect keep selecting the same oldest four packets.
+        // First attempts lead. Among retries the least recently tried goes
+        // first. A mixed window always reserves space for both traffic classes.
+        order.sort_by_key(|&i| {
+            let entry = &entries[i];
+            (entry.last_attempt_ms, !entry.receipt, entry.attempts)
+        });
+        if limit > 1 && order.len() > limit {
+            let class = entries[order[0]].receipt;
+            if let Some(index) = order.iter().position(|&i| entries[i].receipt != class) {
+                if index >= limit { order.swap(limit - 1, index); }
+            }
+        }
+
+        let mut result = Vec::with_capacity(limit);
+        for i in order.into_iter().take(limit) {
+            let entry = &mut entries[i];
+            let packet: Pending = b.get(&self.store, &c.key("packet", &entry.id))?
+                .ok_or("missing queued packet")?;
+            packet.frame.validate()?;
+            if packet.crypto_context != c.crypto_context {
+                return Err("queued session changed; explicit rekey required".into());
+            }
+            entry.attempts = entry.attempts.saturating_add(1);
+            let delay = 500u64.saturating_mul(1u64 << entry.attempts.min(7)).min(60_000);
+            entry.next_ms = now.saturating_add(delay);
+            entry.last_attempt_ms = Some(now);
+            result.push(Dispatch {
+                event_id: entry.id.clone(), frame: packet.frame, attempt: entry.attempts,
+                direct_accepted: entry.direct_accepted, created_ms: packet.event.created_ms,
+            });
+        }
+        if !result.is_empty() || cancelled != 0 {
+            entries.retain(|e| {
+                if e.read_receipt && cancelled > 0 {
+                    cancelled -= 1;
+                    return false;
+                }
+                true
+            });
+            b.put(c.key("pending", ""), &entries)?;
+            b.commit(&mut self.store, BTreeMap::new())?;
+        }
+        Ok(result)
     }
     /// Called after an authenticated direct peer transport ACK for the matching
     /// request. Relay acceptance must NOT call this API. ACK != delivered.

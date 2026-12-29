@@ -14,6 +14,13 @@ if [[ "$mode" == rust ]]; then
   cargo test --manifest-path "$module/Cargo.toml" --locked --no-default-features --features transport,signal-lab,server-fixtures --test binding
   cargo test --manifest-path "$module/Cargo.toml" --locked --no-default-features --features transport,signal-lab --tests
   cargo test --manifest-path "$module/Cargo.toml" --locked --no-default-features --features transport --bin spyder-push
+  if [[ "$(uname -s)" == Linux ]]; then
+    cargo test --manifest-path "$chain/Cargo.toml" --locked --lib bft_runtime::pilot
+    cargo test --manifest-path "$module/Cargo.toml" --locked --no-default-features --features transport,server-fixtures --bin spyder-directory --bin spyder-probe
+    cargo build --manifest-path "$module/Cargo.toml" --locked --no-default-features --features transport,pilot-validator --bins
+    cargo build --manifest-path "$module/Cargo.toml" --locked --no-default-features --features transport,server-fixtures --example pilot-fixture
+    python3 -B deploy/messenger/pilot_smoke.py --bin-dir "${CARGO_TARGET_DIR:-$module/target}/debug"
+  fi
   exit 0
 fi
 [[ "$mode" == local ]] || { echo 'Usage: verify_messenger_testflight.sh [local|rust]'; exit 64; }
@@ -23,6 +30,9 @@ python3 "$module/tools/test_mailbox_plan.py"
 python3 "$module/tools/verify_mailbox_sql.py"
 python3 deploy/messenger/test_inventory.py
 python3 deploy/messenger/test_provision_batch.py
+python3 -B deploy/messenger/test_pilot_load.py
+python3 -B -m unittest discover -s ci/tests -p test_spyder_device_quality.py
+python3 -B -m unittest discover -s ci/tests -p test_spyder_testflight07.py
 python3 -m unittest discover -s ci/tests -p test_spider_genesis.py
 python3 -m unittest discover -s ci/tests -p test_universal_identity_block01.py
 python3 -m unittest discover -s ci/tests -p test_universal_auth_block02.py
@@ -49,6 +59,12 @@ swiftc -warnings-as-errors -swift-version 6 modules/spyder-light-node/apple/Spyd
 "$tmp/network-config"
 swiftc -warnings-as-errors -swift-version 6 Console/ChatLive/SpyderIdentityProofSync.swift Packages/SpyderCore/Sources/SpyderCore/CommunicationDeviceBinding.swift "$module/tests/apple/IdentityProvisioningTests.swift" -o "$tmp/identity"
 "$tmp/identity" "$module/test-vectors/binding-v1.json"
+swiftc -warnings-as-errors -swift-version 6 Console/ChatLive/SpyderRecoveryPolicy.swift "$module/tests/apple/PathRecoveryTests.swift" -o "$tmp/path-recovery"
+"$tmp/path-recovery"
+swiftc -warnings-as-errors -swift-version 6 Console/ChatLive/SpyderRecoveryPolicy.swift "$module/tests/apple/NotificationWakeTests.swift" -o "$tmp/notification-wake"
+"$tmp/notification-wake"
+swiftc -warnings-as-errors -swift-version 6 Console/ChatLive/SpyderPushSubscription.swift Console/ChatLive/SpyderPushDelivery.swift "$module/tests/apple/PushSubscriptionLifecycleTests.swift" -o "$tmp/push-lifecycle"
+"$tmp/push-lifecycle"
 python3 "$module/tools/verify_wallet_provider.py" "$tmp/wallet-models.swift"
 provider=("$tmp/wallet-models.swift" Console/ChatLive/SpyderMessengerCandidateBackend.swift Console/ChatLive/SpyderMessengerCutoverPolicy.swift Console/ChatLive/SpyderNativeWalletBackend.swift Console/ChatLive/SpyderIdentityProofSync.swift Console/ChatLive/SpyderPeerDirectory.swift)
 for suite in NativeWalletBackendTests ProvisioningLifecycleTests PeerDirectoryTests; do
@@ -65,6 +81,8 @@ clang -c -I "$module/include" "$module/tests/apple/NativeHostBridgeStub.c" -o "$
 swiftc -warnings-as-errors -swift-version 6 -I "$module/include" "$module/apple/SpyderNativeHost.swift" "$module/tests/apple/NativeHostBridgeTests.swift" "$tmp/native-stub.o" -o "$tmp/native-bridge"
 "$tmp/native-bridge"
 swiftc -warnings-as-errors -swift-version 5 -typecheck "${provider[@]}"
+# Compile the real local credential boundary as well as the command bridge.
+swiftc -warnings-as-errors -swift-version 6 -I "$module/include" -typecheck "$module/apple/SpyderMessengerKeyMaterial.swift" "$module/tests/apple/KeyLifecycleTests.swift"
 swiftc -warnings-as-errors -swift-version 6 -D SPYDER_MESSENGER_V2 -I "$module/include" -typecheck "${provider[@]}" "$module/apple/SpyderNativeHost.swift" "$module/apple/SpyderWalletNativeChannel.swift" "$module/apple/SpyderMessengerKeyMaterial.swift" "$module/apple/SpyderMessengerKeychain.swift"
 swiftc -warnings-as-errors -swift-version 6 -D SPYDER_MESSENGER_V2 -D SPYDER_MESSENGER_CALLS -typecheck "${provider[@]}" "$module/apple/SpyderForegroundCalls.swift"
 swiftc -warnings-as-errors -swift-version 6 modules/spyder-light-node/apple/SpyderCheckpointPolicy.swift modules/spyder-light-node/tests/apple/CheckpointPolicyTests.swift -o "$tmp/checkpoint"

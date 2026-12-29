@@ -66,10 +66,86 @@ PRAGMA synchronous=FULL;
 PRAGMA secure_delete=ON;
 CREATE TABLE IF NOT EXISTS mailboxes(id BLOB PRIMARY KEY NOT NULL, writer BLOB NOT NULL, lease INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS packets(mailbox BLOB NOT NULL REFERENCES mailboxes(id) ON DELETE CASCADE, id BLOB NOT NULL, kind INTEGER NOT NULL, body BLOB, expires INTEGER NOT NULL, PRIMARY KEY(mailbox,id));
+CREATE TABLE IF NOT EXISTS mailbox_scans(
+    mailbox BLOB PRIMARY KEY NOT NULL REFERENCES mailboxes(id) ON DELETE CASCADE,
+    after_row INTEGER NOT NULL, through_row INTEGER NOT NULL
+) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS active_packets ON packets(mailbox) WHERE body IS NOT NULL;
 CREATE INDEX IF NOT EXISTS expiry ON packets(expires);
 CREATE INDEX IF NOT EXISTS lease_expiry ON mailboxes(lease);
 "#;
+// Fetch is non-destructive. A lost response or a rejected ciphertext can
+// leave the entire first page undeleted. Walk each mailbox in insertion order
+// up to a fixed tail, then revisit outstanding packets from the beginning.
+// The cursor contains no read capability and never counts as a receipt.
+fn fetch_page(tx: &rusqlite::Transaction<'_>, mailbox: &Digest32, limit: u8) -> R<Vec<Packet>> {
+    let scan: Option<(i64, i64)> = tx.query_row(
+        "SELECT after_row,through_row FROM mailbox_scans WHERE mailbox=?1",
+        [&mailbox[..]], |row| Ok((row.get(0)?, row.get(1)?)),
+    ).optional().map_err(db_err)?;
+
+    let read_page = |cursor: Option<(i64, i64)>| -> R<Vec<Packet>> {
+        let sql = if cursor.is_some() {
+            "SELECT p.id,p.kind,p.body FROM packets p WHERE p.mailbox=?1 AND p.body IS NOT NULL AND p.rowid>?3 AND p.rowid<=?4 ORDER BY p.rowid LIMIT ?2"
+        } else {
+            "SELECT id,kind,body FROM packets WHERE mailbox=?1 AND body IS NOT NULL ORDER BY rowid LIMIT ?2"
+        };
+        let mut statement = tx.prepare(sql).map_err(db_err)?;
+        let mut rows = match cursor {
+            Some((after, through)) => statement.query(params![&mailbox[..], limit, after, through]),
+            None => statement.query(params![&mailbox[..], limit]),
+        }.map_err(db_err)?;
+        let mut packets = Vec::with_capacity(limit as usize);
+        while let Some(row) = rows.next().map_err(db_err)? {
+            let id: Digest32 = row.get::<_, Vec<u8>>(0).map_err(db_err)?
+                .try_into().map_err(|_| "invalid stored packet id")?;
+            let frame = CipherFrame {
+                version: 1,
+                kind: row.get(1).map_err(db_err)?,
+                ciphertext: row.get(2).map_err(db_err)?,
+            };
+            frame.validate()?;
+            if packet_id(mailbox, &frame) != id { return Err("invalid stored packet".into()); }
+            packets.push(Packet { id, frame });
+        }
+        Ok(packets)
+    };
+
+    let mut items = read_page(scan)?;
+    let mut through = scan.map(|(_, end)| end);
+    if scan.is_some() && items.is_empty() {
+        // The unread tail may have expired or been deleted since the last
+        // fetch. Wrap in this transaction rather than returning a false idle.
+        items = read_page(None)?;
+        through = None;
+    }
+    if items.len() == limit as usize {
+        let last = &items[items.len() - 1].id; // limit was validated as nonzero
+        let after: i64 = tx.query_row(
+            "SELECT rowid FROM packets WHERE mailbox=?1 AND id=?2",
+            params![&mailbox[..], &last[..]], |row| row.get(0),
+        ).map_err(db_err)?;
+        let end: i64 = match through {
+            Some(end) => end,
+            None => tx.query_row(
+                "SELECT MAX(rowid) FROM packets WHERE mailbox=?1 AND body IS NOT NULL",
+                [&mailbox[..]], |row| row.get(0),
+            ).map_err(db_err)?,
+        };
+        if after < end {
+            tx.execute(
+                "INSERT INTO mailbox_scans VALUES(?1,?2,?3) ON CONFLICT(mailbox) DO UPDATE SET after_row=excluded.after_row, through_row=excluded.through_row",
+                params![&mailbox[..], after, end],
+            ).map_err(db_err)?;
+            return Ok(items);
+        }
+    }
+    if scan.is_some() {
+        tx.execute("DELETE FROM mailbox_scans WHERE mailbox=?1", [&mailbox[..]]).map_err(db_err)?;
+    }
+    Ok(items)
+}
+
 pub struct MailboxStore{conn:Connection,admission_hash:Digest32}
 impl MailboxStore{
     /// Operator-specific admission token limits unsolicited mailbox creation.
@@ -138,8 +214,7 @@ impl MailboxStore{
             Request::Fetch{read,limit}=>{
                 if !valid(&read)||limit==0||limit>FETCH_LIMIT{return Ok(Response::Rejected)}let mailbox=mailbox_id(&read);
                 let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM mailboxes WHERE id=?1)",[&mailbox[..]],|r|r.get(0)).map_err(db_err)?;if !exists{return Ok(Response::Rejected)}
-                let mut statement=tx.prepare("SELECT id,kind,body FROM packets WHERE mailbox=?1 AND body IS NOT NULL ORDER BY rowid LIMIT ?2").map_err(db_err)?;
-                let rows=statement.query_map(params![&mailbox[..],limit],|r|Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,u8>(1)?,r.get::<_,Vec<u8>>(2)?))).map_err(db_err)?;let mut items=Vec::new();for row in rows{let(id,kind,ciphertext)=row.map_err(db_err)?;let frame=CipherFrame{version:1,kind,ciphertext};frame.validate()?;let id:Digest32=id.try_into().map_err(|_|"invalid stored packet id")?;if packet_id(&mailbox,&frame)!=id{return Err("invalid stored packet".into())}items.push(Packet{id,frame});}Response::Packets{items}
+                Response::Packets { items: fetch_page(&tx, &mailbox, limit)? }
             },
             Request::Delete{read,packet}=>{
                 if !valid(&read){return Ok(Response::Rejected)}let mailbox=mailbox_id(&read);let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM mailboxes WHERE id=?1)",[&mailbox[..]],|r|r.get(0)).map_err(db_err)?;if !exists{return Ok(Response::Rejected)}

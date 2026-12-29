@@ -126,6 +126,16 @@ public actor SpyderIdentityProofSync {
         guard r.ok else { throw SpyderIdentityProofSource.Failure.invalidProof }; return r.value
     }
     public func synchronize() async throws -> UInt64 {
+        try await run(refresh: false).height
+    }
+
+    /// A live wallet sends the final batch and its snapshot together. Rust
+    /// decides whether all existing signed bindings still authorize traffic.
+    func refresh() async throws -> Bool {
+        try await run(refresh: true).retained
+    }
+
+    private func run(refresh: Bool) async throws -> (height: UInt64, retained: Bool) {
         guard !syncing else { throw SpyderIdentityProofSource.Failure.busy }
         syncing = true; defer { syncing = false }
         var remaining = budget
@@ -135,6 +145,7 @@ public actor SpyderIdentityProofSync {
                 let target = try await source.snapshot()
                 var current = try await height("chain_height")
                 guard target.height >= current else { throw SpyderIdentityProofSource.Failure.stale }
+                var finalBatch: [String] = []
                 while current < target.height {
                     guard remaining > 0 else { throw SpyderIdentityProofSource.Failure.budget }
                     var batch: [String] = []; var bytes = 0; var next = current
@@ -147,13 +158,23 @@ public actor SpyderIdentityProofSync {
                         batch.append(item); bytes += item.utf8.count; next += 1
                     }
                     guard !batch.isEmpty else { throw SpyderIdentityProofSource.Failure.budget }
+                    if refresh && next == target.height {
+                        finalBatch = batch
+                        break
+                    }
                     let actual = try await height("follow_chain", batch)
                     guard actual == next else { throw SpyderIdentityProofSource.Failure.invalidProof }
                     current = actual
                 }
+                if refresh {
+                    let result = try await invoke(["op":"refresh_chain", "evidence":finalBatch, "snapshot":target.snapshot])
+                    let reply = try JSONDecoder().decode(Reply<Bool>.self, from: result)
+                    guard reply.ok else { throw SpyderIdentityProofSource.Failure.invalidProof }
+                    return (target.height, reply.value)
+                }
                 let result = try await invoke(["op":"update_chain", "evidence":[String](), "snapshot":target.snapshot])
                 guard let obj = try JSONSerialization.jsonObject(with: result) as? [String: Any], obj["ok"] as? Bool == true, obj["value"] is NSNull else { throw SpyderIdentityProofSource.Failure.invalidProof }
-                return current
+                return (current, false)
             } catch is CancellationError { throw CancellationError() }
             catch { if remaining == 0 { throw SpyderIdentityProofSource.Failure.budget }; continue }
         }

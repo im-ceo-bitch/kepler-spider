@@ -20,6 +20,25 @@ impl Store {
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS sealed_records (namespace TEXT NOT NULL, id TEXT NOT NULL, ciphertext BLOB NOT NULL, PRIMARY KEY(namespace,id));").map_err(err)?;
         Ok(Self{conn,key})
     }
+    /// Before the first owner record is created, authenticate an existing
+    /// row. A wrong key must never write a new trust root into an old store.
+    #[cfg(feature="transport")]
+    pub(crate) fn check_legacy_journal(&self, trust: &str) -> Result<(), String> {
+        let existing: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sealed_records WHERE namespace=?1)",
+            [trust], |row| row.get(0),
+        ).map_err(err)?;
+        if existing { return Err("missing journal owner".into()); }
+        let row: Option<(String, String)> = self.conn.query_row(
+            "SELECT namespace, id FROM sealed_records LIMIT 1", [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional().map_err(err)?;
+        if let Some((namespace, id)) = row {
+            self.get(&namespace, &id)?.ok_or("journal changed during open")?;
+        }
+        Ok(())
+    }
+
     /// Atomic multi-record commit. Future ratchet state and outbox records must share a transaction.
     pub fn put_batch(&mut self, records: &[(&str,&str,&[u8])]) -> Result<(), String> {
         if records.is_empty() || records.len() > 64 { return Err("invalid batch size".into()); }

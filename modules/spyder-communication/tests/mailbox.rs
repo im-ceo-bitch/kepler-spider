@@ -28,3 +28,62 @@ fn fetch(s:&mut MailboxStore,c:&Capabilities,now:u64)->Vec<Packet>{match s.handl
  let c=Capabilities::generate().unwrap();let mut s=MailboxStore::open(std::path::Path::new(":memory:"),&[9;32]).unwrap();register(&mut s,&c,1);
  for n in 0u16..=256 {let mut payload=vec![0;64*1024];payload[..2].copy_from_slice(&n.to_be_bytes());let response=s.handle(Put{mailbox:c.id(),write:*c.write,frame:CipherFrame{version:1,kind:3,ciphertext:payload}},2).unwrap();if n<256{assert!(matches!(response,Stored{..}));}else{assert!(matches!(response,Rejected));}}
 }
+
+fn order(packets: Vec<Packet>) -> Vec<u8> {
+    packets.into_iter().map(|packet| packet.frame.ciphertext[0]).collect()
+}
+
+#[test]
+fn lost_page_and_restart_do_not_hide_later_packets_or_extend_ttl() {
+    let caps = Capabilities::generate().unwrap();
+    let dir = std::env::temp_dir().join(format!("spyder-mailbox-scan-{}", hex::encode(caps.id())));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("relay.db");
+    let t = 10_000;
+    let mut s = MailboxStore::open(&path, &[9;32]).unwrap();
+    register(&mut s, &caps, t);
+    for n in 1..=9 { assert!(matches!(put(&mut s, &caps, t, n), Stored{..})); }
+    // Lose the entire response before any Delete is sent, then restart.
+    assert_eq!(order(fetch(&mut s, &caps, t)), [1,2,3,4]);
+    drop(s);
+    let mut s = MailboxStore::open(&path, &[9;32]).unwrap();
+    assert_eq!(order(fetch(&mut s, &caps, t+1)), [5,6,7,8]);
+    // New inserts must not push the end of this pass out indefinitely.
+    for n in 10..=13 { assert!(matches!(put(&mut s, &caps, t+2, n), Stored{..})); }
+    assert_eq!(order(fetch(&mut s, &caps, t+2)), [9]);
+    assert_eq!(order(fetch(&mut s, &caps, t+2)), [1,2,3,4]);
+    for n in 1..=4 {
+        let packet = packet_id(&caps.id(), &frame(n));
+        assert!(matches!(s.handle(Delete{read:*caps.read,packet}, t+3).unwrap(), Deleted));
+    }
+    assert_eq!(order(fetch(&mut s, &caps, t+3)), [5,6,7,8]);
+    assert_eq!(order(fetch(&mut s, &caps, t+TTL_MS)), [10,11,12,13]);
+    assert!(fetch(&mut s, &caps, t+2+TTL_MS).is_empty());
+    drop(s);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn abandoned_scan_wraps_on_deleted_tail_and_isolated_mailboxes() {
+    let a = Capabilities::generate().unwrap();
+    let b = Capabilities::generate().unwrap();
+    let mut s = MailboxStore::open(std::path::Path::new(":memory:"), &[9;32]).unwrap();
+    for c in [&a,&b] {
+        register(&mut s, c, 1);
+        for n in 1..=6 { assert!(matches!(put(&mut s, c, 1, n), Stored{..})); }
+    }
+    assert_eq!(order(fetch(&mut s, &a, 2)), [1,2,3,4]);
+    assert_eq!(order(fetch(&mut s, &b, 2)), [1,2,3,4]);
+    for n in [5,6] {
+        let packet = packet_id(&a.id(), &frame(n));
+        assert!(matches!(s.handle(Delete{read:*a.read,packet}, 3).unwrap(), Deleted));
+    }
+    assert_eq!(order(fetch(&mut s, &a, 4)), [1,2,3,4]);
+    assert_eq!(order(fetch(&mut s, &b, 4)), [5,6]);
+    let Packets{items} = s.handle(Fetch{read:*a.read,limit:1}, 5).unwrap() else { panic!() };
+    assert_eq!(order(items), [1]);
+    assert!(s.revoke_local(&a.read).unwrap());
+    register(&mut s, &a, 6);
+    assert!(matches!(put(&mut s, &a, 6, 7), Stored{..}));
+    assert_eq!(order(fetch(&mut s, &a, 7)), [7]);
+}

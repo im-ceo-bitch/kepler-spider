@@ -1,5 +1,7 @@
 //! Private loopback validator runner for the bounded Block 2 reactor.
 //! Configuration supplies genesis, static membership, key and independent store.
+#[cfg(unix)]
+pub mod pilot;
 use crate::{
     bft_reactor::{Message, Reactor},
     consensus::ValidatorSet,
@@ -173,6 +175,13 @@ pub fn run(path: &str) -> Result<(), Box<dyn Error>> {
     let bytes = fs::read(path)?;
     if bytes.len() > FRAME {
         return Err("configuration too large".into());
+    }
+    #[cfg(unix)]
+    if serde_json::from_slice::<serde_json::Value>(&bytes)?
+        .get("private_pilot")
+        .is_some()
+    {
+        return pilot::run(path.as_ref(), &bytes);
     }
     let c: Config = serde_json::from_slice(&bytes)?;
     if !c.listen.ip().is_loopback()

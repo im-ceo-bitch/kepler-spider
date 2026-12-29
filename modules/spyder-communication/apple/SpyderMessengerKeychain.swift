@@ -22,25 +22,43 @@ actor SpyderMessengerKeychain {
         #endif
         return q
     }
-    func open(allowCreate: Bool, databaseExists: Bool) throws -> SpyderMessengerKeyMaterial {
-        var q = query(); q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne
-        var result: CFTypeRef?; let status = SecItemCopyMatching(q as CFDictionary, &result)
-        if status == errSecSuccess {
-            guard let data = result as? Data, data.count <= 4096 else { throw Failure.invalid }
-            let keys = try JSONDecoder().decode(SpyderMessengerKeyMaterial.self,from:data); try keys.validate(); return keys
-        }
-        guard status == errSecItemNotFound else { throw Failure.keychain(status) }
-        guard allowCreate, !databaseExists else { throw Failure.missing }
-        let keys = try SpyderMessengerKeyMaterial.generate()
-        var add = query()
+    private var accessibility: CFString {
         #if os(macOS)
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        return kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         #else
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
+        return kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly
         #endif
-        add[kSecValueData as String] = try JSONEncoder().encode(keys)
-        let saved = SecItemAdd(add as CFDictionary,nil); guard saved == errSecSuccess else { throw Failure.keychain(saved) }
-        return keys
+    }
+    private func readRecord() throws -> Data? {
+        var q = query()
+        q[kSecReturnData as String] = true
+        q[kSecReturnAttributes as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(q as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else { throw Failure.keychain(status) }
+        // Check protection on the same item as the returned bytes. Filtering
+        // the lookup by accessibility could misclassify a weak item as absent.
+        guard let item = result as? [String: Any],
+              item[kSecAttrAccessible as String] as? String == accessibility as String,
+              let data = item[kSecValueData as String] as? Data,
+              data.count <= SpyderMessengerKeyMaterial.recordLimit else { throw Failure.invalid }
+        return data
+    }
+    private func insertRecord(_ data: Data) throws {
+        var add = query()
+        add[kSecAttrAccessible as String] = accessibility
+        add[kSecValueData as String] = data
+        let saved = SecItemAdd(add as CFDictionary, nil)
+        guard saved == errSecSuccess else { throw Failure.keychain(saved) }
+    }
+    func open(allowCreate: Bool, databaseExists: Bool) throws -> SpyderMessengerKeyMaterial {
+        do {
+            return try SpyderMessengerKeyMaterial.open(allowCreate: allowCreate, databaseExists: databaseExists,
+                                                       read: readRecord, insert: insertRecord)
+        } catch SpyderMessengerKeyMaterial.Failure.missing { throw Failure.missing }
+        catch SpyderMessengerKeyMaterial.Failure.invalid { throw Failure.invalid }
     }
 }
 /// Device-local, non-synchronizing contact hints. No messages, secrets or trust

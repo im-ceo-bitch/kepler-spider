@@ -10,7 +10,8 @@ crate-type = ["rlib", "staticlib"]
 
 [features]
 default = ["transport"]
-# Only the explicit integration fixture suite needs the server ledger.
+# Only explicit server builds and integration tests need the full ledger.
+pilot-validator = ["spider-chain/full-node"]
 server-fixtures = ["spider-chain/full-node"]
 transport = ["dep:libp2p", "dep:tokio", "dep:futures"]
 # Research only; AGPL review and persistent transactional store are release gates.
@@ -59,3 +60,24 @@ required-features = ["transport"]
 name = "spyder-push"
 path = "src/bin/spyder-push.rs"
 required-features = ["transport"]
+
+[[bin]]
+name = "spyder-probe"
+path = "src/bin/spyder-probe.rs"
+required-features = ["transport"]
+
+[[bin]]
+name = "spyder-directory"
+path = "src/bin/spyder-directory.rs"
+required-features = ["transport"]
+
+# Build every pilot executable with the same checked-in communication lockfile.
+[[bin]]
+name = "spider-validator"
+path = "../spyder-light-node/chain/src/bin/spider-validator.rs"
+required-features = ["pilot-validator"]
+
+[[example]]
+name = "pilot-fixture"
+path = "examples/pilot-fixture.rs"
+required-features = ["server-fixtures", "transport"]

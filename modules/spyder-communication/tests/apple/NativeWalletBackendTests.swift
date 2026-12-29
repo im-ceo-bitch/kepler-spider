@@ -1,11 +1,40 @@
 import Foundation
 
+// The channel must subscribe synchronously. The host can publish before the
+// first consumer resumes, including between changes() and its initial read.
+private final class RevisionSource: @unchecked Sendable {
+    private let lock = NSLock()
+    private var streams: [AsyncStream<UInt64>.Continuation] = []
+
+    func subscribe() -> AsyncStream<UInt64> {
+        let (stream, writer) = AsyncStream<UInt64>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        lock.withLock { streams.append(writer) }
+        return stream
+    }
+    var subscriptions: Int { lock.withLock { streams.count } }
+    @discardableResult func emit(_ revision: UInt64, on index: Int) -> Bool {
+        let writer = lock.withLock { streams[index] }
+        if case .terminated = writer.yield(revision) { return false }
+        return true
+    }
+}
+
 private actor HostDouble {
+    let revisions = RevisionSource()
     let own = String(repeating: "a", count: 64), remote = String(repeating: "b", count: 64)
     var commands: [String] = []; var closed = false; var committed = true; var wrongOwner = false; var blockHistory = false
     var mediaFetches = 0; var mediaHistory = false; var badMediaExport = false
     var badPage = false
     func corruptPage(_ value: Bool) { badPage = value }
+    private var holdRecovery = false
+    func suspendRecovery(_ value: Bool) { holdRecovery = value }
+    func waitForRecovery() async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while !commands.contains("network_reconnected") {
+            precondition(ContinuousClock.now < deadline, "Missing recovery command")
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
 
     func enableMediaHistory() { mediaHistory = true }
     func corruptMediaExport() { badMediaExport = true }
@@ -28,6 +57,14 @@ private actor HostDouble {
     func redirectComposer() { wrongComposer = true }
     var sessionReply = "ready"
     var incoming: [SpyderMessageRequest] = []
+    private var resolvedOwner: String?
+    private var routePeer = "transport-remote"
+    private var routeHandle = "verified-handle"
+    private var withdrawAt: String?
+    func route(owner: String, peer: String, handle: String) {
+        resolvedOwner = owner; routePeer = peer; routeHandle = handle
+    }
+    func withdrawRequest(during op: String) { withdrawAt = op }
     var historyVersion: UInt64 = 1
     var wrongStamp = false
     func reviseHistory() { historyVersion += 1 }
@@ -47,17 +84,22 @@ private actor HostDouble {
     func command(_ data: Data) async throws -> Data {
         guard !closed, let p = try JSONSerialization.jsonObject(with: data) as? [String: Any], let op = p["op"] as? String else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
         commands.append(op)
+        if withdrawAt == op { incoming.removeAll(); withdrawAt = nil }
         let value: Any
         switch op {
         case "own_name": value = "owner.spyder"
         case "chain_height": value = 1
-        case "resolve": value = p["name"] as? String == "owner" && !wrongOwner ? own : remote
+        case "refresh_chain":
+            precondition(p["evidence"] as? [String] == ["proof-2", "proof-3"])
+            precondition(p["snapshot"] as? String == "snapshot-3")
+            value = !wrongOwner
+        case "resolve": value = p["name"] as? String == "owner" && !wrongOwner ? own : (resolvedOwner ?? remote)
         case "search": value = [["name":"alex", "record":["identity_id":remote, "retired_at":NSNull()]], ["name":"alex-old", "record":["identity_id":remote, "retired_at":1]]]
         case "install_peer":
             if (p["signed"] as? [String: Any])?["reject"] as? Bool == true {
                 return try JSONSerialization.data(withJSONObject: ["ok":false,"error":"command rejected"])
             }
-            value = "transport-remote"
+            value = routePeer
         case "ensure_session": precondition(p["peer"] as? String == "transport-remote" && p["local_name"] as? String == "owner"); value = sessionReply
         case "message_requests":
             guard let known = p["known"] as? [String] else { preconditionFailure("missing owner-scoped filter") }
@@ -74,7 +116,7 @@ private actor HostDouble {
             incoming = []
             if loseDecisionResponses > 0 { loseDecisionResponses -= 1; throw SpyderMessengerCutoverPolicy.Failure.unavailable }
             value = NSNull()
-        case "conversation": value = "verified-handle"
+        case "conversation": value = routeHandle
         case "composer_draft":
             guard p["handle"] as? String == "verified-handle", p["peer"] as? String == "transport-remote",
                   let id = p["client_id"] as? String, let text = p["text"] as? String,
@@ -179,13 +221,22 @@ private actor HostDouble {
         case "import_mailbox_plan":
             precondition((p["plan"] as? [String: Any])?["peer"] as? String == "transport-remote"); value = NSNull()
         case "mark_read": precondition(p["id"] as? String == "in"); value = NSNull()
-        case "changes": value = 1
+        case "changes": preconditionFailure("Backend polled the native journal")
+        case "mailbox_wake":
+            precondition(p.count == 1)
+            value = NSNull()
+        case "network_reconnected":
+            while holdRecovery { try await Task.sleep(for: .milliseconds(5)) }
+            value = NSNull()
         case "update_chain", "prepare_signal", "install_local", "address", "establish", "presence", "typing": value = NSNull()
         default: throw SpyderMessengerCutoverPolicy.Failure.unsupported
         }
         return try JSONSerialization.data(withJSONObject: ["ok":true, "value":value])
     }
-    func channel() -> SpyderNativeCommandChannel { .init(command: { try await self.command($0) }, close: { await self.close() }) }
+    func channel() -> SpyderNativeCommandChannel {
+        .init(command: { try await self.command($0) }, close: { await self.close() },
+              changes: { self.revisions.subscribe() })
+    }
 }
 @main struct NativeWalletBackendTests {
     @MainActor private static func make(_ host: HostDouble, store: SpyderKnownPeerStore? = nil) async throws -> SpyderNativeWalletBackend {
@@ -454,8 +505,73 @@ private actor HostDouble {
             let pass = await remote.commands
             precondition(pass.contains("install_peer") && pass.contains("conversation"))
             precondition(pass.contains("resolve_request") == valid && !pass.contains("mark_read"))
+            precondition(pass.contains("address") == valid)
         }
         print("PASS requests stay private until approval, forged input, decline/block, lost acceptance response, storage failure, inactive revalidation")
+    }
+
+    @MainActor private static func identityContinuity() async throws {
+        let host = HostDouble()
+        var journal: Data?
+        let store = SpyderKnownPeerStore(load: { journal }, save: { journal = $0 })
+        let backend = try await make(host, store: store)
+        defer { backend.lock() }
+        let original = try await backend.prepareConversation(name: "alex", expectedIdentity: host.remote)
+        let saved = journal
+        let another = String(repeating: "c", count: 64)
+        for (owner, peer, handle) in [
+            (host.remote, "switched-peer", "verified-handle"),
+            (host.remote, "transport-remote", "switched-handle"),
+            (another, "transport-remote", "different-handle"),
+            (another, "different-peer", "verified-handle"),
+            (another, "invalid peer", "different-handle"),
+            (another, "different-peer", "invalid handle")
+        ] {
+            await host.route(owner: owner, peer: peer, handle: handle)
+            do {
+                _ = try await backend.prepareConversation(name: "diana", expectedIdentity: owner)
+                preconditionFailure("switched or aliased endpoint")
+            } catch SpyderFirstMessageError.identityChanged {}
+        }
+        let contacts = try await backend.contacts()
+        let trace = await host.commands
+        precondition(saved == journal && contacts == [original])
+        precondition(trace.filter { $0 == "address" }.count == 1 && !trace.contains("ensure_session"))
+        let row = SpyderMessageRequest(identity: another, name: "diana", peer: "other-peer", handle: "other-handle", active: true)
+        let third = String(repeating: "d", count: 64)
+        for (id, peer, handle) in [
+            (another, "new-peer", "new-handle"),
+            (third, row.peer, "new-handle"),
+            (third, "transport-remote", "new-handle"),
+            (third, "new-peer", "verified-handle")
+        ] {
+            await host.setRequests([row, .init(identity: id, name: "boris", peer: peer, handle: handle, active: true)])
+            do { _ = try await backend.messageRequests(); preconditionFailure("ambiguous request list") }
+            catch SpyderFirstMessageError.invalidRequest {}
+        }
+        print("PASS peer and local history ownership, duplicate requests, no stale address hints")
+    }
+
+    @MainActor private static func withdrawnRequest() async throws {
+        let host = HostDouble()
+        var journal: Data?
+        let store = SpyderKnownPeerStore(load: { journal }, save: { journal = $0 })
+        let backend = try await make(host, store: store)
+        defer { backend.lock() }
+        let request = SpyderMessageRequest(identity: host.remote, name: "alex", peer: "transport-remote",
+                                           handle: "verified-handle", active: true)
+        await host.setRequests([request])
+        await host.withdrawRequest(during: "history_local")
+        do { _ = try await backend.requestPreview(request); preconditionFailure("stale preview disclosed") }
+        catch SpyderFirstMessageError.invalidRequest {}
+        await host.setRequests([request])
+        await host.withdrawRequest(during: "local_chat_state")
+        do { _ = try await backend.decide(request, decision: .accept); preconditionFailure("stale request accepted") }
+        catch SpyderFirstMessageError.invalidRequest {}
+        let contacts = try await backend.contacts(), trace = await host.commands
+        precondition(journal == nil && contacts.isEmpty && !trace.contains("resolve_request"))
+        precondition(!trace.contains("mark_read") && !trace.contains("ensure_session"))
+        print("PASS preview and acceptance both revalidate after suspended reads")
     }
 
     @MainActor private static func reconcileRequests() async throws {
@@ -524,6 +640,10 @@ private actor HostDouble {
         precondition(empty.isEmpty)
         let person = try await backend.prepareConversation(name: "alex", expectedIdentity: host.remote, reviewingBlocked: true)
         do {
+            _ = try await backend.prepareConversation(name: "alex", expectedIdentity: host.remote)
+            preconditionFailure("cached conversation bypassed blocked review")
+        } catch SpyderFirstMessageError.blocked {}
+        do {
             try await backend.establishSession(peer: person.id)
             preconditionFailure("blocked conversation connected")
         } catch SpyderFirstMessageError.blocked {}
@@ -564,7 +684,314 @@ private actor HostDouble {
         print("PASS inbox versions, changing privacy, 10 warm refreshes without history commands, rejected handle mismatch")
     }
 
+    @MainActor private final class RestoreProbe {
+        var calls = 0
+        var paused = false
+        var suspendFirstLookup = false
+        var releaseLookup: CheckedContinuation<Void, Never>?
+        var journal: Data?
+        func open(_ host: HostDouble) async throws -> SpyderNativeWalletBackend {
+            journal = try JSONEncoder().encode([SpyderKnownPeer(identity: host.remote, name: "alex")])
+            let store = SpyderKnownPeerStore(load: { self.journal }, save: { self.journal = $0 })
+            return try await SpyderNativeWalletBackend.open(channel: host.channel(), name: "owner.spyder",
+                identity: host.own, evidence: [], snapshot: "fixture", signedLocal: Data("{}".utf8), peerStore: store) { name, identity in
+                precondition(name == "alex" && identity == host.remote)
+                self.calls += 1
+                if self.calls == 1 && self.suspendFirstLookup {
+                    await withCheckedContinuation { self.releaseLookup = $0 }
+                } else if self.calls == 1 {
+                    while self.paused { try await Task.sleep(for: .milliseconds(5)) }
+                    throw SpyderMessengerCutoverPolicy.Failure.unavailable
+                }
+                return .init(signedBinding: Data("{}".utf8), addresses: ["/ip4/127.0.0.1/tcp/8000"])
+            }
+        }
+    }
+
+    @MainActor private static func wait(_ limit: Duration = .seconds(5), until ready: () -> Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: limit)
+        while !ready() {
+            precondition(ContinuousClock.now < deadline, "Restore stalled")
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    @MainActor private static func pendingDuringRestore() async throws {
+        let host = HostDouble(), probe = RestoreProbe()
+        probe.suspendFirstLookup = true
+        let backend = try await probe.open(host)
+        defer { backend.lock() }
+        _ = try await backend.contacts()
+        try await wait { probe.releaseLookup != nil }
+        let request = SpyderMessageRequest(identity: host.remote, name: "alex", peer: "transport-remote",
+                                          handle: "verified-handle", active: true)
+        await host.setRequests([request])
+        probe.releaseLookup?.resume()
+        probe.releaseLookup = nil
+        try await wait { backend.restorationStatus == .complete }
+        let contacts = try await backend.contacts()
+        let pending = try await backend.messageRequests()
+        let hints = try SpyderKnownPeer.decode(probe.journal ?? Data(), owner: host.own)
+        let trace = await host.commands
+        precondition(contacts.isEmpty && hints.isEmpty && pending == [request])
+        precondition(trace.contains("install_peer") && !trace.contains("resolve_request"))
+        precondition(!trace.contains("history_local") && !trace.contains("ensure_session"))
+        print("PASS late first request stays private across successful contact restoration")
+    }
+
+    @MainActor private static func lockedDuringLookup() async throws {
+        let host = HostDouble(), probe = RestoreProbe()
+        probe.suspendFirstLookup = true
+        let backend = try await probe.open(host)
+        let original = probe.journal
+        let open = Task { @MainActor in
+            _ = try await backend.prepareConversation(name: "alex", expectedIdentity: host.remote)
+        }
+        try await wait { probe.releaseLookup != nil }
+        backend.lock()
+        probe.releaseLookup?.resume()
+        probe.releaseLookup = nil
+        do { try await open.value; preconditionFailure("stale lookup opened a locked wallet") }
+        catch SpyderMessengerCutoverPolicy.Failure.contextChanged {}
+        let trace = await host.commands
+        precondition(probe.journal == original && !trace.contains("install_peer") && !trace.contains("address"))
+        print("PASS locking during an uncancellable lookup rejects the returning route")
+    }
+
+    @MainActor private static func pathHandoff() async throws {
+        // No speculative network work while offline. An acknowledgement from
+        // before a loss of connectivity cannot restart an old directory pass.
+        let radio = HostDouble(), handoff = RestoreProbe()
+        handoff.suspendFirstLookup = true
+        let moving = try await handoff.open(radio)
+        defer { moving.lock() }
+        moving.updateNetworkPath(offline: true)
+        _ = try await moving.contacts()
+        moving.retryKnownContacts(immediately: true)
+        do { try await moving.recoverNetwork(); preconditionFailure("Offline recovery") }
+        catch SpyderMessengerCutoverPolicy.Failure.unavailable {}
+        do { try await moving.wakeMailbox(); preconditionFailure("Offline mailbox wake") }
+        catch SpyderMessengerCutoverPolicy.Failure.unavailable {}
+        let offlineTrace = await radio.commands
+        precondition(!offlineTrace.contains("mailbox_wake"))
+        precondition(!offlineTrace.contains("network_reconnected") && !offlineTrace.contains("message_requests"))
+        moving.updateNetworkPath(offline: false)
+        try await moving.wakeMailbox()
+        let mailboxTrace = await radio.commands
+        precondition(mailboxTrace == offlineTrace + ["mailbox_wake"])
+        precondition(handoff.calls == 0)
+        await radio.suspendRecovery(true)
+        let oldWake = Task { try await moving.recoverNetwork() }
+        try await radio.waitForRecovery()
+        moving.updateNetworkPath(offline: true)
+        moving.updateNetworkPath(offline: false)
+        await radio.suspendRecovery(false)
+        do { try await oldWake.value; preconditionFailure("Accepted stale wake") }
+        catch is CancellationError {}
+        precondition(handoff.calls == 0 && moving.restorationStatus == .partial(1))
+        try await moving.recoverNetwork()
+        try await wait { handoff.releaseLookup != nil }
+        moving.updateNetworkPath(offline: true)
+        moving.updateNetworkPath(offline: false)
+        try await moving.recoverNetwork()
+        precondition(handoff.calls == 1)
+        handoff.releaseLookup?.resume()
+        handoff.releaseLookup = nil
+        try await wait { moving.restorationStatus == .complete }
+        let handoffTrace = await radio.commands
+        precondition(handoff.calls == 2 && handoffTrace.filter { $0 == "install_peer" }.count == 1)
+        precondition(handoffTrace.filter { $0 == "network_reconnected" }.count == 3)
+        precondition(!handoffTrace.contains("ensure_session") && !handoffTrace.contains(where: { $0.hasPrefix("send") }))
+        print("PASS offline suppression, stale wake, interrupted directory lookup and single fresh route")
+    }
+
+    @MainActor private static func restoreAfterInterruption() async throws {
+        // A network wake during a suspended lookup must survive the failure.
+        let host = HostDouble(), probe = RestoreProbe()
+        probe.paused = true
+        let backend = try await probe.open(host)
+        defer { backend.lock() }
+        _ = try await backend.contacts()
+        try await wait { probe.calls == 1 }
+        try await backend.recoverNetwork()
+        for _ in 0..<20 { backend.retryKnownContacts(immediately: true) }
+        precondition(probe.calls == 1)
+        probe.paused = false
+        try await wait(.milliseconds(900)) { backend.restorationStatus == .complete }
+        let restored = try await backend.contacts()
+        let trace = await host.commands
+        precondition(restored.map(\.id) == [host.remote] && probe.calls == 2)
+        // Two initial snapshots, plus one admission check on the successful batch.
+        precondition(trace.filter { $0 == "message_requests" }.count == 3 && !trace.contains("ensure_session"))
+
+        // One new request appearing between passes must remain unaccepted.
+        let sender = HostDouble(), retry = RestoreProbe()
+        retry.paused = true
+        let pending = try await retry.open(sender)
+        defer { pending.lock() }
+        _ = try await pending.contacts()
+        try await wait { retry.calls == 1 }
+        let incoming = SpyderMessageRequest(identity: sender.remote, name: "alex", peer: "transport-remote",
+                                           handle: "verified-handle", active: true)
+        await sender.setRequests([incoming])
+        pending.retryKnownContacts(immediately: true)
+        retry.paused = false
+        try await wait { pending.restorationStatus == .complete }
+        let requests = try await pending.messageRequests()
+        let pendingTrace = await sender.commands
+        precondition(requests == [incoming] && retry.calls == 1)
+        precondition(!pendingTrace.contains("install_peer") && !pendingTrace.contains("resolve_request"))
+
+        // A quiet inbox must recover without a revision, visibility event or
+        // second contacts() call. Lock the old owner while backoff is armed.
+        let oldHost = HostDouble(), old = RestoreProbe()
+        let locked = try await old.open(oldHost)
+        _ = try await locked.contacts()
+        try await wait { locked.restorationStatus == .partial(1) }
+        locked.lock()
+        let nextHost = HostDouble(), next = RestoreProbe()
+        let active = try await next.open(nextHost)
+        defer { active.lock() }
+        _ = try await active.contacts()
+        try await wait { active.restorationStatus == .complete }
+        let oldTrace = await oldHost.commands
+        let freshContacts = try await active.contacts()
+        precondition(old.calls == 1 && !oldTrace.contains("install_peer"))
+        precondition(next.calls == 2 && freshContacts.map(\.id) == [nextHost.remote])
+        print("PASS coalesced reconnect, pending request revalidation, quiet retry and lock cancellation")
+    }
+
+    @MainActor private static func revisionEvents() async throws {
+        let watchdog = Task.detached {
+            try await Task.sleep(for: .seconds(5))
+            preconditionFailure("Native revision subscription stalled")
+        }
+        defer { watchdog.cancel() }
+        let host = HostDouble()
+        let backend = try await make(host)
+        let source = host.revisions
+        precondition(source.subscriptions == 0)
+        let first = backend.changes()
+        let second = backend.changes()
+        precondition(source.subscriptions == 1)
+        var a = first.makeAsyncIterator(), b = second.makeAsyncIterator()
+        let initialA: Void? = await a.next(), initialB: Void? = await b.next()
+        precondition(initialA != nil && initialB != nil)
+        // An idle subscription must survive the former polling interval
+        // without a single bridge command.
+        let before = await host.commands
+        try await Task.sleep(for: .milliseconds(450))
+        let after = await host.commands
+        precondition(before == after)
+        // A is fast, B does not read again until A saw the entire burst.
+        // This tests the backend buffer independently of the source buffer.
+        for revision in 1...128 {
+            precondition(source.emit(UInt64(revision), on: 0))
+            let update: Void? = await a.next()
+            precondition(update != nil)
+        }
+        let burstB: Void? = await b.next()
+        precondition(burstB != nil)
+        // Cancel each subscription while waiting, then verify the surviving
+        // consumer still receives events until it too disconnects.
+        @MainActor func cancel(_ stream: AsyncStream<Void>) async {
+            let reader = Task { @MainActor in
+                var iterator = stream.makeAsyncIterator()
+                let leftover: Void? = await iterator.next()
+                precondition(leftover == nil)
+            }
+            await Task.yield()
+            reader.cancel()
+            await reader.value
+        }
+        await cancel(second)
+        precondition(source.emit(129, on: 0))
+        let surviving: Void? = await a.next()
+        precondition(surviving != nil)
+        await cancel(first)
+        while source.emit(129, on: 0) { await Task.yield() }
+        var resumed = backend.changes().makeAsyncIterator()
+        precondition(source.subscriptions == 2)
+        let snapshot: Void? = await resumed.next()
+        precondition(snapshot != nil && source.emit(130, on: 1))
+        let refreshed: Void? = await resumed.next()
+        precondition(refreshed != nil)
+        source.emit(131, on: 1)
+        backend.lock()
+        let end: Void? = await resumed.next()
+        var locked = backend.changes().makeAsyncIterator()
+        let denied: Void? = await locked.next()
+        precondition(end == nil && denied == nil && source.subscriptions == 2)
+        print("PASS native event fan-out, bounded burst, idle, resubscription and lock")
+    }
+
+    @MainActor private static func pilotRefresh() async throws {
+        let host = HostDouble()
+        let backend = try await make(host)
+        defer { backend.lock() }
+        let source = try SpyderIdentityProofSource(origin: URL(string: "https://pilot.invalid")!) { url, _ in
+            if url.lastPathComponent == "snapshot" {
+                return try JSONSerialization.data(withJSONObject: ["height":3, "proof_required":true, "snapshot":"snapshot-3"])
+            }
+            return Data(("proof-" + url.lastPathComponent).utf8)
+        }
+        try backend.maintainPilot(sources: [source], signed: Data("{}".utf8))
+        let before = await host.commands
+        try await backend.refreshPilotIfDue()
+        let initial = await host.commands
+        precondition(before == initial)
+        try await backend.refreshPilotIfDue(force: true)
+        let retained = await host.commands
+        precondition(retained == initial + ["chain_height", "refresh_chain"])
+        await host.setWrongOwner()
+        do {
+            try await backend.refreshPilotIfDue(force: true)
+            preconditionFailure("changed owner restored")
+        } catch {}
+        let denied = await host.commands
+        precondition(denied == retained + ["chain_height", "refresh_chain", "resolve"])
+        print("PASS live proof refresh without transient disconnect and no reinstall for changed owner")
+    }
+
+    @MainActor private static func pilotPublication() async throws {
+        let backend = try await make(HostDouble())
+        let origin = URL(string: "https://pilot.invalid")!
+        let body = Data("public binding".utf8)
+        let (events, stream) = AsyncStream.makeStream(of: String.self)
+        backend.publishPilotBinding(body, origin: origin) { url, sent in
+            precondition(url.absoluteString == "https://pilot.invalid/v1/messenger/devices" && sent == body)
+            stream.yield("start")
+            do {
+                try await Task.sleep(nanoseconds: 10_000_000_000)
+            } catch {
+                stream.yield("cancel")
+                throw error
+            }
+            preconditionFailure("publication survived wallet lock")
+        }
+        var state = events.makeAsyncIterator()
+        let first = await state.next()
+        precondition(first == "start")
+        backend.lock()
+        let last = await state.next()
+        precondition(last == "cancel")
+        backend.publishPilotBinding(body, origin: origin) { _, _ in
+            preconditionFailure("publication scheduled while locked")
+        }
+        await Task.yield()
+        stream.finish()
+    }
+
     @MainActor static func main() async throws {
+        try await pilotPublication()
+        try await pilotRefresh()
+        try await identityContinuity()
+        try await withdrawnRequest()
+        try await pendingDuringRestore()
+        try await lockedDuringLookup()
+        try await pathHandoff()
+        try await restoreAfterInterruption()
+        try await revisionEvents()
         try await inboxInvalidation()
         try await blockedReview()
         try await reconcileRequests()

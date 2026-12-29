@@ -691,6 +691,9 @@ import AVFoundation
     }
     private func restoreRoute() {
         if notificationOpen?.wrappedValue != nil { consumeNotification(); return }
+        // SwiftUI may notify the child before the root handles a cold tap.
+        // Do not reopen or mark a previously visible conversation as read.
+        if !contactsOnly, SpyderInboxWake.pending.hasTap() { clearResume(); return }
         guard ready, isActive, phase == .active, path.isEmpty, !directory, let owner = resumeOwner, let peer = resumePeer else { return }
         guard owner == access.identityTicket?.identityID, owner == chat.activePersonaID else { clearResume(); return }
         guard let person = chat.contacts.first(where: { $0.id == peer }) else { return }

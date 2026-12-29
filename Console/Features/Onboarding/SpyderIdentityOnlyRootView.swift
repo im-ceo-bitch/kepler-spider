@@ -9,6 +9,8 @@ import NavigationOverlayKit
     @StateObject private var passStore = SpyderIDStore()
     @State private var selected: WalletTab?
     @State private var inboxOpen: UUID?
+    @State private var presentationID = UUID()
+    @State private var atInbox = false
     @ObservedObject private var passRouter = PassQuickRouter.shared
     @Binding var externalInvite: SpyderLaunchInvitation
     @State private var passRequest: PassQuickRouter.Request?
@@ -39,7 +41,8 @@ import NavigationOverlayKit
             if tab != .chats { clearPendingChatOpen() }
             selected = tab
         })) {
-            SpyderCandidateChatsRoot(isActive: activeTab == .chats, notificationOpen: $inboxOpen)
+            SpyderCandidateChatsRoot(isActive: activeTab == .chats, notificationOpen: $inboxOpen,
+                                     onRootAvailability: { atInbox = $0 })
                 .tabItem { Label("Чаты", systemImage: "message") }.tag(WalletTab.chats).badge(unread)
             SpyderCandidateChatsRoot(isActive: activeTab == .contacts, contactsOnly: true, incomingInvite: inviteRequest,
                                      onInterruptedInvite: { if externalInvite.expiresAt == nil { externalInvite.interrupt(preview: true) } })
@@ -55,7 +58,7 @@ import NavigationOverlayKit
         .tint(WalletTheme.ink)
         .onAppear { openChat(); openPassShortcut(); routeExternalInvite() }
         .onChange(of: externalInvite) { _, _ in routeExternalInvite() }
-        .onChange(of: chat.activePersonaID) { _, _ in routeExternalInvite() }
+        .onChange(of: chat.activePersonaID) { _, _ in openChat(); routeExternalInvite() }
         .onChange(of: chat.candidateReady) { _, value in if value { openChat(); routeExternalInvite() } }
         .onChange(of: passRouter.request) { _, request in if request != nil { openPassShortcut() } }
         .onReceive(NotificationCenter.default.publisher(for: .spyderChatOpenRequested)) { _ in openChat() }
@@ -69,7 +72,13 @@ import NavigationOverlayKit
         }
         .onChange(of: access.unlocked) { _, value in if !value { passRequest = nil; passStore.lock() } }
         .onChange(of: activeTab) { _, value in if value != .vault { passRequest = nil; passStore.lock() } }
-        .onDisappear { passStore.lock() }
+        .onChange(of: atInbox && activeTab == .chats && canRoute && chat.isCandidateReady(for: access.identityTicket), initial: true) { _, visible in
+            SpyderInboxWake.showingChats(visible, scene: presentationID)
+        }
+        .onDisappear {
+            SpyderInboxWake.showingChats(false, scene: presentationID)
+            passStore.lock()
+        }
     }
     private var canRoute: Bool {
         phase == .active && pendingAccount.isEmpty && access.unlocked && access.sessionReady &&
@@ -99,7 +108,7 @@ import NavigationOverlayKit
     }
 
     private func clearPendingChatOpen() {
-        SpyderInboxWake.pending.clear()
+        SpyderInboxWake.pending.clearTap()
         inboxOpen = nil
     }
 
@@ -116,7 +125,7 @@ import NavigationOverlayKit
         externalInvite.hold()
         selected = .chats
         inboxOpen = UUID()
-        Task { await chat.recoverConnection(for: ticket) }
+        chat.consumeMailboxWake(for: ticket)
     }
 }
 

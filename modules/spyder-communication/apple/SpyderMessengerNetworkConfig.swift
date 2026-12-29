@@ -33,6 +33,13 @@ struct SpyderMessengerNetworkConfig: Codable, Sendable {
     var identity_submit_origin: URL? = nil
     let listen_addresses: [String]
     var relay_addresses: [String]? = nil
+    // An explicit opt-in exists only for the single-node names devnet.
+    var pilot_topology: String? = nil
+    var pilotPublicationOrigin: URL? {
+        guard pilot_topology == "single-vps-v1", Self.publicProfile == nil,
+              (try? validate()) != nil else { return nil }
+        return directory_origins.first
+    }
     let max_age_ms: UInt64
     let max_future_ms: UInt64
     let minimum_height: UInt64
@@ -40,9 +47,9 @@ struct SpyderMessengerNetworkConfig: Codable, Sendable {
     private static func hash(_ value: String) -> Bool {
         value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
-    private static func origins(_ values: [URL]) -> Bool {
+    private static func origins(_ values: [URL], minimum: Int) -> Bool {
         var hosts = Set<String>()
-        return (2...8).contains(values.count) && values.allSatisfy { value in
+        return (minimum...8).contains(values.count) && values.allSatisfy { value in
             guard let c = URLComponents(url: value, resolvingAgainstBaseURL: false),
                   c.scheme == "https", let host = c.host, !host.isEmpty,
                   c.user == nil, c.password == nil, c.query == nil, c.fragment == nil,
@@ -71,13 +78,22 @@ struct SpyderMessengerNetworkConfig: Codable, Sendable {
         try config.validate(); return config
     }
     func validate() throws {
+        let minimum = pilot_topology == nil ? 2 : 1
+        if let pilot_topology {
+            guard pilot_topology == "single-vps-v1", Self.publicProfile == nil,
+                  anchor.chain_id == "spider-names-devnet-1", validators.members.count == 1,
+                  proof_origins.count == 1, proof_origins == directory_origins,
+                  identity_submit_origin == proof_origins.first, relay_addresses?.count == 1,
+                  max_age_ms == 300_000, max_future_ms <= 30_000, minimum_height == 0
+            else { throw Failure.invalid }
+        }
         guard version == 1, expectedNetwork,
               Self.hash(anchor.genesis_hash), Self.hash(anchor.validator_set_hash),
               validators.chain_id == anchor.chain_id, validators.genesis_hash == anchor.genesis_hash,
               (1...128).contains(validators.members.count),
               Set(validators.members.map(\.public_key)).count == validators.members.count,
               validators.members.allSatisfy({ Self.hash($0.public_key) && $0.power > 0 }),
-              Self.origins(proof_origins), Self.origins(directory_origins),
+              Self.origins(proof_origins, minimum: minimum), Self.origins(directory_origins, minimum: minimum),
               identity_submit_origin.map({ proof_origins.contains($0) }) ?? true,
               (1...8).contains(listen_addresses.count), Set(listen_addresses).count == listen_addresses.count,
               listen_addresses.allSatisfy({ $0.hasPrefix("/") && $0.utf8.count <= 512 && $0.utf8.allSatisfy { (33...126).contains($0) } }),

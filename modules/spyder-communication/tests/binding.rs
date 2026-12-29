@@ -424,6 +424,151 @@ mod instant_messaging {
         assert!(alice.history_local(&ah,None,10).unwrap().0.is_empty());assert!(bob.history_local(&bh,None,10).unwrap().0.is_empty());
         prefs.blocked=true;bob.set_preferences_local(&bh,prefs).unwrap();assert!(bob.receive(&engine,&b,&a,17,&frame).await.is_err());
     }
+    #[tokio::test]
+    async fn read_commit_survives_failed_seal_restart_and_lost_ack() {
+        let scratch = Scratch::new();
+        let (a,b) = bindings(&scratch);
+        let db = scratch.0.join("reads.db");
+        let mut alice = open(&scratch.0.join("sender.db"), 7);
+        let mut bob = open(&db, 8);
+        let session = TestOnlySession;
+        let message = alice.send(&session,&a,&b,15,text("once")).await.unwrap();
+        let frame = alice.due(&a,&b,15,1).unwrap().remove(0).frame;
+        bob.receive(&session,&b,&a,16,&frame).await.unwrap();
+        let delivered = bob.due(&b,&a,16,1).unwrap().remove(0);
+        bob.direct_ack(&b,&a,17,&delivered.event_id).unwrap();
+
+        assert!(bob.mark_read(&FailSeal,&b,&a,18,&message.id).await.is_err());
+        drop(bob);
+        let mut bob = open(&db,8);
+        let row = &bob.history(&b,&a,19,None,1).unwrap().0[0];
+        assert!(!row.local_read && !row.read_receipt_due);
+        assert!(bob.due(&b,&a,19,4).unwrap().is_empty());
+        bob.mark_read(&session,&b,&a,20,&message.id).await.unwrap();
+        let read = bob.due(&b,&a,20,4).unwrap().remove(0);
+        assert!(matches!(alice.receive(&session,&a,&b,21,&read.frame).await.unwrap(),
+                         Incoming::Receipt { level: ReceiptLevel::Read, .. }));
+        // Simulate losing the direct ACK and restarting before any response.
+        drop(bob);
+        let mut bob = open(&db,8);
+        bob.mark_read(&FailSeal,&b,&a,22,&message.id).await.unwrap();
+        bob.network_reconnected(&b,&a,23).unwrap();
+        let retries = bob.due(&b,&a,23,4).unwrap();
+        assert_eq!(retries.len(),1);
+        assert_eq!(retries[0].event_id,read.event_id);
+        assert_eq!(retries[0].frame.ciphertext,read.frame.ciphertext);
+        assert!(matches!(alice.receive(&session,&a,&b,24,&retries[0].frame).await.unwrap(),
+                         Incoming::Duplicate));
+        bob.direct_ack(&b,&a,25,&read.event_id).unwrap();
+        assert!(bob.due(&b,&a,5025,4).unwrap().is_empty());
+        assert_eq!(alice.history(&a,&b,26,None,10).unwrap().0[0].status,Status::Read);
+    }
+
+    #[tokio::test]
+    async fn repeated_network_wakes_share_capacity_with_new_content() {
+        let scratch = Scratch::new();
+        let (a,b) = bindings(&scratch);
+        let mut alice = open(&scratch.0.join("a.db"),7);
+        let mut bob = open(&scratch.0.join("b.db"),8);
+        let session = TestOnlySession;
+        for i in 0..9 {
+            alice.send(&session,&a,&b,15,text(&format!("offline-{i}"))).await.unwrap();
+        }
+        for packet in alice.due(&a,&b,16,12).unwrap() {
+            bob.receive(&session,&b,&a,17,&packet.frame).await.unwrap();
+        }
+        let response = bob.send(&session,&b,&a,18,text("reply")).await.unwrap();
+        let first = bob.due(&b,&a,18,4).unwrap();
+        assert_eq!(first.len(),4);
+        assert!(first.iter().any(|item| item.event_id == response.id));
+        let mut seen = std::collections::HashSet::new();
+        for packet in first { assert!(seen.insert(packet.event_id)); }
+        // No ACKs, only reconnects and one available slot. Every unsent
+        // receipt must be tried before an earlier packet gets a second turn.
+        for t in 19..25 {
+            bob.network_reconnected(&b,&a,t).unwrap();
+            let packet = bob.due(&b,&a,t,1).unwrap().remove(0);
+            assert_eq!(packet.attempt,1);
+            assert!(seen.insert(packet.event_id));
+        }
+        assert_eq!(seen.len(),10);
+        let mut retried = std::collections::HashSet::new();
+        for t in 25..35 {
+            bob.network_reconnected(&b,&a,t).unwrap();
+            let packet = bob.due(&b,&a,t,1).unwrap().remove(0);
+            assert_eq!(packet.attempt,2);
+            assert!(retried.insert(packet.event_id));
+        }
+        assert_eq!(seen,retried);
+    }
+
+    #[tokio::test]
+    async fn clock_rollback_resumes_backoff_without_bypassing_proof_checks() {
+        let scratch = Scratch::new();
+        let (a,b) = bindings(&scratch);
+        let db = scratch.0.join("clock.db");
+        let mut app = open(&db,7);
+        let s = TestOnlySession;
+        app.send(&s,&a,&b,50_000,text("retry")).await.unwrap();
+        let original = app.due(&a,&b,50_000,1).unwrap().remove(0);
+        app.network_reconnected(&a,&b,50_001).unwrap();
+        let fresh = app.send(&s,&a,&b,50_002,text("fresh")).await.unwrap();
+        drop(app);
+        let mut app = open(&db,7);
+        assert!(app.due(&a,&b,60_001,2).is_err());
+        let packets = app.due(&a,&b,100,2).unwrap();
+        assert_eq!(packets.len(),2);
+        assert_eq!(packets[0].event_id,fresh.id);
+        assert_eq!(packets[1].frame.ciphertext,original.frame.ciphertext);
+        assert!(app.due(&a,&b,101,2).unwrap().is_empty());
+        app.network_reconnected(&a,&b,102).unwrap();
+        assert_eq!(app.due(&a,&b,102,2).unwrap().len(),2);
+        assert!(app.due(&a,&b,103,2).unwrap().is_empty());
+    }
+    #[tokio::test]
+    async fn interrupted_sqlite_commit_never_acknowledges_or_duplicates_the_packet() {
+        let scratch = Scratch::new();
+        let (a,b) = bindings(&scratch);
+        let db = scratch.0.join("storage-fault.db");
+        let mut alice = open(&scratch.0.join("a.db"),7);
+        let mut bob = open(&db,8);
+        let session = TestOnlySession;
+        let event = alice.send(&session,&a,&b,15,text("storage fault")).await.unwrap();
+        let wire = alice.due(&a,&b,15,1).unwrap().remove(0).frame;
+        let handle = Messenger::conversation_handle(&b,&a,15).unwrap();
+        // Abort after the journal and packet writes were staged in SQLite.
+        // No outbox, dedup marker or received history may survive rollback.
+        let fault = rusqlite::Connection::open(&db).unwrap();
+        let interrupt = "CREATE TRIGGER fail_session_save BEFORE INSERT ON sealed_records
+            WHEN NEW.namespace='im-ratchet-v1' BEGIN SELECT RAISE(ABORT,'injected'); END;";
+        fault.execute_batch(interrupt).unwrap();
+        assert!(bob.receive(&session,&b,&a,16,&wire).await.is_err());
+        drop(bob);
+        let mut bob = open(&db,8);
+        assert!(bob.history_local(&handle,None,10).unwrap().0.is_empty());
+        assert!(bob.due(&b,&a,17,10).unwrap().is_empty());
+        fault.execute_batch("DROP TRIGGER fail_session_save").unwrap();
+        assert!(matches!(bob.receive(&session,&b,&a,18,&wire).await.unwrap(),Incoming::Content{..}));
+
+        fault.execute_batch(interrupt).unwrap();
+        assert!(bob.mark_read(&session,&b,&a,19,&event.id).await.is_err());
+        drop(bob);
+        let mut bob = open(&db,8);
+        let received = bob.history_local(&handle,None,10).unwrap().0;
+        assert_eq!(received.len(),1);
+        assert!(!received[0].local_read);
+        fault.execute_batch("DROP TRIGGER fail_session_save").unwrap();
+        assert!(matches!(bob.receive(&session,&b,&a,20,&wire).await.unwrap(),Incoming::Duplicate));
+        bob.mark_read(&session,&b,&a,21,&event.id).await.unwrap();
+        let replies = bob.due(&b,&a,22,10).unwrap();
+        assert_eq!(replies.len(),2);
+        for reply in replies {
+            alice.receive(&session,&a,&b,23,&reply.frame).await.unwrap();
+        }
+        assert_eq!(alice.history(&a,&b,24,None,1).unwrap().0[0].status,Status::Read);
+        assert_eq!(bob.history_local(&handle,None,10).unwrap().0.len(),1);
+    }
+
     struct FailSeal;
     impl TransactionalSession for FailSeal {
         async fn seal(&self,tx:&mut RatchetTxn<'_>,_:&VerifiedBinding,_:&VerifiedBinding,_:&[u8])->Result<CipherFrame,String>{tx.put("failed-stage",Zeroizing::new(vec![42]))?;Err("fixture failure".into())}

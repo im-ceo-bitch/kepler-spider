@@ -47,8 +47,10 @@ class CandidateTests(unittest.TestCase):
             fixture.write_text('''#include "spyder_communication.h"
 ptrdiff_t spyder_light_verify_v1(const uint8_t *a,size_t b,const uint8_t *c,size_t d,uint8_t *e,size_t f){return 0;}
 ptrdiff_t spyder_comm_verify_peer_v1(const uint8_t *a,size_t b,const uint8_t *c,size_t d,uint8_t *e,size_t f){return 0;}
+int32_t spyder_comm_validate_keys_v1(const uint8_t *a,size_t b){return 0;}
 ptrdiff_t spyder_comm_generate_keys_v1(uint8_t *a,size_t b){return 0;}
 SpyderNativeHost *spyder_comm_host_open_v1(const uint8_t *a,size_t b,const uint8_t *c,const uint8_t *d,size_t e,SpyderCheckpointPersist f,void *g){return 0;}
+SpyderNativeHost *spyder_comm_host_open_with_events_v1(const uint8_t *a,size_t b,const uint8_t *c,const uint8_t *d,size_t e,SpyderCheckpointPersist f,void *g,SpyderRevisionChanged h,void *i){return 0;}
 ptrdiff_t spyder_comm_host_command_v1(SpyderNativeHost *a,const uint8_t *b,size_t c,uint8_t *d,size_t e){return 0;}
 void spyder_comm_host_close_v1(SpyderNativeHost *a){}
 ''')

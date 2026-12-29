@@ -1,0 +1,11 @@
+[Unit]
+Description=Check the Spyder pilot every five minutes
+
+[Timer]
+OnActiveSec=1min
+OnUnitActiveSec=5min
+AccuracySec=5s
+Unit=spyder-monitor.service
+
+[Install]
+WantedBy=timers.target

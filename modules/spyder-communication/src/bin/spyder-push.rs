@@ -7,6 +7,12 @@ use std::{collections::{BTreeMap,HashSet},error::Error,io::Write,path::{Path,Pat
 use zeroize::{Zeroize,Zeroizing};
 #[path = "spyder-push/live_routes.rs"]
 mod live_routes;
+#[path = "spyder-push/dispatch.rs"]
+mod dispatch;
+#[cfg(test)]
+#[path = "spyder-push/dispatch_tests.rs"]
+mod dispatch_tests;
+use dispatch::Outcome;
 type R<T>=Result<T,Box<dyn Error>>;
 const PAYLOAD:&str=r#"{"aps":{"alert":{"title":"Spider Messenger","loc-key":"SPIDER_PUSH_GENERIC_BODY"},"sound":"default"},"spyder_event":"messenger_v2"}"#;
 const MAX_ROUTES:usize=1024;
@@ -15,7 +21,7 @@ const MAX_IN_FLIGHT:usize=8;
 const POLL_INTERVAL:Duration=Duration::from_secs(2);
 // APNs 410 is an invalidated token. 400 can also mean a provider/payload
 // error; never silently mark all such devices permanently revoked.
-fn retry_delay(status:u16)->i64{match status{410=>i64::MAX,400|403|404|405|413=>900_000,429=>120_000, _=>60_000}}
+fn retry_delay(status:u16)->i64{match status{410=>i64::MAX,400|403|404|405|413|500..=599=>900_000,429=>120_000, _=>60_000}}
 #[derive(Deserialize)] #[serde(deny_unknown_fields)]
 struct Config { environment:String,topic:String,certificate:PathBuf,mailbox_db:PathBuf,state_db:PathBuf,routes:Vec<Route>,subscriptions_db:Option<PathBuf> }
 #[derive(Deserialize)] #[serde(deny_unknown_fields)]
@@ -48,14 +54,33 @@ fn device_key(c:&Config,token:&str)->String{let mut h=Sha256::new();h.update(b"S
 const SCHEMA:&str=include_str!("../../../../docs/messenger/push-media/push-state.sql");
 const SELECT:&str=include_str!("../../../../docs/messenger/push-media/push-select.sql");
 fn candidates(mail:&Connection, state:&Connection, boxes:&[Vec<u8>],device:&str,t:i64)->R<Vec<(Vec<u8>,Vec<u8>)>> {
-    let mut found=Vec::new();for b in boxes {let mut stmt=mail.prepare(SELECT)?;let rows=stmt.query_map(params![b,t],|r|r.get::<_,Vec<u8>>(0))?;for row in rows{let id=row?;if id.len()!=32{continue}let seen:bool=state.query_row("SELECT EXISTS(SELECT 1 FROM seen WHERE device=?1 AND mailbox=?2 AND packet=?3 AND expires>?4)",params![device,b,&id,t],|r|r.get(0))?;if !seen{found.push((b.clone(),id));}}}Ok(found)
+    let mut found = Vec::new();
+    let mut stmt = mail.prepare_cached(SELECT)?;
+    let mut known = state.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM seen WHERE device=?1 AND mailbox=?2 AND packet=?3 AND expires>?4)"
+    )?;
+    for b in boxes {
+        let rows = stmt.query_map(params![b, t], |r| r.get::<_, Vec<u8>>(0))?;
+        for row in rows {
+            let id = row?;
+            if id.len() != 32 { continue; }
+            let seen: bool = known.query_row(params![device, b, &id, t], |r| r.get(0))?;
+            if !seen { found.push((b.clone(), id)); }
+        }
+    }
+    Ok(found)
 }
-fn attempt(c:&Config,token:&str)->R<u16>{
+fn attempt(c:&Config,token:&str,expires:i64)->R<Outcome>{
     // The token and payload are passed through stdin, not argv or logs. No shell.
     // System curl must support HTTP/2. TLS verification is never disabled.
-    let config=Zeroizing::new(format!("url = \"https://{}/3/device/{}\"\nheader = \"apns-topic: {}\"\nheader = \"apns-push-type: alert\"\nheader = \"apns-priority: 10\"\nheader = \"apns-expiration: {}\"\nheader = \"apns-collapse-id: spyder-mailbox\"\nheader = \"content-type: application/json\"\ndata = \"{}\"\n",host(&c.environment)?,token,c.topic,now()?/1000+300,PAYLOAD.replace('"',"\\\"")));
-    let mut child=Command::new("/usr/bin/curl").args(["--disable","--http2","--proto","=https","--tlsv1.2","--noproxy","*","--silent","--connect-timeout","5","--max-time","15","--output","/dev/null","--write-out","%{http_code} %{http_version}","--cert"]).arg(&c.certificate).args(["--config","-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
-    let write=child.stdin.take().ok_or("missing curl stdin")?.write_all(config.as_bytes());let result=child.wait_with_output()?;write?;if !result.status.success(){return Err("APNs transport failed".into())}let out=std::str::from_utf8(&result.stdout)?;let (status,version)=out.split_once(' ').ok_or("invalid APNs result")?;if version!="2"&&version!="2.0"{return Err("APNs HTTP/2 required".into())}Ok(status.parse()?)
+    let config=Zeroizing::new(format!("url = \"https://{}/3/device/{}\"\nheader = \"apns-topic: {}\"\nheader = \"apns-push-type: alert\"\nheader = \"apns-priority: 10\"\nheader = \"apns-expiration: {}\"\nheader = \"apns-collapse-id: spyder-mailbox\"\nheader = \"content-type: application/json\"\ndata = \"{}\"\n",host(&c.environment)?,token,c.topic,expires,PAYLOAD.replace('"',"\\\"")));
+    let mut child=Command::new("/usr/bin/curl").args(["--disable","--http2","--proto","=https","--tlsv1.2","--noproxy","*","--silent","--connect-timeout","5","--max-time","15","--max-filesize","4096","--write-out","\n%{http_code} %{http_version}","--cert"]).arg(&c.certificate).args(["--config","-"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    let write = child.stdin.take().ok_or("missing curl stdin")?.write_all(config.as_bytes());
+    let result = child.wait_with_output()?;
+    let bytes = Zeroizing::new(result.stdout);
+    write?;
+    if !result.status.success() || bytes.len() > 4128 { return Err("APNs transport failed".into()); }
+    Outcome::parse(&bytes)
 }
 // The Linux erasure executor uses flock(2) on this same private inode.
 // Keep the lock across the full route snapshot, curl calls and marker writes.
@@ -92,76 +117,12 @@ fn run(c:&Config, dry:bool)->R<()> {
         else{private_file(&c.state_db)?;let db=Connection::open(&c.state_db)?;db.execute_batch(SCHEMA)?;db};
     state.busy_timeout(Duration::from_secs(2))?;
     let subscriptions = live_routes::open(c, dry)?;
-    let mut cursor = 0usize;
-    let mut previous = None;
+    let mut queue = dispatch::Queue::default();
     loop {
-        let t = now()?;
-        let routes = live_routes::load(c, subscriptions.as_ref(), t)?;
-        if !dry {
-            let shape: Vec<_> = routes.iter().map(|r| (r.key.clone(), r.boxes.clone())).collect();
-            if previous.as_ref() != Some(&shape) {
-                live_routes::prune(&mut state, &routes, t)?;
-                previous = Some(shape);
-            } else {
-                state.execute("DELETE FROM seen WHERE expires<=?1", [t])?;
-            }
-        }
-        // Bound concurrent HTTP/2 attempts and rotate the start index. SQLite
-        // remains single-writer; only curl network I/O runs concurrently.
-        let mut jobs = Vec::new();
-        for offset in 0..routes.len() {
-            let index = (cursor + offset) % routes.len();
-            let entry = &routes[index];
-            let next: Option<i64> = state.query_row(
-                "SELECT next_ms FROM devices WHERE device=?1", [&entry.key], |r| r.get(0)
-            ).optional()?;
-            if next.is_some_and(|n| n > t) { continue; }
-            let pending = candidates(&mail, &state, &entry.boxes, &entry.key, t)?;
-            if pending.is_empty() { continue; }
-            if dry {
-                println!("pending notification ({} packet markers)", pending.len());
-                continue;
-            }
-            let reserved = state.execute(
-                "INSERT INTO devices VALUES(?1,?2) ON CONFLICT(device) DO UPDATE SET
-                 next_ms=excluded.next_ms WHERE devices.next_ms<=?3",
-                params![&entry.key, t+COOLDOWN, t],
-            )?;
-            if reserved == 0 { continue; }
-            jobs.push((entry, pending));
-            if jobs.len() == MAX_IN_FLIGHT { cursor = (index + 1) % routes.len(); break; }
-        }
-        if dry { return Ok(()); }
-        let results = std::thread::scope(|scope| -> R<Vec<u16>> {
-            let mut handles = Vec::new();
-            for (entry, _) in &jobs {
-                let valid = entry.current(subscriptions.as_ref(), now()?)?;
-                handles.push(valid.then(|| scope.spawn(move || attempt(c, &entry.token).unwrap_or(0))));
-            }
-            Ok(handles.into_iter().map(|h| h.map_or(0, |task| task.join().unwrap_or(0))).collect())
+        queue.poll(c, &mail, &mut state, subscriptions.as_ref(), dry, now, |token, expires| {
+            attempt(c, token, expires).unwrap_or(Outcome::Retry(COOLDOWN))
         })?;
-        for ((entry, pending), status) in jobs.into_iter().zip(results) {
-            let finished = now()?;
-            if status == 200 {
-                let tx = state.transaction()?;
-                for (b, id) in pending {
-                    tx.execute("INSERT OR IGNORE INTO seen VALUES(?1,?2,?3,?4)",
-                        params![&entry.key, b, id, finished+7*24*60*60*1000])?;
-                }
-                tx.commit()?;
-            } else {
-                let delay = if status == 410 && subscriptions.is_some() {
-                    entry.invalidate(subscriptions.as_ref())?;
-                    COOLDOWN
-                } else { retry_delay(status) };
-                state.execute("UPDATE devices SET next_ms=?2 WHERE device=?1",
-                    params![&entry.key, finished.saturating_add(delay)])?;
-                if status == 410 {
-                    eprintln!("APNs route invalidated; fresh device registration required");
-                } else { eprintln!("APNs retry scheduled"); }
-            }
-        }
-        drop(routes);
+        if dry { return Ok(()); }
         if let Some(lock) = &dispatch { lock.unlock()?; }
         std::thread::sleep(POLL_INTERVAL);
         if let Some(lock) = &dispatch { lock.lock()?; }

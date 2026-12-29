@@ -18,6 +18,7 @@ from xml.parsers.expat import ExpatError
 import license_audit
 import release_artwork
 import public_network
+import spyder_device_quality
 from signing import verify_profile
 from verify_production_snapshot import MANIFEST, ROOT, verify
 
@@ -137,6 +138,19 @@ def network(raw, approved=None, *, apple=False):
                 cwd=source, quiet=False)
         public_network.check_staged(source, changed, approved)
         return changed
+
+
+def device_quality(directory, inputs):
+    require(directory and directory.is_dir() and not directory.is_symlink(), "Missing device measurements")
+    raw = read(directory / "devices.json", spyder_device_quality.LIMIT)
+    try:
+        result = spyder_device_quality.evaluate(raw, inputs)
+    except spyder_device_quality.Invalid as exc:
+        raise Blocked(str(exc)) from exc
+    require(result["measurement_thresholds_met"], "Device thresholds failed. Inspect spyder_device_quality.py --check")
+    # The operator's existing review binds the exact measured bytes as well
+    # as the separate human review, build number, version, source and network.
+    inputs["device_quality_sha256"] = result["device_quality_sha256"]
 
 
 def review(directory, expected):
@@ -412,6 +426,7 @@ def main():
     network_result = check("network", config)
     urls = check("services", service_urls)
     signer = check("signing", lambda: signing(args.profile, args.team_id))
+    check("device_quality", lambda: device_quality(args.evidence, inputs))
     check("evidence", lambda: review(args.evidence, inputs))
     if args.action == "build" and not failures:
         check("archive_export", lambda: build(args.output, manifest, signer, inputs, urls, *network_result))
