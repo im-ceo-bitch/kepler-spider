@@ -29,30 +29,57 @@ import SpyderCore
                       stillUnlocked: @escaping @MainActor () -> Bool,
                       listenAddresses: [String] = [], directory: @escaping SpyderNativeWalletBackend.PeerDirectory) async throws -> SpyderNativeWalletBackend {
         guard SpyderMessengerCutoverPolicy.nativeLinked, stillUnlocked(), !Task.isCancelled else { throw SpyderMessengerCutoverPolicy.Failure.contextChanged }
+        guard listenAddresses.count <= 8, listenAddresses.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 512 }) else {
+            throw SpyderMessengerCutoverPolicy.Failure.unavailable
+        }
+        let startup = SpyderWalletStartupAuthorization(stillUnlocked: stillUnlocked)
         let keychain = try SpyderMessengerKeychain(chain:chain,genesis:genesis,identity:identity,device:device)
         let material = try await keychain.open(allowCreate:allowCreate,databaseExists:databaseExists)
-        guard stillUnlocked() else { throw SpyderMessengerCutoverPolicy.Failure.contextChanged }
+        try startup.check()
         let now = Date().timeIntervalSince1970 * 1000
         guard now.isFinite, now >= 0, now < Double(UInt64.max - 86_400_000) else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
         let issued = UInt64(now)
         let binding = CommunicationDeviceBinding(chainID:chain,genesisHash:genesis,identityID:identity,deviceKey:device,
             transportPublicKey:material.transport_public_key,signalIdentity:material.signal_identity,issuedMS:issued,expiresMS:issued+86_400_000)
         let signed = try await PersonalIdentityStore.signCommunicationBinding(binding,expectedChainID:chain,expectedGenesis:genesis,expectedIdentity:identity)
-        guard stillUnlocked(), !Task.isCancelled else { throw SpyderMessengerCutoverPolicy.Failure.contextChanged }
-        let host = try await SpyderNativeHost.open(config:config,storageKey:SpyderMessengerKeyMaterial.bytes(material.storage_key,max:32),
-            transportKey:SpyderMessengerKeyMaterial.bytes(material.transport_key,max:512),persistCheckpoint:persistCheckpoint)
+        try startup.check()
+        let host = try await openHost(config: config, material: material, persistCheckpoint: persistCheckpoint)
+        var candidate: SpyderNativeWalletBackend?
         do {
-            let backend = try await SpyderNativeWalletBackend.openSynchronized(channel:host.walletChannel(),name:name,identity:identity,
+            try startup.check()
+            let channel = host.walletChannel(startup: startup)
+            let backend = try await SpyderNativeWalletBackend.openSynchronized(channel:channel,name:name,identity:identity,
                 sources:sources,signedLocal:JSONEncoder().encode(signed),signalKey:material.signal_key,
                 peerStore:SpyderKnownPeerKeychain.store(chain:chain,genesis:genesis,identity:identity,device:device),directory:directory)
-            guard listenAddresses.count <= 8, listenAddresses.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 512 }) else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+            candidate = backend
+            try startup.check()
             for address in listenAddresses {
-                let reply = try await host.command(JSONSerialization.data(withJSONObject: ["op":"listen", "address":address]))
-                guard let obj = try JSONSerialization.jsonObject(with: reply) as? [String: Any], obj["ok"] as? Bool == true, obj["value"] is NSNull else { throw SpyderMessengerCutoverPolicy.Failure.unavailable }
+                let request = try JSONSerialization.data(withJSONObject: ["op":"listen", "address":address])
+                let reply = try await channel.command(request)
+                guard let obj = try JSONSerialization.jsonObject(with: reply) as? [String: Any],
+                      obj["ok"] as? Bool == true, obj["value"] is NSNull else {
+                    throw SpyderMessengerCutoverPolicy.Failure.unavailable
+                }
             }
-            guard stillUnlocked(), !Task.isCancelled else { backend.lock(); throw SpyderMessengerCutoverPolicy.Failure.contextChanged }
+            try startup.finish()
             return backend
-        } catch { await host.close(); throw error }
+        } catch {
+            candidate?.lock()
+            await host.close()
+            throw error
+        }
+    }
+
+    /// Keep the decoded key buffers local to host creation. Swift strings and
+    /// framework-owned copies have separate lifetimes.
+    private static func openHost(config: Data, material: SpyderMessengerKeyMaterial,
+                                 persistCheckpoint: @escaping @Sendable (Data) throws -> Void) async throws -> SpyderNativeHost {
+        var storage = try SpyderMessengerKeyMaterial.bytes(material.storage_key, max: 32)
+        defer { storage.resetBytes(in: 0..<storage.count) }
+        var transport = try SpyderMessengerKeyMaterial.bytes(material.transport_key, max: 512)
+        defer { transport.resetBytes(in: 0..<transport.count) }
+        return try await SpyderNativeHost.open(config: config, storageKey: storage,
+                                               transportKey: transport, persistCheckpoint: persistCheckpoint)
     }
 }
 #endif

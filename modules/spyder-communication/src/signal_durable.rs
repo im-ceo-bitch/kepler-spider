@@ -131,6 +131,25 @@ impl DurableSignal{
     pub(crate) fn prepare(tx:&mut RatchetTxn<'_>,local:&VerifiedBinding,key:&sig::IdentityKeyPair)->R<()>{provision_identity(tx,local,key)}
     pub(crate) fn provision(tx:&mut RatchetTxn<'_>,local:&VerifiedBinding,key:&sig::IdentityKeyPair)->R<sig::PreKeyBundle>{provision_identity(tx,local,key)?;issue_bundle(tx,local)}
     pub(crate) fn replenish(tx:&mut RatchetTxn<'_>,local:&VerifiedBinding)->R<sig::PreKeyBundle>{issue_bundle(tx,local)}
+    /// Consult the same durable records as session establishment before
+    /// adding a continuity record to a journal from an older installation.
+    #[cfg(feature="transport")]
+    pub(crate) fn check_previous_pin(tx: &RatchetTxn<'_>, peer: &VerifiedBinding) -> R<()> {
+        let (address, expected) = endpoint(peer)?;
+        if let Some(raw) = tx.get(&identity_key(&address))? {
+            if sig::IdentityKey::decode(&raw).map_err(rejected)? != expected {
+                return Err("previous session identity changed".into());
+            }
+        } else if tx.get(&session_key(&address))?.is_some() {
+            return Err("missing session pin".into());
+        }
+        if let Some(raw) = tx.get(&allocation_key(&address))? {
+            if raw.get(4..37) != Some(expected.serialize().as_ref()) {
+                return Err("previous allocation identity changed".into());
+            }
+        }
+        Ok(())
+    }
     pub(crate) fn ready(tx:&RatchetTxn<'_>,peer:&VerifiedBinding)->R<bool>{
         let (address,expected)=endpoint(peer)?;
         if let Some(raw)=tx.get(&session_key(&address))?{

@@ -24,7 +24,7 @@ MATRIX = {
     'simulator': ('iphonesimulator', ('aarch64-apple-ios-sim', 'x86_64-apple-ios'), ('arm64', 'x86_64'), 'generic/platform=iOS Simulator', 'ios', 'simulator'),
     'catalyst': ('macosx', ('aarch64-apple-ios-macabi', 'x86_64-apple-ios-macabi'), ('arm64', 'x86_64'), 'generic/platform=macOS,variant=Mac Catalyst', 'ios', 'maccatalyst'),
 }
-SYMBOLS = ('spyder_light_verify_v1', 'spyder_comm_verify_peer_v1', 'spyder_comm_generate_keys_v1', 'spyder_comm_host_open_v1', 'spyder_comm_host_open_with_events_v1', 'spyder_comm_host_command_v1', 'spyder_comm_host_close_v1')
+SYMBOLS = ('spyder_light_verify_v1', 'spyder_comm_verify_peer_v1', 'spyder_comm_generate_keys_v1', 'spyder_comm_validate_keys_v1', 'spyder_comm_host_open_v1', 'spyder_comm_host_open_with_events_v1', 'spyder_comm_host_command_v1', 'spyder_comm_host_close_v1')
 
 
 def sha(path):

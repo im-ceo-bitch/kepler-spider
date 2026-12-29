@@ -56,7 +56,7 @@ impl<P: CheckpointStore> Runtime<crate::signal_durable::DurableSignal, P> {
         };
         Ok(verified
             .into_iter()
-            .filter_map(|v| self.cache_verified_peer(v).ok())
+            .filter_map(|v| self.cache_verified_peer(v, policy.now_ms).ok())
             .collect())
     }
 

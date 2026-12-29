@@ -208,7 +208,9 @@ impl Drop for Host<'_> {
 }
 
 impl<'a> Host<'a> {
-    fn open(registry: &'a Names, device: &'a Device) -> Self {
+    // The worker retains the device checkpoint callback. Registry data is
+    // serialized on open, allowing finality to advance while a host is live.
+    fn open(registry: &Names, device: &'a Device) -> Self {
         let checkpoint = device.checkpoint.lock().unwrap().clone();
         let config = serde_json::to_vec(&json!({
             "anchor":anchor(&registry.set),"validators":registry.set,"checkpoint":checkpoint,
@@ -311,7 +313,7 @@ struct Delivery<'a> {
     receipt: Value,
 }
 
-fn first_delivery<'a>(registry: &'a Names, a: &'a Device, b: &'a Device) -> Delivery<'a> {
+fn first_delivery<'a>(registry: &Names, a: &'a Device, b: &'a Device) -> Delivery<'a> {
     let mut alice = Host::open(registry, a);
     let mut boris = Host::open(registry, b);
     let address = boris.listen();
@@ -567,6 +569,135 @@ fn recovery_revokes_a_pending_sender_before_resume() {
         boris.invoke(&json!({"op":"conversation","peer":a.peer()}))["ok"],
         false
     );
+}
+
+#[test]
+fn checkpoint_refresh_drops_activity_and_requires_fresh_routes() {
+    let a = Device::new("alice", 31);
+    let b = Device::new("boris", 41);
+    let mut registry = Names::new(&a, &b);
+    let Delivery { mut alice, mut boris, rows, .. } = first_delivery(&registry, &a, &b);
+    boris.call(json!({"op":"resolve_request","peer":a.peer(),"handle":rows[0]["handle"],"decision":"accept"}));
+    let conversation = json!({"op":"conversation","peer":b.peer()});
+    let handle = alice.call(conversation.clone());
+    let history = json!({"op":"history_local","handle":handle,"limit":8});
+    let committed = alice.wait(history.clone(), |p| p["items"][0]["status"] == "delivered");
+    let activity = json!({"op":"peer_activity","peer":b.peer()});
+    boris.call(json!({"op":"presence","peer":a.peer(),"online":true}));
+    alice.wait(activity.clone(), |v| v["online"] == true);
+
+    // A rejected snapshot must not publish its checkpoint, remove the
+    // current proof, or change the local journal.
+    let old_snapshot = registry.snapshot();
+    registry.advance(vec![]);
+    let evidence = &registry.evidence[3..];
+    let invalid = json!({"op":"update_chain","evidence":evidence,"snapshot":old_snapshot});
+    assert_eq!(alice.invoke(&invalid)["ok"], false);
+    assert_eq!(alice.call(json!({"op":"chain_height"})), 3);
+    assert_eq!(a.checkpoint.lock().unwrap().as_ref().unwrap()["height"], 3);
+    assert_eq!(alice.call(conversation.clone()), handle);
+    assert_eq!(alice.call(history.clone()), committed);
+
+    // An intermediate head carries no verified identity snapshot yet.
+    assert_eq!(alice.call(json!({"op":"follow_chain","evidence":evidence})), 4);
+    let owner = json!({"op":"install_local","identity":a.id(),"signed":a.signed(&registry)});
+    let send = json!({"op":"send","peer":b.peer(),"client_id":"fe".repeat(16),"text":"Подожди"});
+    for denied in [&owner, &conversation, &activity, &send] {
+        assert_eq!(alice.invoke(denied)["ok"], false, "stale {}", denied["op"]);
+    }
+    assert_eq!(alice.invoke(&json!({"op":"network_reconnected"}))["ok"], false);
+    alice.call(json!({"op":"update_chain","evidence":[],"snapshot":registry.snapshot()}));
+    alice.call(owner);
+    assert_eq!(alice.invoke(&send)["ok"], false, "local enrollment is insufficient");
+    assert_eq!(alice.call(history.clone()), committed);
+
+    alice.call(json!({"op":"install_peer","name":b.name,"identity":b.id(),"signed":b.signed(&registry)}));
+    assert_eq!(alice.call(conversation), handle);
+    assert_eq!(alice.call(activity), json!({"online":false,"typing":false}));
+    assert_eq!(alice.call(history), committed);
+    // Re-verification preserves the established session and allows the
+    // same previously refused client command to commit exactly once.
+    let sent = alice.call(send.clone());
+    assert_eq!(sent["committed"], true);
+    assert_eq!(alice.call(send), sent);
+}
+
+#[test]
+fn device_revocation_stops_an_active_contact_and_its_local_sender() {
+    revoke_active_contact(false);
+}
+
+#[test]
+fn account_recovery_stops_an_active_contact_and_its_local_sender() {
+    revoke_active_contact(true);
+}
+
+fn revoke_active_contact(recovery: bool) {
+    let a = Device::new("alice", 31);
+    let b = Device::new("boris", 41);
+    let mut registry = Names::new(&a, &b);
+    let Delivery { mut alice, mut boris, rows, receipt } = first_delivery(&registry, &a, &b);
+    let handle = &rows[0]["handle"];
+    boris.call(json!({"op":"resolve_request","peer":a.peer(),"handle":handle,"decision":"accept"}));
+    let history = json!({"op":"history_local","handle":handle,"limit":8});
+    let original = boris.call(history.clone());
+    assert_eq!(original["items"][0]["id"], receipt["id"]);
+    alice.wait(json!({"op":"history","peer":b.peer(),"limit":8}),
+               |v| v["items"][0]["status"] == "delivered");
+
+    let relay = Keypair::generate_ed25519().public().to_peer_id().to_string();
+    let caps = spyder_communication::mailbox::Capabilities::generate().unwrap();
+    let config = json!({"op":"configure_mailboxes","peer":a.peer(),"read":[],
+        "write":[{"relay":relay,"mailbox":hex::encode(caps.id()),"write":hex::encode(*caps.write)}]});
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let hint = json!({"op":"mailbox_address","relay":relay,"address":tcp_hint(&listener)});
+    boris.call(config.clone());
+    boris.call(hint.clone());
+    let old = a.signed(&registry);
+    let current = registry.ledger.identity_registry().unwrap();
+    let operation = if recovery {
+        recover_all(current, &a.root, &sk(60), 10).unwrap()
+    } else {
+        spider_chain::identity::device::revoke_device(
+            current, &a.id(), &public_key(&a.device), &a.controller, 10,
+        ).unwrap()
+    };
+    registry.advance(vec![operation]);
+    let update = json!({"op":"update_chain","evidence":&registry.evidence[3..],"snapshot":registry.snapshot()});
+    boris.call(update.clone());
+    boris.call(json!({"op":"install_local","identity":b.id(),"signed":b.signed(&registry)}));
+    let install = json!({"op":"install_peer","name":a.name,"identity":a.id(),"signed":old});
+    let reply = json!({"op":"send","peer":a.peer(),"text":"Уже здесь","client_id":"fb".repeat(16)});
+    let denied = [
+        install, reply, config, hint,
+        json!({"op":"ensure_session","peer":a.peer(),"local_name":b.name}),
+        json!({"op":"presence","peer":a.peer(),"online":true}),
+        json!({"op":"typing","peer":a.peer(),"active":true}),
+        json!({"op":"mark_read","peer":a.peer(),"id":receipt["id"]}),
+        json!({"op":"peer_activity","peer":a.peer()}),
+        json!({"op":"address","peer":a.peer(),"address":tcp_hint(&listener)}),
+    ];
+    for attempt in &denied {
+        assert_eq!(boris.invoke(attempt)["ok"], false, "revoked peer {}", attempt["op"]);
+    }
+    assert_eq!(boris.call(history.clone()), original);
+
+    // The same proof revokes the sender's own authorization even though
+    // the old signed binding and active Signal session have not expired.
+    alice.call(update);
+    for attempt in [
+        json!({"op":"install_local","identity":a.id(),"signed":old}),
+        json!({"op":"network_reconnected"}),
+        json!({"op":"send","peer":b.peer(),"text":"Привет","client_id":"ab".repeat(16)}),
+    ] {
+        assert_eq!(alice.invoke(&attempt)["ok"], false, "revoked sender {}", attempt["op"]);
+    }
+    drop(boris);
+    let mut reopened = Host::open(&registry, &b);
+    assert_eq!(reopened.call(history), original);
+    for attempt in &denied {
+        assert_eq!(reopened.invoke(attempt)["ok"], false, "reopened {}", attempt["op"]);
+    }
 }
 
 #[test]
@@ -1041,4 +1172,77 @@ fn offline_burst_recovers_across_two_restarts_without_dupes() {
         assert_eq!(item["local_read"], false);
     }
     assert!(ids.is_empty());
+}
+
+/// A renewal signed by the enrolled device is accepted with new timestamps.
+/// A different transport or Signal identity requires an explicit recovery.
+/// A rejected candidate must not poison the original contact or session.
+#[test]
+fn signed_contact_changes_do_not_silently_rebind_after_restart() {
+    let a = Device::new("alice", 51);
+    let b = Device::new("boris", 61);
+    let replacement = Device::new("boris", 61);
+    let registry = Names::new(&a, &b);
+    let Delivery { mut alice, boris, .. } = first_delivery(&registry, &a, &b);
+    let handle = alice.call(json!({"op":"conversation","peer":b.peer()}));
+    let local = json!({"op":"history_local","handle":handle,"limit":8});
+    let history = alice.wait(local.clone(), |page| page["items"][0]["status"] == "delivered");
+    drop(boris);
+    drop(alice);
+
+    let install = |mut signed: SignedBinding| {
+        signed.signature = hex::encode(b.device.sign(&signed.binding.signing_bytes().unwrap()).to_bytes());
+        json!({"op":"install_peer","name":b.name,"identity":b.id(),"signed":signed})
+    };
+    let mut transport = b.signed(&registry);
+    transport.binding.transport_public_key = replacement.signed(&registry).binding.transport_public_key;
+    let mut signal = b.signed(&registry);
+    signal.binding.signal_identity = replacement.signed(&registry).binding.signal_identity;
+    let mut renewal = b.signed(&registry);
+    renewal.binding.issued_ms += 1;
+    renewal.binding.expires_ms += 1;
+    let renew = install(renewal);
+    let changed = [install(transport), install(signal), install(replacement.signed(&registry))];
+    for _ in 0..2 {
+        let mut host = Host::open(&registry, &a);
+        for candidate in &changed {
+            assert_eq!(host.invoke(candidate)["ok"], false);
+        }
+        assert_eq!(host.invoke(&json!({"op":"conversation","peer":replacement.peer()}))["ok"], false);
+        assert_eq!(host.call(local.clone()), history);
+        assert_eq!(host.call(renew.clone()), b.peer());
+        assert_eq!(host.call(json!({"op":"conversation","peer":b.peer()})), handle);
+        assert_eq!(host.call(json!({"op":"ensure_session","peer":b.peer(),"local_name":a.name})), "ready");
+    }
+}
+
+#[test]
+fn journal_refuses_other_transport_or_storage_key_before_serving_local_history() {
+    use spyder_communication::native_host::spyder_comm_host_open_v1;
+    let a = Device::new("alice", 51);
+    let b = Device::new("boris", 61);
+    let registry = Names::new(&a, &b);
+    let mut host = Host::open(&registry, &a);
+    host.call(json!({"op":"install_peer","name":b.name,"identity":b.id(),"signed":b.signed(&registry)}));
+    let handle = host.call(json!({"op":"conversation","peer":b.peer()}));
+    host.call(json!({"op":"change_local_chat","handle":handle,"change":{"kind":"pin","value":true}}));
+    drop(host);
+
+    let cfg = serde_json::to_vec(&json!({
+        "anchor":anchor(&registry.set),"validators":registry.set,
+        "checkpoint":a.checkpoint.lock().unwrap().clone(),
+        "database":registry.dir.0.join("alice.sqlite"),
+        "max_age_ms":300000,"max_future_ms":1000,"min_height":0
+    })).unwrap();
+    for (storage, transport) in [(&b.database_key, &a.transport), (&a.database_key, &b.transport)] {
+        let raw = transport.to_protobuf_encoding().unwrap();
+        let result = unsafe {
+            spyder_comm_host_open_v1(cfg.as_ptr(), cfg.len(), storage.as_ptr(), raw.as_ptr(), raw.len(),
+                Some(persist), std::ptr::from_ref(&a.checkpoint).cast_mut().cast())
+        };
+        if !result.is_null() { unsafe { spyder_comm_host_close_v1(result) }; }
+        assert!(result.is_null());
+    }
+    let mut restored = Host::open(&registry, &a);
+    assert_eq!(restored.call(json!({"op":"local_chat_state","handle":handle}))["pinned"], true);
 }

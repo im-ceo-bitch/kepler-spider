@@ -13,6 +13,8 @@ ptrdiff_t spyder_comm_verify_peer_v1(const uint8_t *host, size_t host_len, const
  * command output capacity must be exactly 4194304 bytes. No reentrant calls. */
 /* Local secret generation. Output buffer must be exactly 4096 bytes. */
 ptrdiff_t spyder_comm_generate_keys_v1(uint8_t *out, size_t capacity);
+/* Synchronous local check. Returns 1 for a matching v1 key record, 0 otherwise. */
+int32_t spyder_comm_validate_keys_v1(const uint8_t *input, size_t length);
 typedef struct SpyderNativeHost SpyderNativeHost;
 typedef int32_t (*SpyderCheckpointPersist)(void *context, const uint8_t *bytes, size_t length);
 SpyderNativeHost *spyder_comm_host_open_v1(const uint8_t *config, size_t length, const uint8_t *storage_key, const uint8_t *transport, size_t transport_length, SpyderCheckpointPersist persist, void *context);

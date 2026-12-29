@@ -11,6 +11,7 @@ use spider_chain::{consensus::ValidatorSet,identity::DeviceRole,light_node::{Che
 use std::{collections::{HashSet,HashMap},ffi::c_void,path::PathBuf,sync::{mpsc,Mutex,OnceLock},thread,time::{Duration,Instant,SystemTime,UNIX_EPOCH}};
 use zeroize::Zeroizing;
 
+mod keys;
 mod revisions;
 pub use revisions::Changed;
 use revisions::Revisions;
@@ -145,6 +146,29 @@ impl Host {
     fn policy(&self)->FreshnessPolicy{FreshnessPolicy{now_ms:now(),max_age_ms:self.max_age_ms,max_future_ms:self.max_future_ms,min_height:self.min_height}}
     fn changed(&mut self) { self.revisions.mark(); }
     fn call_now(&self)->u64{self.call_clock.elapsed().as_millis().min(u64::MAX as u128) as u64}
+    fn clear_verified_state(&mut self) {
+        let visible = self.local_signed.is_some() || !self.peers.is_empty();
+        self.local_signed = None;
+        self.peers.clear();
+        self.activity.clear();
+        self.pending_prekeys.clear();
+        self.failed_prekeys.clear();
+        self.opening.clear();
+        self.work.clear();
+        self.dispatch_cursor = 0;
+        self.wake = NetworkWake::default();
+        self.calls.take_events();
+        self.calls.invalidate(EndReason::Failed);
+        if visible { self.changed(); }
+    }
+
+    fn expire_owner(&mut self, policy: FreshnessPolicy) {
+        if self.local_signed.is_some() && self.engine.check_network_owner(policy).is_err() {
+            self.engine.invalidate_authority();
+            self.clear_verified_state();
+        }
+    }
+
     fn recovered_peer(&mut self, peer: PeerId, now_ms: u64) {
         if self.peers.insert(peer) {
             // The app may have reported foreground before directory restore.
@@ -233,10 +257,24 @@ impl Host {
         self.changed();
     }
     async fn command(&mut self,c:Command)->R<Value>{
-        let policy=self.policy();let t=policy.now_ms;self.check_calls(t);
+        let policy = self.policy();
+        let t = policy.now_ms;
+        self.expire_owner(policy);
+        self.check_calls(t);
         let v=match c {
-            Command::UpdateChain{evidence,snapshot}=>{self.engine.update_chain(&evidence.into_iter().map(String::into_bytes).collect::<Vec<_>>(),snapshot.into_bytes(),policy)?;json!(null)},
-            Command::FollowChain{evidence}=>json!(self.engine.follow_chain(&evidence.into_iter().map(String::into_bytes).collect::<Vec<_>>(),policy)?),
+            Command::UpdateChain { evidence, snapshot } => {
+                let height = self.engine.chain_height();
+                self.engine.update_chain(&evidence.into_iter().map(String::into_bytes).collect::<Vec<_>>(),
+                                         snapshot.into_bytes(), policy)?;
+                // A failed update leaves the last verified state untouched.
+                if self.engine.chain_height() != height { self.clear_verified_state(); }
+                json!(null)
+            }
+            Command::FollowChain { evidence } => {
+                let height = self.engine.follow_chain(&evidence.into_iter().map(String::into_bytes).collect::<Vec<_>>(), policy)?;
+                self.clear_verified_state();
+                json!(height)
+            }
             Command::ChainHeight {}=>json!(self.engine.chain_height()),
             Command::NetworkReconnected {} => {
                 self.engine.check_network_owner(policy)?;
@@ -379,6 +417,7 @@ impl Host {
     async fn network(&mut self,event:SwarmEvent<BehaviourEvent>){
         self.revisions.transport_progress();
         let policy=self.policy();let t=policy.now_ms;
+        self.expire_owner(policy);
         match event {
             SwarmEvent::Behaviour(BehaviourEvent::Prekeys(NetworkEvent::Message{peer,message,..}))=>match message{
                 NetworkMessage::Request{request,channel,..}=>{
@@ -462,13 +501,15 @@ impl Host {
                     tokio::time::sleep_until(when.into()).await;
                 }
             }, if deadline.is_some() => {
-                self.engine.drive_network_deadlines(now());
+                let policy = self.policy();
+                self.expire_owner(policy);
+                self.engine.drive_network_deadlines(policy.now_ms);
                 if self.wake.take(Instant::now()) && self.engine.check_network_owner(self.policy()).is_ok() {
                     self.schedule_delivery(true);
                 }
             },
             job=rx.recv()=>{let Some(job)=job else {break};let out=match serde_json::from_slice::<Command>(&job.input){Ok(cmd)=>match self.command(cmd).await {Ok(v)=>json!({"ok":true,"value":v}),Err(_)=>json!({"ok":false,"error":"command rejected"})},Err(_)=>json!({"ok":false,"error":"invalid command"})};let _=job.reply.send(serde_json::to_vec(&out).unwrap_or_else(|_|b"{\"ok\":false}".to_vec()));},
-            _=tick.tick()=>{let t=now();self.check_calls(t);let mut expired=false;self.activity.retain(|_,entry|{if entry.0.1!=0&&entry.0.1<=t{entry.0.1=0;expired=true;}if entry.1.1!=0&&entry.1.1<=t{entry.1.1=0;expired=true;}entry.0.0.saturating_add(30_000)>t||entry.1.0.saturating_add(30_000)>t});if expired{self.changed();}
+            _=tick.tick()=>{let policy=self.policy();self.expire_owner(policy);let t=policy.now_ms;self.check_calls(t);let mut expired=false;self.activity.retain(|_,entry|{if entry.0.1!=0&&entry.0.1<=t{entry.0.1=0;expired=true;}if entry.1.1!=0&&entry.1.1<=t{entry.1.1=0;expired=true;}entry.0.0.saturating_add(30_000)>t||entry.1.0.saturating_add(30_000)>t});if expired{self.changed();}
                 let wake = self.wake.take(Instant::now()) && self.engine.check_network_owner(self.policy()).is_ok();
                 self.schedule_delivery(wake);
             },
@@ -494,9 +535,11 @@ impl NativeHost {
             let result=(||->R<_>{let rt=tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|_|"runtime unavailable")?;
                 let host=rt.block_on(async {let node=match config.checkpoint{Some(c)=>LightNode::resume_trusted(config.anchor,config.validators,c)?,None=>LightNode::new(config.anchor,config.validators)?};
                     let transport_key=identity::Keypair::from_protobuf_encoding(&transport_key).map_err(|_|"transport key rejected")?;
+                    let public = transport_key.public().try_into_ed25519().map_err(|_| "transport type")?;
+                    let messenger = Messenger::new(Store::open(&_lease.0, key)?);
+                    messenger.check_journal(&hex::encode(public.to_bytes()))?;
                     let swarm=transport::build(transport_key).map_err(|_|"transport unavailable")?;
-                    let store=Store::open(&_lease.0,key)?;
-                    let mut engine=Runtime::new(node,Saver{callback,context},swarm,Messenger::new(store),DurableSignal);
+                    let mut engine=Runtime::new(node,Saver{callback,context},swarm,messenger,DurableSignal);
                     engine.configure_direct_network(&config.relay_addresses)?;
                     Ok::<_,String>(Host{activity:HashMap::new(),engine,peers:HashSet::new(),max_age_ms:config.max_age_ms,max_future_ms:config.max_future_ms,min_height:config.min_height,revisions,local_signed:None,opening:Opening::new(),pending_prekeys:HashMap::new(),failed_prekeys:HashSet::new(),calls:call_host::HostCalls::default(),call_clock:Instant::now(),dispatch_cursor:0,wake:NetworkWake::default(),work:Default::default()})
                 })?;Ok((rt,host))})();

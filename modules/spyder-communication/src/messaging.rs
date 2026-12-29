@@ -3,6 +3,8 @@
 //! in-memory Block 04 LabSession intentionally does not implement this trait.
 #[cfg(all(feature="transport",feature="signal-lab"))]
 pub(crate) mod requests;
+#[cfg(feature="transport")]
+mod continuity;
 use crate::{binding::VerifiedBinding, storage::Store, wire::CipherFrame};
 use rand_core::{OsRng,RngCore};
 use serde::{Deserialize,Serialize,de::DeserializeOwned};

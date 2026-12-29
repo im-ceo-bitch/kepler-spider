@@ -67,6 +67,8 @@ clang -c -I "$module/include" "$module/tests/apple/NativeHostBridgeStub.c" -o "$
 swiftc -warnings-as-errors -swift-version 6 -I "$module/include" "$module/apple/SpyderNativeHost.swift" "$module/tests/apple/NativeHostBridgeTests.swift" "$tmp/native-stub.o" -o "$tmp/native-bridge"
 "$tmp/native-bridge"
 swiftc -warnings-as-errors -swift-version 5 -typecheck "${provider[@]}"
+# Compile the real local credential boundary as well as the command bridge.
+swiftc -warnings-as-errors -swift-version 6 -I "$module/include" -typecheck "$module/apple/SpyderMessengerKeyMaterial.swift" "$module/tests/apple/KeyLifecycleTests.swift"
 swiftc -warnings-as-errors -swift-version 6 -D SPYDER_MESSENGER_V2 -I "$module/include" -typecheck "${provider[@]}" "$module/apple/SpyderNativeHost.swift" "$module/apple/SpyderWalletNativeChannel.swift" "$module/apple/SpyderMessengerKeyMaterial.swift" "$module/apple/SpyderMessengerKeychain.swift"
 swiftc -warnings-as-errors -swift-version 6 -D SPYDER_MESSENGER_V2 -D SPYDER_MESSENGER_CALLS -typecheck "${provider[@]}" "$module/apple/SpyderForegroundCalls.swift"
 swiftc -warnings-as-errors -swift-version 6 modules/spyder-light-node/apple/SpyderCheckpointPolicy.swift modules/spyder-light-node/tests/apple/CheckpointPolicyTests.swift -o "$tmp/checkpoint"

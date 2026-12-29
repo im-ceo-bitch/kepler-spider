@@ -85,6 +85,30 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
         self.messenger.network_reconnected(&a, &b, now)
     }
 
+    /// Invalidate only transient authority. A retained transport connection,
+    /// request ID or mailbox capability must never act as a new proof. Keep
+    /// the durable journal and its key pins intact for authorized re-entry.
+    pub(crate) fn invalidate_authority(&mut self) {
+        self.local = None;
+        let mut disconnect: HashSet<_> = self.peers.keys().copied().collect();
+        for routes in self.mailboxes.values() {
+            disconnect.extend(routes.read.iter().map(|r| r.relay));
+            disconnect.extend(routes.write.iter().map(|r| r.relay));
+        }
+        for id in disconnect { let _ = self.swarm.disconnect_peer_id(id); }
+        self.peers.clear();
+        self.mailboxes.clear();
+        self.restored_mailboxes.clear();
+        self.direct_hints.clear();
+        self.contacts = Default::default();
+        self.requests = DirectRequests::default();
+        self.uploads = Uploads::default();
+        self.fetches = Fetches::default();
+        self.incoming.clear();
+        self.media_pending.clear();
+        self.media_downloads = Default::default();
+    }
+
     /// A new finalised checkpoint invalidates all device proof caches. Existing
     /// history remains local. No traffic resumes until bindings are reverified.
     pub fn update_chain(&mut self,evidence:&[Vec<u8>],snapshot:Vec<u8>,policy:FreshnessPolicy)->R<()> {
@@ -92,7 +116,7 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
         next.require_recent(policy)?; next.verify_identity_snapshot(&snapshot)?;
         let checkpoint=next.checkpoint().ok_or("no checkpoint")?;
         self.persist.persist(checkpoint)?;
-        if self.node.checkpoint()!=Some(checkpoint) { self.local=None;self.contacts=Default::default();self.requests=DirectRequests::default();self.uploads=Uploads::default();self.fetches=Fetches::default();self.incoming.clear();self.media_pending.clear();self.media_downloads=Default::default(); }
+        if self.node.checkpoint() != Some(checkpoint) { self.invalidate_authority(); }
         self.node=next;self.snapshot=Some(snapshot);Ok(())
     }
     /// Verify and persist a bounded intermediate batch without trusting a snapshot.
@@ -104,7 +128,8 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
         if checkpoint.timestamp_ms>policy.now_ms.saturating_add(policy.max_future_ms){return Err("future checkpoint".into())}
         self.persist.persist(checkpoint)?;
         let height=checkpoint.height;
-        self.local=None;self.snapshot=None;self.contacts=Default::default();self.requests=DirectRequests::default();self.uploads=Uploads::default();self.fetches=Fetches::default();self.incoming.clear();self.media_pending.clear();self.media_downloads=Default::default();
+        self.invalidate_authority();
+        self.snapshot = None;
         self.node=next;Ok(height)
     }
     pub fn chain_height(&self)->u64{self.node.height()}
@@ -117,6 +142,7 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
         if transport::peer_id(&v)?!=*self.swarm.local_peer_id(){return Err("local transport mismatch".into())}
         let pin=(v.binding().identity_id.clone(),v.binding().device_key.clone(),v.binding().signal_identity.clone());
         if self.local_pin.as_ref().is_some_and(|old|old!=&pin){return Err("local identity changed; recreate runtime".into())}
+        self.messenger.verify_owner(&v)?;
         self.local_pin=Some(pin);self.local=Some(v);Ok(())
     }
     /// Exact-name resolution is performed again here. An indexer or the UI may
@@ -124,16 +150,23 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
     pub fn install_named_peer(&mut self,name:&str,expected:&str,signed:&SignedBinding,role:DeviceRole,policy:FreshnessPolicy)->R<PeerId>{
         let actual=self.resolve(name,policy)?;if actual!=expected{return Err("name owner changed".into())}
         let v=binding::verify(&self.node,self.snapshot()?,signed,&actual,role,policy)?;
-        let peer = self.cache_verified_peer(v)?;
+        let peer = self.cache_verified_peer(v, policy.now_ms)?;
         // A fresh directory lookup supplies the current set of hints.
         self.direct_hints.remove(&peer);
         self.contacts.forget(peer);
         Ok(peer)
     }
-    fn cache_verified_peer(&mut self,v:VerifiedBinding)->R<PeerId>{
+    fn cache_verified_peer(&mut self, v: VerifiedBinding, now: u64) -> R<PeerId> {
+        let local = self.local.as_ref().ok_or("local proof missing")?;
+        if local.height() != self.node.height() || v.height() != self.node.height() {
+            return Err("stale enrollment".into());
+        }
         let id=transport::peer_id(&v)?;
         if self.peers.len()>=MAX_PEERS&&!self.peers.contains_key(&id){return Err("peer limit".into())}
         if let Some(old)=self.peers.get(&id){if old.binding().identity_id!=v.binding().identity_id || old.binding().device_key!=v.binding().device_key || old.binding().signal_identity!=v.binding().signal_identity{return Err("peer binding changed; explicit rekey required".into())}}
+        // Covers explicit directory lookup, inbound prekeys and recovery of
+        // a previously sealed request. Never publish an uncommitted pin.
+        self.messenger.verify_contact(local, &v, now)?;
         self.peers.insert(id,v);
         self.direct_network.add_peer_routes(&mut self.swarm,id);
         Ok(id)
@@ -144,7 +177,7 @@ impl<S:TransactionalSession,P:CheckpointStore> Runtime<S,P> {
         let v=binding::verify(&self.node,self.snapshot()?,signed,&actual,DeviceRole::Wallet,policy)?;
         let local=self.local.as_ref().ok_or("local proof missing")?;
         if !local.usable_at(policy.now_ms)||local.height()!=self.node.height()||local.binding().identity_id==actual||transport::peer_id(&v)?!=remote{return Err("prekey requester mismatch".into())}
-        self.cache_verified_peer(v)?;Ok(())
+        self.cache_verified_peer(v, policy.now_ms)?;Ok(())
     }
     pub(crate) fn prekey_cooling(&self, peer: PeerId) -> bool {
         !self.swarm.is_connected(&peer) && self.contacts.cooling(peer, Instant::now())
